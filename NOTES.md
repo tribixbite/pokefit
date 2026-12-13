@@ -334,6 +334,20 @@ exist only on the original Windows machine (ask the user for the files).
    capped by open space (TODO in code). Browser engine (Pyodide in Node, 2026-11-11): load 6.3 s, weak points 7.9 s
    (C 5.1 N probe 4, C 6.2, A 48.8), thicken the weakest to 4 mm 9.3 s, then C 6.2 / B 13.2 / A 48.8 (the neck gone).
    The file's status is "fail" before and after: it carries pockets from an earlier export that miss the steel.
+27. **Flexi figures** (2026-12-13; user: "add support for flexies ... let user set size ... make a shrunk [Mew] where the
+   body (excluding flexie tail) is 25.4mm tall and there are 2 magnet pockets"). `pokefit/flexi.py`, `Params.flexi_gap`
+   (CLI `--flexi-gap`), Size card "Scale %" (unclamped) + "Joint clearance". User's file `printed/Simple_Mew.3mf`
+   (object 11 = without the keychain loop; object 10 has it): 1.16M triangles, tail of 5 moving pieces, last joint
+   (Object_1_4b + connector Object_1_2 + tip Object_1_8) fused in the design itself (gaps 0.002 / 0.000).
+   Delivered `printed/mew_flexi_25mm/` (git-ignored): `pokefit fit printed/Simple_Mew.3mf --object 11 --scale 0.5857
+   --out printed/mew_flexi_25mm` (1 min 50 s). "25.4 mm tall" read as head-to-toe (file Y 43.37 -> 25.40, checked
+   in the written 3MF); lying on its back it is 11.1 mm high (pokefit's "mm tall"; largest body fit 12.3). Joints 0.12 ->
+   0.426-0.444 mm (re-measured in the export, `verify.log`); 2 pockets on the D20 disc, 16.1 mm apart, only Body and
+   the flat base cut; Bambu slice 0.87 h 10.6 g, 7 colour changes. Timings on it: `find` 3.5 s at load, `clear_joints`
+   33 s per print size (cached; 500 s before the joint boxes + EDT). Open: whether the tail (reaches 25 mm past the
+   body at this size) curls into the 44.2 mm ball is NOT checked: the user decides (Scale %); the fit check counts the
+   body only. A link hanging below the body would go under the bed when conform moves the body down
+   (`pipeline._with_links` TODO; flat-printed flexis don't). Weak points still grade links (not excluded).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 

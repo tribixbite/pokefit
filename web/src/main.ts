@@ -44,7 +44,7 @@ let defaults: Params = {
   pocket_grip: 1.2, pocket_max_seat: 2.0, pocket_seat: "steel", object_id: null, slot: null, settings_source: "reference",
   process: null, bend: null, flat_base: null, flat_depth: 1.2, flat_fill: 2.5, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null,
   filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null, texture_details: 0, strengthen: 0,
-  simplify: null, despeckle: 0.5, strengthen_at: null, reinforce: false,
+  simplify: null, despeckle: 0.5, strengthen_at: null, reinforce: false, flexi_gap: 0.4,
 };
 /** Settings the user changed are remembered in this browser and are the next figure's defaults (prefs.ts). */
 const prefStore = browserStore();
@@ -762,8 +762,19 @@ function show(rep: Report): void {
   const slider = $<HTMLInputElement>("scaleSlider");
   const maxPct = f.max_scale * 100;
   slider.min = "5";
-  slider.max = String(Math.max(10, Math.ceil(maxPct * 1.25)));
-  slider.value = String((f.scale || f.max_scale) * 100);
+  // A scale typed past that (Scale %) widens the slider to include it.
+  const curPct = (f.scale || f.max_scale) * 100;
+  slider.max = String(Math.max(10, Math.ceil(maxPct * 1.25), Math.ceil(curPct)));
+  slider.value = String(curPct);
+  $<HTMLInputElement>("scaleInput").value = curPct.toFixed(1);
+  // A flexi (print-in-place links): the fit counts the body only, so the size is the user's call.
+  const flexi = rep.object.flexi;
+  $("flexiRow").hidden = !flexi;
+  if (flexi) {
+    $<HTMLInputElement>("flexiGap").value = String(rep.params.flexi_gap);
+    $("flexiInfo").textContent = `${flexi.pieces} moving link${flexi.pieces === 1 ? "" : "s"}, reaching `
+      + `${(flexi.reach_mm * f.scale).toFixed(0)} mm past the body`;
+  }
   const mark = $("maxMark");
   const frac = (maxPct - +slider.min) / (+slider.max - +slider.min);
   mark.style.left = `calc(${(frac * 100).toFixed(2)}% + ${(8 - frac * 16).toFixed(1)}px)`;
@@ -1306,6 +1317,19 @@ function bind(): void {
     if (!(mm >= 1 && mm <= 1000)) { toast("Height must be 1–1000 mm."); return; }
     state.params.figure_height = mm;
     state.params.figure_scale = null;
+    void runAnalyse();
+  });
+  // Scale %: any size, not limited by the slider or the largest fit (a flexi's tail curls, so the fit can't judge it).
+  $<HTMLInputElement>("scaleInput").addEventListener("change", (e) => {
+    const pct = +(e.target as HTMLInputElement).value;
+    if (!(pct > 0 && pct <= 1000)) { toast("Scale must be over 0 and at most 1000 %."); return; }
+    state.params.figure_scale = pct / 100;
+    void runAnalyse();
+  });
+  $<HTMLInputElement>("flexiGap").addEventListener("change", (e) => {
+    const mm = +(e.target as HTMLInputElement).value;
+    if (!(mm >= 0 && mm <= 2)) { toast("Joint clearance must be 0–2 mm."); return; }
+    state.params.flexi_gap = mm;
     void runAnalyse();
   });
   $("maxBtn").addEventListener("click", () => {

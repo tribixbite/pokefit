@@ -240,7 +240,25 @@ const reinf = JSON.parse(reinfJson);
 console.log(`[${secs()} s] weak points: ${weakRep.points.length} (${weakRep.points.map((w: { grade: string }) => w.grade).join("")})` +
   ` in ${weakRep.seconds} s; reinforced ${reinf.reinforced?.length ?? "?"}, volumes ${reinf.reinforce_volumes ?? "?"}`);
 
+// Flexi (flexi.py): a box with a ring sunk into it and a second ring hooked through that one 0.6 mm clear. At half size
+// the joint is 0.3 mm: the link is found, left out of the fit, and its joint opened to 0.4 (scipy EDT + WASM meshopt).
+pyodide.runPython(`
+import numpy as np, trimesh
+r, zc = 1.2, 4.2                  # centre circles 3.0 apart: surfaces 0.6
+body = trimesh.creation.box(extents=(16, 12, 2 * zc)); body.apply_translation((0, -1, zc))
+a = trimesh.creation.torus(3.0, r, major_sections=64, minor_sections=24); a.apply_translation((0, 8, zc))
+b = trimesh.creation.torus(3.0, r, major_sections=64, minor_sections=24)
+b.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, (0, 1, 0))); b.apply_translation((0, 11, zc))
+trimesh.util.concatenate([body, a, b]).export("/tmp/flexi.stl")
+`);
+const flexiLoaded = JSON.parse(api.load("flexi.stl", pyodide.FS.readFile("/tmp/flexi.stl"),
+  JSON.stringify({ figure_scale: 0.5 })));
+const flexiFull = JSON.parse(api.run_analyse(flexiLoaded.session, JSON.stringify(flexiLoaded.report.params), true));
+const flexiCheck = flexiFull.checks.find((c: { id: string }) => c.id === "flexi");
+console.log(`[${secs()} s] flexi: ${JSON.stringify(flexiLoaded.report.object.flexi)}; ${flexiCheck?.message ?? "no check"}`);
+
 const problems: string[] = [];
+if (flexiLoaded.report.object.flexi?.pieces !== 1 || !(flexiCheck?.value >= 0.4)) problems.push("flexi link and joint");
 if (!simp || simp.faces_before !== 20480 || !(simp.faces_after < 20480) || dense.report.object.parts[0].faces !== simp.faces_after) {
   problems.push("simplify at load");
 }

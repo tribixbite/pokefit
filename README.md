@@ -24,6 +24,10 @@ pokefit takes a figure (3MF, STL, OBJ or GLB — a GLB's texture or material col
 - **strengthens thin parts** (optional): ears, tail tips and flames get a minimum thickness where they join the
   figure, tapering toward their tips; a thin neck between two bigger parts (a small tail tip under a big flame)
   gets it all along;
+- **handles flexi (print-in-place) figures**: links hooked into each other (an articulated tail) are found as the
+  file loads and left out of the fit, the flat base and the magnet pockets; the size is yours to set (Scale % goes
+  past the largest fit), and every joint is cut back open to a clearance (0.4 mm) at the print size, since scaling
+  down shrinks the designer's clearance and the links would fuse;
 - **colours single-colour models**: tap the 3D view and each tap fills a part found from the shape (ears, tail,
   eyes, bib…), a separate piece or a brush patch; drag the brush to draw outlines, and a fill stops at a painted
   outline, so eyes or a belly with no crease round them can be painted too. The magic wand (the default) takes the

@@ -28,8 +28,9 @@ from .ball import SEAT_MARGIN, Ball, Cavity, load_ball
 from .checks import (bed_contact_check, merged, islands_check, mesh_checks, overhang_check, printable_solid,
                      self_intersections, supports_verdict, thickness_check)
 from .conform import (DEFAULT_FILL, DEFAULT_MAX_DEPTH, FILL_CELL, FILL_NAME, FILL_OVERLAP, ConformInfo, ConformSpec,
-                      Shaped, base_fill, conform_fill, conform_shape, disc_region)
+                      Shaped, base_fill, conform_fill, conform_shape, disc_region, without)
 from .strengthen import Local, StrengthenInfo, Thickening, thicken, with_shells
+from .flexi import CLEARANCE as FLEXI_CLEARANCE, JointResult, clear_joints, keep_out, rigid
 from .colorize import (BOUNDED, MAX_PATH, MIRROR_MAX_ERROR, WAND_ANGLES, PaintOp, PaintState, TopologyCache,
                        PaintReplay, apply_paint, centroid_trees, colour_pieces, op_faces, pick_face, region_colours)
 from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset, check_fit, max_scale, prepare_points
@@ -42,7 +43,7 @@ from .paint import attr_paint, distinct_attrs, encode_tree, leaves, parse_tree, 
 from .presets import PresetLibrary, PresetNote, ams_filaments
 from .printer import AmsSlot
 from .remap import SlotMatch, match_slots, remap_parts, used_filaments
-from .report import Check, worst
+from .report import Check, Status, worst
 from . import toolchange as tc
 from .shell import flat_spot, from_manifold, to_manifold
 from .repair import repaired
@@ -179,6 +180,10 @@ class Params:
     # Print weak features solid (joints.reinforcements): the export gets Bambu modifier volumes over every thin feature
     # graded C or worse (more walls, 100 % infill inside). The shape is unchanged.
     reinforce: bool = False
+    # Flexi figures (flexi.py): every print-in-place joint between a flexible link and its neighbours is opened to at
+    # least this many mm at the print size (scaling down shrinks the designer's clearance and the links fuse).
+    # 0 = leave the joints as scaled.
+    flexi_gap: float = FLEXI_CLEARANCE
 
     @property
     def strengthens(self) -> bool:
@@ -278,6 +283,9 @@ class Params:
             self.core_filament = int(self.core_filament)
             if not 1 <= self.core_filament <= 64:
                 raise ValueError("core_filament must be a filament number 1-64 (or null for the object's)")
+        self.flexi_gap = float(self.flexi_gap)
+        if not 0 <= self.flexi_gap <= 2:
+            raise ValueError("flexi_gap must be 0..2 mm (0 = leave the joints as scaled)")
         self.despeckle = float(self.despeckle)
         if not 0 <= self.despeckle <= 20:
             raise ValueError("despeckle must be 0..20 mm² (0 = off)")
@@ -359,9 +367,28 @@ class Session:
     _shaped: dict[tuple, list[Part]] = field(default_factory=dict)          # orientation + limbs -> parts
     _selfint: dict[str, list[Check]] = field(default_factory=dict)          # object id -> self-intersection checks
     _shapes: dict[tuple, Shaped] = field(default_factory=dict)              # conform step before its fill
+    _keepout: dict[tuple, Any] = field(default_factory=dict)                # figure frame -> `flexi.keep_out`
 
     def obj(self, params: Params) -> FigureObject:
         return self.project.object(params.object_id) if params.object_id else self.project.default_object()
+
+    def flexible(self, params: Params) -> frozenset[int]:
+        """Indices of the object's flexible parts (flexi.py). The same in every parts list made from the object's: the
+        conform step and strengthen keep each part in its place and only append (the flat base, the pads)."""
+        obj = self.obj(params)
+        obj.parts                    # found as the parts are first read
+        return frozenset(obj.flexi.parts) if obj.flexi is not None else frozenset()
+
+    def keep_out(self, params: Params) -> Any:
+        """Where pockets and the flat base must not reach (`flexi.keep_out`, unit-scale figure frame), or None."""
+        flex = self.flexible(params)
+        if not flex:
+            return None
+        key = self._figure_key(params)
+        if key not in self._keepout:
+            # The links as the conform step leaves them: in place (it only moves the rest), seen from above.
+            self._keepout[key] = keep_out(self._shaped_parts(params), flex)
+        return self._keepout[key]
 
     def use_simplify(self, target: float | None) -> None:
         """Load the file again simplified to `target` triangles (None = as in the file) if it was loaded with
@@ -419,7 +446,7 @@ class Session:
             return max(seat, float(params.floor_diameter))
         key = (self._figure_key(params), round(self.ball_scale(params), 6), st.od, st.thickness, params.clearance)
         if key not in self._floors:
-            raw = self._shaped_parts(params)
+            raw = rigid(self._shaped_parts(params), self.flexible(params))
             hp = prepare_points(np.vstack([q.vertices for q in raw]))
             ball_s = self.ball_scale(params)
             d_max = max(seat, FLOOR_MAX * 2 * self.ball.r_inner * ball_s)
@@ -469,7 +496,7 @@ class Session:
                     break
                 fkey = self._spec_key(params, replace(spec, fill=fill))
                 if fkey not in self._fields:     # the same underside `underside` needs later
-                    self._fields[fkey] = height_field([p.mesh() for p in parts if p.subtype == "normal_part"])
+                    self._fields[fkey] = self._underside_field(params, parts)
                 field = self._fields[fkey]
                 pspec = replace(params.spec, pad=fill) if params.spec.pad > 0 else params.spec   # pads fill as deep
                 pockets, _ = choose_pockets(pocket_map(field.scaled(free.max_scale), pspec), pspec, params.magnets)
@@ -512,23 +539,29 @@ class Session:
         key = self._spec_key(params, spec)
         if key not in self._frames:
             parts = self._shaped_parts(params)
+            flex = self.flexible(params)
             if spec is not None:
                 # Designed against this setup's floor (its height and width: `_floor_key` is in the key).
                 cavity = self.cavity(params)
                 # Vertices move, faces keep their order: paint and texture colour carry over. The bend and press
                 # do not depend on the fill settings: a fill edit (or `_auto_fill` trying deeper fills) re-fills.
+                # A flexi's links are left as they are (bending or pressing one closes its joint): the step sees
+                # the rest, and its flat base keeps off them.
+                still = rigid(parts, flex)
                 skey = self._spec_key(params, replace(spec, fill=0.0, fill_circle=None, fill_shape=None,
                                                       fill_all=False))
                 if skey not in self._shapes:
                     if len(self._shapes) > 4:
                         self._shapes.clear()
-                    self._shapes[skey] = conform_shape(parts, cavity, spec)
-                parts, self._conform[key] = conform_fill(self._shapes[skey], spec)
+                    self._shapes[skey] = conform_shape(still, cavity, spec)
+                done, self._conform[key] = conform_fill(self._shapes[skey], spec, self.keep_out(params))
+                parts = _with_links(parts, flex, done, still)
             self._base[key] = parts
             if params.strengthens:
                 parts = self._strengthened(params, parts, key)
             self._frames[key] = parts
-            self._points[key] = prepare_points(np.vstack([p.vertices for p in parts]))
+            # The fit sees the rigid parts only: a flexi's links curl or lie loose in the ball.
+            self._points[key] = prepare_points(np.vstack([p.vertices for p in rigid(parts, flex)]))
         return self._frames[key]
 
     def _oriented_parts(self, params: Params) -> list[Part]:
@@ -566,15 +599,18 @@ class Session:
         largest that fits (no magnets); the conform step's flat base is solid already and is left alone. What is
         added is kept (`_thick`) for the painted parts (`figure_parts`)."""
         cavity = self.cavity(params)
-        v = np.vstack([p.vertices for p in parts])
+        flex = self.flexible(params)
+        v = np.vstack([p.vertices for p in rigid(parts, flex)])
         free = max_scale(prepare_points(v), cavity)
         s = free.max_scale if free is not None else 0.0
         height = float(np.ptp(v[:, 2]))
         if params.figure_height and height > 0:
             s = min(s, params.figure_height / height) if s > 0 else params.figure_height / height
-        # The flat base gains nothing (no shell), so the shells line up with `parts` (and the painted ones) by index.
-        th = thicken([p if p.name != FILL_NAME else replace(p, faces=p.faces[:0]) for p in parts], s,
-                     params.strengthen, params.local_strengthen())
+        # The flat base and a flexi's links (thickening one closes its joint) gain nothing (no shell), so the shells
+        # line up with `parts` (and the painted ones) by index.
+        th = thicken([replace(p, faces=p.faces[:0]) if p.name == FILL_NAME or i in flex else p
+                      for i, p in enumerate(parts)], s, params.strengthen,
+                     [q for q in params.local_strengthen() if q.part not in flex])
         self._thick[key], self._strength[key] = th, th.info
         return with_shells(parts, th)
 
@@ -750,8 +786,10 @@ class Session:
                 discs = disc_region([(p.x / scale, p.y / scale) for p in pockets],
                                     (spec.diameter / 2 + spec.wall + PAD_MARGIN) / scale)
                 floor = disc_region([centre], reach / scale)
-                self._pads[key] = base_fill(self.unit_parts(params),
-                                            lambda gx, gy, step: discs(gx, gy, step) & floor(gx, gy, step),
+                avoid = self.keep_out(params)
+                self._pads[key] = base_fill(rigid(self.unit_parts(params), self.flexible(params)),
+                                            without(lambda gx, gy, step: discs(gx, gy, step) & floor(gx, gy, step),
+                                                    avoid),
                                             spec.pad / scale, FILL_CELL / scale, FILL_OVERLAP / scale, 1,
                                             connected=False)
         return self._pads[key]
@@ -782,9 +820,24 @@ class Session:
         """Height field of the figure's underside at figure scale s (ray-cast once per orientation)."""
         key = self._key(params)
         if key not in self._fields:
-            solid = [p.mesh() for p in self.unit_parts(params) if p.subtype == "normal_part"]
-            self._fields[key] = height_field(solid)
+            self._fields[key] = self._underside_field(params, self.unit_parts(params))
         return self._fields[key].scaled(s)
+
+    def _underside_field(self, params: Params, parts: list[Part]) -> HeightField:
+        """The underside of `parts` (unit scale) that pockets are placed on: a flexi's links left out, and the cells
+        near them (`keep_out`) empty, so no pocket's walled disc reaches a link (its cut would go through it)."""
+        flex = self.flexible(params)
+        field = height_field([p.mesh() for p in rigid(parts, flex) if p.subtype == "normal_part"])
+        avoid = self.keep_out(params)
+        if avoid is None:
+            return field
+        ny, nx = field.z1.shape
+        gx, gy = np.meshgrid(field.x0 + np.arange(nx) * field.step, field.y0 + np.arange(ny) * field.step)
+        out = np.asarray(avoid(gx, gy, field.step), bool)
+        starts = None if field.starts is None else np.where(out, np.inf, field.starts)
+        ends = None if field.ends is None else np.where(out, -np.inf, field.ends)
+        return HeightField(field.x0, field.y0, field.step, np.where(out, np.inf, field.z1),
+                           np.where(out, -np.inf, field.z2), starts, ends)
 
     def ams_spools(self, params: Params) -> list[AmsSlot | None]:
         """The AMS spool each figure filament (1..n) prints from, once the printer was read: the user's
@@ -861,6 +914,30 @@ class Session:
 
 def scaled(parts: list[Part], s: float) -> list[Part]:
     return [p.transformed(np.diag([s, s, s, 1.0])) for p in parts]
+
+
+def _with_links(parts: list[Part], flex: frozenset[int], done: list[Part], still: list[Part]) -> list[Part]:
+    """The conform step's result `done` (made from `still`, the parts of `parts` that are not in `flex`, plus any flat
+    base after them) with the flexible parts put back in their places. When the step changed the shape it also set the
+    rigid parts' lowest point to z = 0: the links move with them, so their joints stay as they were."""
+    if not flex:
+        return done
+    n = len(still)
+    dz = 0.0
+    if n and done[0] is not still[0]:
+        dz = -float(np.vstack([p.vertices for p in still])[:, 2].min())
+    # TODO: links hanging below the body (lower than every rigid part) end up under the bed when it moves down; a
+    # flexi printed flat, as they are made, has its links on the bed with the body and never moves.
+    shift = trimesh.transformations.translation_matrix([0.0, 0.0, dz])
+    out: list[Part] = []
+    k = 0
+    for i, p in enumerate(parts):
+        if i in flex:
+            out.append(p.transformed(shift) if abs(dz) > 1e-12 else p)
+        else:
+            out.append(done[k])
+            k += 1
+    return out + done[n:]
 
 
 def open_session(path: str | Path, ball_path: str | Path = DEFAULT_BALL,
@@ -1286,6 +1363,11 @@ def analyse(session: Session, params: Params, recommend: bool = False,
         return rep, unit
 
     final = scaled(unit, scale)
+    if obj.flexi is not None:
+        t5 = time.time()
+        final, joints = clear_joints(final, obj.flexi.piece, params.flexi_gap)
+        t["flexi"] = time.time() - t5
+        checks.append(_flexi_check(obj.flexi, joints, scale, params.flexi_gap))
     units = _units_hint(hp.height)
     if units:
         checks.append(units)
@@ -1597,6 +1679,31 @@ def _dense_hint(obj: FigureObject, params: Params) -> Check | None:
                  "the surface moves by at most 0.1 % of the figure's size (about 0.03 mm).", obj.face_count)
 
 
+def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float) -> Check:
+    """The "Flexible parts" check: what was left out of the fit and what opening the joints did (print mm)."""
+    reach = info.reach * scale
+    text = (f"{info.pieces} moving piece{'s' if info.pieces != 1 else ''} on {info.joints} joint"
+            f"{'s' if info.joints != 1 else ''} (print-in-place). The size counts the body only: the "
+            f"{'links reach' if info.pieces != 1 else 'link reaches'} {reach:.0f} mm past it and must curl round it "
+            "inside the ball; set the size yourself (Scale %) if they need room.")
+    status: Status = "info"
+    if gap <= 0:
+        text += " Joints left as scaled (Joint clearance off)."
+        if np.isfinite(joints.before) and joints.before < FLEXI_CLEARANCE:
+            status = "warn"
+            text += f" The narrowest is {joints.before:.2f} mm: links this close may fuse."
+    elif joints.opened:
+        text += (f" {joints.opened} link{'s' if joints.opened != 1 else ''} cut back so every joint has at least "
+                 f"{gap:g} mm (narrowest was {joints.before:.2f} mm at this size, now {joints.after:.2f} mm).")
+    elif np.isfinite(joints.before):
+        text += f" Every joint already has {joints.before:.2f} mm or more."
+    if joints.broken:
+        status = "warn"
+        text += f" Opening split {', '.join(joints.broken)}: a hook too thin for the clearance at this size."
+    value = round(joints.after, 3) if np.isfinite(joints.after) else None
+    return Check("flexi", "Flexible parts", status, text, value)
+
+
 def _units_hint(height: float) -> Check | None:
     """STL/OBJ carry no units: a figure a few mm or several metres tall as saved was probably not modelled in mm.
 
@@ -1648,6 +1755,8 @@ def _obj_info(session: Session, obj: FigureObject, params: Params) -> dict[str, 
             "old_pockets": session.old_pockets(params),
             # The base settings a pokefit export was made with (`made_with`): the UI opens it with them. None otherwise.
             "made_with": _made_with(session),
+            # A flexi's links (flexi.FlexiInfo, file mm): left out of the fit, the conform step and the pockets.
+            "flexi": obj.flexi.to_dict(1.0) if obj.flexi is not None else None,
             "parts": [{"name": p.name, "extruder": p.extruder or session.extruder(params), "faces": len(p.faces),
                        "painted": len(p.tri_extra)} for p in session.figure_parts(params)],
             "colours": session.colours(params), "file_colours": session.project.colours,

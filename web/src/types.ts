@@ -88,6 +88,8 @@ export interface Params {
   simplify: number | null;
   /** Painted patches smaller than this (mm² at the print size) take the colour around them; 0 = keep all. */
   despeckle: number;
+  /** Flexi figures: print-in-place joints opened to at least this at the print size, mm (0 = as scaled). */
+  flexi_gap: number;
 }
 
 export interface Steel {
@@ -155,6 +157,9 @@ export interface ObjectInfo {
   old_pockets?: { x: number; y: number; diameter: number }[];
   /** A pokefit export's recorded base settings (flat_base, flat_depth, flat_fill, fill_area); null for other files. */
   made_with?: Partial<Params> | null;
+  /** A flexi's moving links (pokefit/flexi.py): left out of the fit, the conform step and the pockets. reach_mm is
+   *  in file mm (times `fit.scale` = print mm). null when there are none. */
+  flexi?: { parts: number[]; pieces: number; joints: number; reach_mm: number; split: number } | null;
   parts: { name: string; extruder: number; faces: number; painted: number }[];
   colours: string[];
   /** The file's own colours (before colorize changes). */

@@ -153,7 +153,12 @@
         </div>
         <div class="row">
           <label>Height <input id="heightInput" type="number" step="0.1" min="1" inputmode="decimal" /> mm</label>
+          <label title="Size as a share of the file's own: any value, also past the largest that fits (the fit check then fails)">Scale <input id="scaleInput" type="number" step="0.1" min="0.1" max="1000" inputmode="decimal" aria-label="Scale, percent of the file's size" /> %</label>
           <button id="maxBtn" class="btn">Largest</button>
+        </div>
+        <div id="flexiRow" class="row" hidden>
+          <label title="Print-in-place joints are opened to at least this at the print size: scaling down shrinks the designer's clearance and the links fuse. 0 = leave them as scaled.">Joint clearance <input id="flexiGap" type="number" step="0.05" min="0" max="2" inputmode="decimal" /> mm</label>
+          <span id="flexiInfo" class="muted"></span>
         </div>
       </section>
 

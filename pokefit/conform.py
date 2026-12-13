@@ -290,8 +290,19 @@ def conform_shape(parts: list[Part], cavity: Cavity, spec: ConformSpec) -> Shape
     return Shaped(out, info, np.asarray(best.axis, np.float64), s_final, r_flat)
 
 
-def conform_fill(shaped: Shaped, spec: ConformSpec) -> tuple[list[Part], ConformInfo]:
-    """`shaped` plus the flat base `spec` asks for (its fill settings), and the conform step's report."""
+def without(region: Region, avoid: Region | None) -> Region:
+    """`region` less the cells `avoid` names (a flexi's links: flexi.keep_out)."""
+    if avoid is None:
+        return region
+
+    def inside(gx: np.ndarray, gy: np.ndarray, step: float) -> np.ndarray:
+        return np.asarray(region(gx, gy, step) & ~avoid(gx, gy, step))
+    return inside
+
+
+def conform_fill(shaped: Shaped, spec: ConformSpec, avoid: Region | None = None) -> tuple[list[Part], ConformInfo]:
+    """`shaped` plus the flat base `spec` asks for (its fill settings), kept off the cells `avoid` names, and the
+    conform step's report."""
     out, s_final, r_flat = shaped.parts, shaped.scale, shaped.r_flat
     info = replace(shaped.info)
     base: Part | None = None
@@ -307,10 +318,11 @@ def conform_fill(shaped: Shaped, spec: ConformSpec) -> tuple[list[Part], Conform
         elif spec.fill_all:
             region = everywhere
         if region is not None:
-            base = base_fill(out, region, spec.fill / s_final, FILL_CELL / s_final, FILL_OVERLAP / s_final,
-                             out[0].extruder, connected=False)
+            base = base_fill(out, without(region, avoid), spec.fill / s_final, FILL_CELL / s_final,
+                             FILL_OVERLAP / s_final, out[0].extruder, connected=False)
         elif r_flat > 0:
-            base = base_fill(out, disc_region([(float(shaped.axis[0]), float(shaped.axis[1]))], r_flat / s_final),
+            base = base_fill(out, without(disc_region([(float(shaped.axis[0]), float(shaped.axis[1]))],
+                                                      r_flat / s_final), avoid),
                              spec.fill / s_final, FILL_CELL / s_final, FILL_OVERLAP / s_final, out[0].extruder)
     if base is not None:
         out = [*out, base]

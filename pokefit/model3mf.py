@@ -120,6 +120,7 @@ class FigureObject:
     old_pockets: list[Any] = field(default_factory=list)
     old_bases: int = 0
     as_written: bool = False            # True: the parts exactly as in the file (no pocket strip, no repair: tools)
+    flexi: Any = None                   # flexi.FlexiInfo: print-in-place links found as it loaded (None: none)
 
     @property
     def parts(self) -> list[Part]:
@@ -149,6 +150,10 @@ class FigureObject:
 
             parts, fixed = repair_parts(parts)
             self.repaired = fixed or None
+            # Print-in-place links (a flexi tail): named, and split into parts of their own, on sound meshes.
+            from .flexi import find
+
+            parts, self.flexi = find(parts)
             self._parts, self.loader = parts, None
         return self._parts
 

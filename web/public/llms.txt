@@ -80,6 +80,13 @@
   largest that fits is used, with a note. Settings that are changed (ball, steel, floor, magnets, pockets, height, shape,
   simplify, paint depth, specks) are remembered in the browser as the defaults; "reset settings" in the
   footer clears them. Settings set before a file is opened are used for its first analysis.
+- Scale %: any size as a share of the file's own, not limited by the slider or the largest fit (the fit check then
+  reports how far it pokes out).
+- Flexi (print-in-place) figures: links hooked into each other with a clearance (an articulated tail) are found as
+  the file loads. The fit, the flat floor, bending, the flat base, magnet pockets and thickening use the body only
+  (the links curl or lie loose in the ball; their reach past the body is shown, and the size is yours to set). Scaling
+  down shrinks the joints' clearance, so every joint is opened back to "Joint clearance" (0.4 mm by default) at the
+  print size by cutting the links only.
 - Simplify mesh: a dense mesh (sculpts and scans of hundreds of thousands to millions of triangles) is cut when it
   loads, like Bambu Studio's Simplify: levels Low / Medium / High keep 7 / 20 / 50 % of the file's triangles (the
   setting is a share, so a level means the same on every file), a log-scale slider picks any share from 1 % up,
