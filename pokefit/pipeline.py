@@ -71,7 +71,20 @@ SHAPE_CACHE = 4             # fit / underside / printability results kept per se
 # Params that change only colours, never the figure's shape, fit or pockets: editing them reuses those results.
 COLOUR_ONLY = frozenset({"slot", "settings_source", "process", "filament_map", "colours", "paint", "colour_map",
                          "paint_depth", "core_filament", "simplify_auto",
-                         "texture_colours", "texture_details", "despeckle"})
+                         "texture_colours", "texture_details", "despeckle",
+                         "supports", "layer_height", "wall_loops", "infill", "brim", "bed_type", "nozzles"})
+SUPPORT_MODES = ("auto", "plate", "off")
+from .projectsync import BED_TYPES, compare as project_vs_printer  # noqa: E402
+
+
+def _whole(v: Any, name: str, lo: int, hi: int) -> int:
+    """`v` as a whole number in lo..hi; refuses 2.7, true and "3" alike (a client bug, not a setting)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or not lo <= v <= hi:
+        raise ValueError(f"{name} must be a whole number {lo}..{hi}")
+    return int(v)
+BRIM_TYPES = ("auto_brim", "outer_only", "no_brim")
+LAYER_HEIGHTS = (0.08, 0.28)   # mm: Bambu's range for a 0.4 mm nozzle
+LINE_MARGIN = 0.02             # mm a line widened for a tall layer stays wider than the layer
 MIN_SCALE_FOR_MAGNETS = 0.6   # never shrink a figure below this fraction of its fit size for the magnets
 DENSE_FACES = 300_000         # more triangles than this: suggest Simplify (`_dense_hint`) ...
 AUTO_SIMPLIFY = 200_000       # ... or, with `Params.simplify_auto`, load it simplified to this many (`auto_simplify`)
@@ -159,6 +172,20 @@ class Params:
     # meets other paint). The inside (`core_filament`) is on every layer: an inside colour missing from a layer's
     # surface costs a change there (Charmander, 1.6 mm: 118 changes with its red inside, 58 with orange = as deep).
     paint_depth: float | None = None
+    # Print settings for the slice (`print_overrides`; None = the reference project's own). `supports`: "auto"
+    # (Bambu adds supports only where the figure needs them), "plate" (the same, but only standing on the build
+    # plate) or "off". `infill` is the sparse infill density in %, `brim` Bambu's `brim_type`.
+    supports: str = "auto"
+    layer_height: float | None = None
+    wall_loops: int | None = None
+    infill: int | None = None
+    brim: str | None = None
+    # The build plate the print is sliced for (Bambu `curr_bed_type`, projectsync.BED_TYPES; None = the project's).
+    bed_type: str | None = None
+    # The nozzle each filament prints with on a two-nozzle printer (index 0 = filament 1; 1 = left, 2 = right):
+    # Bambu's "Manual" filament grouping. None = Bambu chooses ("Auto For Flush": fewest swaps and purge). With the
+    # printer's track switch any AMS spool reaches either nozzle; without it beambam refuses a spool that cannot.
+    nozzles: list[int] | None = None
     # The filament the inside prints in, past `paint_depth` (a palette number, as paint steps use; None = the
     # object's own). The surface keeps its colours (`cored`): a figure whose thin parts change colour can keep one
     # filament running through them (Charmander's red flame on an orange tail: the neck switched from orange to red
@@ -279,6 +306,7 @@ class Params:
             self.paint_depth = float(self.paint_depth)
             if not 0 <= self.paint_depth <= 10:
                 raise ValueError("paint_depth must be 0..10 mm (0 = unlimited, or null for the project's)")
+        self._check_print_settings()
         if self.core_filament is not None:
             self.core_filament = int(self.core_filament)
             if not 1 <= self.core_filament <= 64:
@@ -300,6 +328,31 @@ class Params:
             else:
                 raise ValueError("simplify must be a share of the file's triangles (0..1), 1,000..10,000,000 "
                                  "triangles, or null for the file's own")
+
+    def _check_print_settings(self) -> None:
+        if self.supports is None:
+            self.supports = "auto"                       # a client sending null means "as Bambu finds"
+        if self.supports not in SUPPORT_MODES:
+            raise ValueError(f"supports must be one of {', '.join(SUPPORT_MODES)}")
+        if self.layer_height is not None:
+            self.layer_height = round(float(self.layer_height), 3)
+            if not LAYER_HEIGHTS[0] <= self.layer_height <= LAYER_HEIGHTS[1]:
+                raise ValueError(f"layer_height must be {LAYER_HEIGHTS[0]}..{LAYER_HEIGHTS[1]} mm (0.4 mm nozzle)")
+        if self.wall_loops is not None:
+            self.wall_loops = _whole(self.wall_loops, "wall_loops", 1, 10)
+        if self.infill is not None:
+            self.infill = _whole(self.infill, "infill", 0, 100)
+        if self.brim is not None and self.brim not in BRIM_TYPES:
+            raise ValueError(f"brim must be one of {', '.join(BRIM_TYPES)} (or null for the project's)")
+        if self.bed_type is not None and self.bed_type not in BED_TYPES:
+            raise ValueError(f"bed_type must be one of {', '.join(BED_TYPES)} (or null for the project's)")
+        if self.nozzles is not None:
+            bad = ValueError("nozzles must be a list of 1 (left) / 2 (right), one per filament")
+            if not isinstance(self.nozzles, (list, tuple)) or not 0 < len(self.nozzles) <= 64:
+                raise bad
+            if any(isinstance(n, bool) or n not in (1, 2) for n in self.nozzles):
+                raise bad
+            self.nozzles = [int(n) for n in self.nozzles]
 
     @property
     def paint_ops(self) -> list[PaintOp]:
@@ -333,6 +386,8 @@ class Session:
     # Filaments loaded in the user's printer (printer.py, via beambam): when set, the figure's colours are
     # matched to these slots instead of the reference project's.
     ams: list[AmsSlot] | None = None
+    # ... and whether that printer has a Filament Track Switch (any spool to either nozzle).
+    track_switch: bool = False
     input_checks: dict[str, list[Check]] = field(default_factory=dict)   # object id -> checks
     _frames: dict[tuple, list[Part]] = field(default_factory=dict)           # orientation + conform -> parts
     _oriented: dict[tuple, list[Part]] = field(default_factory=dict)         # orientation only
@@ -1006,13 +1061,18 @@ def app_config(slicer: str | None, reference: dict | None = None, reference_name
     notes: list[PresetNote] = []
     slots: list[dict[str, Any]] = list(filament_slots(ref)) if ref else []
     processes = [str(ref.get("print_settings_id", ""))] if ref else []
+    # The Print card's "project's (…)" values with each imported process preset applied (`Params.process`):
+    # another layer height, walls, infill or line widths than the project's own.
+    process_defaults: dict[str, dict[str, Any]] = {}
     if ref and presets is not None and presets.presets:
         merged, notes = presets.merged(ref)
         n_real = len(slots)
         from .presets import plate_problem
         slots = [{**s, "imported": i >= n_real, "warning": plate_problem(merged, i) if i >= n_real else ""}
                  for i, s in enumerate(filament_slots(merged))]
-        processes += presets.processes(ref)
+        own = presets.processes(ref)
+        processes += own
+        process_defaults = {name: print_defaults(presets.merged(ref, name)[0]) for name in own}
     ball = load_ball(DEFAULT_BALL)
     return {
         "steels": [w.to_dict() for w in CATALOGUE.values()],
@@ -1028,8 +1088,49 @@ def app_config(slicer: str | None, reference: dict | None = None, reference_name
         "ams": [a.to_dict() for a in ams or []],
         "printer": (ref or {}).get("printer_settings_id", ""),
         "process": (ref or {}).get("print_settings_id", ""),
+        "print_defaults": print_defaults(ref),
+        "process_defaults": process_defaults,
+        # The project's filament list against the loaded spools (projectsync): the UI offers to take the printer's.
+        "project_sync": project_vs_printer(ref, ams),
         "slicer": slicer,
     }
+
+
+def _line_widths(st: dict) -> dict[str, float]:
+    """The explicit line widths of a process (mm; 0 = automatic, left out)."""
+    out = {}
+    for key, v in st.items():
+        if key.endswith("line_width") and isinstance(v, str) and not v.endswith("%"):
+            try:
+                w = float(v)
+            except ValueError:
+                continue
+            if w > 0:
+                out[key] = w
+    return out
+
+
+def thin_lines(st: dict, layer_height: float) -> dict[str, float]:
+    """The line widths a `layer_height` layer is too tall for, each with the width it prints at instead."""
+    return {k: round(layer_height + LINE_MARGIN, 3) for k, w in _line_widths(st).items() if w <= layer_height}
+
+
+def print_defaults(ref: dict | None) -> dict[str, Any]:
+    """The project's own values of the settings the Print card can change (shown as "project's (…)")."""
+    ref = ref or {}
+
+    def num(key: str) -> float | None:
+        try:
+            return float(str(ref.get(key, "")).rstrip("%"))
+        except ValueError:
+            return None
+    walls, infill = num("wall_loops"), num("sparse_infill_density")
+    widths = _line_widths(ref)
+    return {"layer_height": num("layer_height"), "wall_loops": int(walls) if walls is not None else None,
+            "infill": int(infill) if infill is not None else None, "brim": ref.get("brim_type") or None,
+            "bed_type": ref.get("curr_bed_type") or None,
+            # The narrowest line: a layer this tall or taller widens it (`thin_lines`).
+            "min_line_width": min(widths.values()) if widths else None}
 
 
 def input_checks(session: Session, params: Params, printing: bool = True) -> list[Check]:
@@ -1493,15 +1594,24 @@ def analyse(session: Session, params: Params, recommend: bool = False,
     return rep, final
 
 
-def _tc_estimate(parts: list[Part], object_extruder: int, colours: list[str], settings: dict) -> dict[str, Any]:
+def _tc_estimate(parts: list[Part], object_extruder: int, colours: list[str], settings: dict,
+                 pinned: list[int] | None = None) -> dict[str, Any]:
     """Colour changes for these (final-mm) parts: the best nozzle split (what Bambu's Auto For Flush
-    finds, within the model's error) and, on a two-nozzle printer, everything on one nozzle."""
+    finds, within the model's error) and, on a two-nozzle printer, everything on one nozzle. `pinned`: the
+    nozzle the user gave each filament (`Params.nozzles`), which the estimate then keeps; filaments past the list
+    print on the left, as `print_overrides` writes them for the slice."""
     n = max(1, len(colours))
     lh = float(settings.get("layer_height", 0.2) or 0.2)
     first = float(settings.get("initial_layer_print_height", lh) or lh)
     use = tc.layer_use(parts, object_extruder, n, lh, first)
     nozzles = tc.nozzle_count(settings)
-    best, single = tc.plan(use, tc.flush_matrix(settings, n), n_nozzles=nozzles)
+    allowed = None
+    if pinned and nozzles >= 2:
+        allowed = [{pinned[f] if f < len(pinned) else 1} for f in range(n)]
+    flush = tc.flush_matrix(settings, n)
+    best, single = tc.plan(use, flush, n_nozzles=nozzles, allowed=allowed)
+    if allowed:      # the comparison stays "everything on one nozzle", not the pinned split's own floor
+        single = tc.simulate(use, [1] * n, flush, nozzles, tc.layer_lists(use))
     return {"filaments": int(use.any(axis=0).sum()), "nozzles": nozzles, "changes": best.changes,
             "switches": best.switches, "purge_g": round(tc.grams(best), 1),
             "minutes": round(best.seconds / 60), "nozzle_of": best.nozzle_of,
@@ -1517,7 +1627,7 @@ def toolchange_info(session: Session, params: Params, final: list[Part], scale: 
     if len(colours) < 2 or scale <= 0:
         return {}
     obj = session.obj(params)
-    info = _tc_estimate(final, session.extruder(params), colours, st)
+    info = _tc_estimate(final, session.extruder(params), colours, st, params.nozzles)
     rows = colour_rows(session, params, scale)
     if rows:
         info["by_count"] = rows
@@ -2317,6 +2427,13 @@ def with_paint_depth(settings: dict | None, params: Params) -> dict | None:
 
 
 def export_settings(session: Session, params: Params, supports: bool = False) -> dict | None:
+    """The settings an export (and the checks that read the process: islands, colour changes) uses, with the
+    user's print settings (`print_overrides`)."""
+    st = _export_base(session, params, supports)
+    return print_overrides(st, params) if st else st
+
+
+def _export_base(session: Session, params: Params, supports: bool) -> dict | None:
     if params.settings_source == "reference":
         built = session.print_settings(params, supports)
         if built is not None:
@@ -2433,25 +2550,28 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     root.mkdir(parents=True, exist_ok=True)
     out: dict[str, Any] = {}
     stem = export_stem(session, params)
-    written, ext = cored(final, session.extruder(params), params.core_filament)
-    for name, sup in (("off", False), ("auto", True)):
+    written, ext = _print_parts(session, params, final)
+    # Supports chosen by the user ("off" / "plate"): one slice, shown as both variants (`supports_mode` says so).
+    variants = (("off", False), ("auto", True)) if params.supports == "auto" else (("auto", True),)
+    for name, sup in variants:
         f = write_project(session.project, obj.name, ext, written, root / f"{name}.3mf",
                           settings=_slice_settings(session, params, sup))
-        out[name] = slice_3mf(f, work_dir=root / name, export_name=f"{stem}_{name}.gcode.3mf").to_dict()
+        label = name if params.supports == "auto" else params.supports
+        out[name] = slice_3mf(f, work_dir=root / name, export_name=f"{stem}_{label}.gcode.3mf").to_dict()
+    out.setdefault("off", out["auto"])
+    out["supports_mode"] = params.supports
     needs = out["auto"].get("support_seconds", 0) > 0
     out["supports_needed"] = needs if out["auto"].get("ok") else None
     # The print file of the variant the slicer says to print (supports only if it generated any).
     chosen = out["auto"] if needs else out["off"]
     out["print_file"] = chosen.get("print_file") or None
     # The AMS slot each filament of the print file is sliced for (send-to-printer passes them on).
-    spools = session.ams_spools(params)
-    loaded = [a for a in spools if a is not None]
-    out["ams_slots"] = [a.slot for a in loaded] if spools and len(loaded) == len(spools) else None
+    out["ams_slots"] = print_ams_slots(session, params)
     if x10:
         v = np.vstack([p.vertices for p in final])
-        ext = np.ptp(v, axis=0)
+        size = np.ptp(v, axis=0)        # (was assigned to `ext`, the object's filament, and written as it)
         st = _slice_settings(session, params, needs)
-        pos = grid_positions((float(ext[0]), float(ext[1])), 10, plate_size(st))
+        pos = grid_positions((float(size[0]), float(size[1])), 10, plate_size(st))
         if pos is None:
             out["x10"] = SliceResult(False, error="10 copies do not fit on one plate", copies=10).to_dict()
         else:
@@ -2461,12 +2581,92 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     return out
 
 
+def print_ams_slots(session: Session, params: Params) -> list[int] | None:
+    """The AMS slot each filament of the print file prints from (the printer's AMS read and every filament
+    matched to a loaded spool), else None."""
+    spools = session.ams_spools(params)
+    loaded = [a for a in spools if a is not None]
+    return [a.slot for a in loaded] if spools and len(loaded) == len(spools) else None
+
+
+def print_project(session: Session, params: Params, out_dir: str | Path) -> dict[str, Any]:
+    """The project a slicer elsewhere turns into the print file — the beambam daemon's `POST /slice` on the
+    phone or computer beside the printer, for the site, which cannot slice. It is the local Slice's "auto
+    supports" variant: Bambu adds supports only where the figure needs them, so when it needs none this is
+    the "no supports" print. {"file": path, "ams_slots": print_ams_slots}."""
+    session.use_simplify(params.simplify)
+    _, final = analyse(session, params)
+    obj = session.obj(params)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    written, ext = _print_parts(session, params, final)
+    f = write_project(session.project, obj.name, ext, written, out / f"{export_stem(session, params)}.3mf",
+                      settings=_slice_settings(session, params, True))
+    return {"file": f, "ams_slots": print_ams_slots(session, params)}
+
+
+def _print_parts(session: Session, params: Params, final: list[Part]) -> tuple[list[Part], int]:
+    """The parts a slice prints and the object's filament: the figure cored, plus, with "Print weak parts solid",
+    the modifier volumes over its weak parts — the same for the export, the local Slice and the daemon's."""
+    mods, _ = reinforced(final, export_settings(session, params)) if params.reinforce else ([], [])
+    return cored(final + mods, session.extruder(params), params.core_filament)
+
+
 def _slice_settings(session: Session, params: Params, supports: bool) -> dict | None:
     built = session.print_settings(params, supports)
     if built is not None:
-        return with_paint_depth(built[0], params)
-    st = dict(export_settings(session, params) or {})
-    if st:
-        st["enable_support"] = "1" if supports else "0"
-    return st or None
+        st = dict(with_paint_depth(built[0], params) or {})
+    else:
+        st = dict(export_settings(session, params) or {})
+        if st:
+            st["enable_support"] = "1" if supports else "0"
+    # Sliced for the printer just read: say whether it has a track switch, as Bambu Studio does after syncing
+    # with the printer. The slice is the same either way (NOTES: 7 colours, identical with 0 and 1); beambam
+    # notes a mismatch with the printer before printing.
+    if st and session.ams and "has_filament_switcher" in st:
+        st["has_filament_switcher"] = "1" if session.track_switch else "0"
+    return print_overrides(st, params) if st else None
+
+
+def print_overrides(st: dict, params: Params) -> dict:
+    """`st` with the user's print settings (`Params.supports` … `nozzles`), a copy. `supports` "off" and
+    "plate" override the slice variant's own; "auto" keeps it (the local Slice tries both)."""
+    out = dict(st)
+    if params.supports == "off":
+        out["enable_support"] = "0"
+    elif params.supports == "plate":
+        out["enable_support"] = "1"
+        out["support_on_build_plate_only"] = "1"
+        if not str(out.get("support_type", "")).endswith("(auto)"):
+            out["support_type"] = "tree(auto)"
+    if params.layer_height is not None:
+        out["layer_height"] = f"{params.layer_height:g}"
+        # Bambu refuses a line no wider than the layer ("Too small line width", Print.cpp validate: code -51), and
+        # a project may print fine outer walls (0.2 mm): at a taller layer those lines widen just enough.
+        for key, w in thin_lines(out, params.layer_height).items():
+            out[key] = f"{w:g}"
+    if params.wall_loops is not None:
+        out["wall_loops"] = str(params.wall_loops)
+    if params.infill is not None:
+        out["sparse_infill_density"] = f"{params.infill}%"
+    if params.brim is not None:
+        out["brim_type"] = params.brim
+    if params.bed_type is not None:
+        out["curr_bed_type"] = params.bed_type
+    if params.nozzles is not None:
+        n = len(out.get("filament_settings_id") or []) or len(params.nozzles)
+        # Bambu Studio's manual grouping: the CLI reads `filament_map` (1-based extruder per filament) when the
+        # mode is "Manual" (BambuStudio.cpp, the non-auto branch) and writes the same map into the print file.
+        # Filaments past the list (unused ones the print file does not show) print on the left, Bambu's default;
+        # entries past the palette (a colour removed since) are dropped.
+        out["filament_map_mode"] = "Manual"
+        out["filament_map"] = ([str(x) for x in params.nozzles] + ["1"] * n)[:n]
+    elif str(out.get("filament_map_mode", "")).startswith("Manual"):
+        # No nozzle choice: Bambu's own split. A reference project saved with a manual map would otherwise pin
+        # every slice to it, re-indexed by material slot (not the user's map) while the panel says "Bambu's
+        # choice"; the plate map written from these settings (model3mf._plate_filament_map) follows.
+        n = len(out.get("filament_settings_id") or []) or 1
+        out["filament_map_mode"] = "Auto For Flush"
+        out["filament_map"] = ["1"] * n
+    return out
 

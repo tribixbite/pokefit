@@ -313,3 +313,118 @@ def test_core_filament_reaches_the_export(critter: Path, tmp_path: Path) -> None
     assert len(core) == len(plain) and "" in plain and "" not in core
     # The surface is the same: what was unpainted (filament 1, inherited) is now painted 1 ("4").
     assert [c or "4" for c in plain] == core
+
+
+def test_print_overrides_apply_the_print_cards_settings():
+    from pokefit.pipeline import print_overrides
+
+    st = {"filament_settings_id": ["a", "b", "c"], "enable_support": "1", "support_type": "tree(auto)",
+          "layer_height": "0.16", "wall_loops": "2", "sparse_infill_density": "15%", "brim_type": "auto_brim",
+          "filament_map_mode": "Auto For Flush", "filament_map": ["1", "1", "1"]}
+    assert print_overrides(st, Params()) == st                       # nothing chosen: the project's own
+    out = print_overrides(st, Params(supports="off", layer_height=0.2, wall_loops=3, infill=25, brim="no_brim"))
+    assert (out["enable_support"], out["layer_height"], out["wall_loops"], out["sparse_infill_density"],
+            out["brim_type"]) == ("0", "0.2", "3", "25%", "no_brim")
+    assert st["enable_support"] == "1"                               # a copy
+    plate = print_overrides({**st, "enable_support": "0", "support_type": "normal"}, Params(supports="plate"))
+    assert (plate["enable_support"], plate["support_on_build_plate_only"], plate["support_type"]) == ("1", "1", "tree(auto)")
+    # Nozzles: Bambu's manual grouping, padded with the left nozzle for filaments past the list, cut to the palette.
+    nz = print_overrides(st, Params(nozzles=[2, 1]))
+    assert nz["filament_map_mode"] == "Manual" and nz["filament_map"] == ["2", "1", "1"]
+    assert print_overrides(st, Params(nozzles=[1, 2, 2, 2]))["filament_map"] == ["1", "2", "2"]
+    # A reference saved with a manual map does not pin a slice nobody chose nozzles for (Bambu's own split).
+    manual = print_overrides({**st, "filament_map_mode": "Manual", "filament_map": ["2", "2", "1"]}, Params())
+    assert manual["filament_map_mode"] == "Auto For Flush" and manual["filament_map"] == ["1", "1", "1"]
+
+
+@pytest.mark.parametrize("bad", [{"supports": "always"}, {"layer_height": 0.5}, {"wall_loops": 0}, {"infill": 101},
+                                 {"brim": "mouse_ear"}, {"nozzles": [1, 3]}, {"nozzles": []}, {"nozzles": "left"}])
+def test_print_settings_out_of_range_are_refused(bad):
+    with pytest.raises(ValueError):
+        Params(**bad)
+
+
+def test_print_defaults_follow_an_imported_process():
+    # The Print card's "project's (…)" values with an imported process preset chosen: that preset's, not the
+    # project's (its layer height, walls and narrowest line decide the label and the thin-line note).
+    from pokefit.pipeline import BUNDLED_REFERENCE, app_config
+    from pokefit.presets import PresetLibrary, read_presets
+    from pokefit.slicer import reference_settings
+    ref = reference_settings(BUNDLED_REFERENCE)
+    proc = {"print_settings_id": "0.12 fine", "from": "User", "inherits": "0.12mm Fine @BBL X2D", "name": "0.12 fine",
+            "layer_height": "0.12", "wall_loops": "3", "outer_wall_line_width": "0.15"}
+    lib = PresetLibrary()
+    lib.add(read_presets("p.json", json.dumps(proc).encode()))
+    cfg = app_config(None, ref, "ref.json", lib)
+    d = cfg["process_defaults"]["0.12 fine"]
+    assert d["layer_height"] == 0.12 and d["wall_loops"] == 3 and d["min_line_width"] == 0.15
+    assert cfg["print_defaults"]["layer_height"] == float(ref["layer_height"])
+    assert app_config(None, ref, "ref.json", None)["process_defaults"] == {}
+
+
+def test_print_defaults_read_the_project():
+    from pokefit.pipeline import print_defaults
+
+    assert print_defaults({"layer_height": "0.16", "wall_loops": "2", "sparse_infill_density": "15%",
+                           "brim_type": "no_brim", "curr_bed_type": "Supertack Plate"}) == {
+        "layer_height": 0.16, "wall_loops": 2, "infill": 15, "brim": "no_brim", "bed_type": "Supertack Plate",
+        "min_line_width": None}
+    assert print_defaults(None) == {"layer_height": None, "wall_loops": None, "infill": None, "brim": None,
+                                    "bed_type": None, "min_line_width": None}
+    assert print_defaults({"line_width": "0.42", "outer_wall_line_width": "0.2", "support_line_width": "0",
+                           "top_surface_line_width": "100%"})["min_line_width"] == 0.2
+
+
+def test_a_tall_layer_widens_only_the_lines_it_is_too_tall_for():
+    from pokefit.pipeline import print_overrides
+
+    st = {"filament_settings_id": ["a"], "line_width": "0.42", "outer_wall_line_width": "0.2",
+          "support_line_width": "0", "layer_height": "0.16"}
+    assert print_overrides(st, Params(layer_height=0.16))["outer_wall_line_width"] == "0.2"
+    out = print_overrides(st, Params(layer_height=0.24))
+    assert (out["outer_wall_line_width"], out["line_width"], out["support_line_width"]) == ("0.26", "0.42", "0")
+
+
+def test_the_daemon_project_prints_what_the_export_prints(critter: Path, tmp_path: Path) -> None:
+    """print_project (the site's slice through beambam) and the export share the parts: with "print weak parts
+    solid" both carry the same modifier volumes (print_project used to leave them out)."""
+    from pokefit.pipeline import BUNDLED_REFERENCE, print_project
+    s = open_session(critter, BALL_3MF, BUNDLED_REFERENCE, tmp_path / "w")
+    for reinforce in (False, True):
+        p = Params(steel="US1/4x1", reinforce=reinforce)
+        exp = read_project(Path(export(s, p, tmp_path / f"e{reinforce}")["figure_3mf"])).default_object()
+        prj = read_project(Path(print_project(s, p, tmp_path / f"p{reinforce}")["file"])).default_object()
+        assert sorted(x.subtype for x in prj.parts) == sorted(x.subtype for x in exp.parts)
+
+
+def test_print_card_settings_and_nozzles_reach_the_project(critter: Path, tmp_path: Path) -> None:
+    from pokefit.pipeline import BUNDLED_REFERENCE, print_project
+    s = open_session(critter, BALL_3MF, BUNDLED_REFERENCE, tmp_path / "w")
+    p = Params(steel="US1/4x1", supports="off", layer_height=0.24, wall_loops=4, infill=30, brim="outer_only",
+               colours=["#E05028", "#161616"], nozzles=[2, 1])
+    for f in (Path(export(s, p, tmp_path / "e")["figure_3mf"]), Path(print_project(s, p, tmp_path / "p")["file"])):
+        with zipfile.ZipFile(f) as z:
+            st = json.loads(z.read("Metadata/project_settings.config"))
+            ms = z.read("Metadata/model_settings.config").decode()
+        assert (st["enable_support"], st["layer_height"], st["wall_loops"], st["sparse_infill_density"],
+                st["brim_type"]) == ("0", "0.24", "4", "30%", "outer_only"), f.name
+        assert st["filament_map_mode"] == "Manual" and st["filament_map"][:2] == ["2", "1"]
+        # The CLI reads the grouping from the plate first: it must be inside <plate>, not only in the settings.
+        plate = ms[ms.index("<plate>"):ms.index("</plate>")]
+        assert '<metadata key="filament_map_mode" value="Manual"/>' in plate
+        assert f'<metadata key="filament_maps" value="{" ".join(st["filament_map"])}"/>' in plate
+
+
+def test_the_colour_change_estimate_keeps_pinned_nozzles(critter: Path, tmp_path: Path) -> None:
+    from pokefit.pipeline import BUNDLED_REFERENCE
+    s = open_session(critter, BALL_3MF, BUNDLED_REFERENCE, tmp_path / "w")
+    p = Params(steel="US1/4x1", colours=["#E05028", "#161616"])
+    tc = analyse(s, p)[0].to_dict().get("toolchange") or {}
+    if tc.get("nozzles", 1) < 2:
+        pytest.skip("reference is a one-nozzle printer")
+    for pin in ([1, 1], [2, 1]):
+        got = analyse(s, Params(steel="US1/4x1", colours=["#E05028", "#161616"], nozzles=pin))[0].to_dict()["toolchange"]
+        assert got["nozzle_of"] == pin
+    # A list shorter than the palette: the rest print on the left, as print_overrides writes it for the slice.
+    got = analyse(s, Params(steel="US1/4x1", colours=["#E05028", "#161616"], nozzles=[2]))[0].to_dict()["toolchange"]
+    assert got["nozzle_of"] == [2, 1]

@@ -81,6 +81,19 @@ export interface Params {
   reinforce?: boolean;
   /** How far paint reaches into the figure, mm (Bambu mmu_segmented_region_max_width); null = the project's, 0 = unlimited. */
   paint_depth: number | null;
+  /** Supports in the print: "auto" (only where Bambu finds the figure needs them), "plate" (the same, standing on
+   *  the build plate only), "off". */
+  supports?: SupportMode;
+  /** Print settings for the slice; null = the project's own. */
+  layer_height?: number | null;
+  wall_loops?: number | null;
+  /** Sparse infill density, %. */
+  infill?: number | null;
+  brim?: BrimType | null;
+  /** The build plate to slice for (Bambu curr_bed_type); null = the project's. */
+  bed_type?: string | null;
+  /** The nozzle each filament prints with (index 0 = filament 1; 1 = left, 2 = right); null = Bambu's choice. */
+  nozzles?: number[] | null;
   /** Filament (palette number) the inside prints in past the paint depth; null = the object's own. */
   core_filament: number | null;
   /** Simplify the mesh when it loads (shape within 0.1 % of its size): a share of the file's triangles (0..1, the
@@ -436,6 +449,17 @@ export interface Slot {
   warning?: string;
 }
 
+/** The project's own values of the Print settings (pipeline.print_defaults): the "project's (…)" choice. */
+export interface PrintDefaults {
+  layer_height: number | null;
+  wall_loops: number | null;
+  infill: number | null;
+  brim: string | null;
+  bed_type?: string | null;
+  /** The project's narrowest line (mm): a layer this tall or taller prints those lines a little wider. */
+  min_line_width?: number | null;
+}
+
 /** A filament loaded in the printer (pokefit/printer.py). */
 export interface AmsSlot {
   slot: number;
@@ -445,6 +469,8 @@ export interface AmsSlot {
   name: string;
   /** Nozzle the AMS unit feeds (firmware id: 0 right, 1 left); null = either (track switch) or unknown. */
   extruder?: number | null;
+  /** Bambu filament id of the spool (tray_info_idx, e.g. GFL99 = Generic PLA); "" when unknown. */
+  filament_id?: string;
 }
 
 /** What the printer is doing (pokefit/printer.py PrintProgress). */
@@ -468,10 +494,48 @@ export interface PrintPlan {
   name: string;
   file: string;
   filaments: { filament: number; preset: string; type: string; colour: string; bed_temp: string; slot: number;
-    spool: AmsSlot | null }[];
+    spool: AmsSlot | null;
+    /** The nozzle the file was sliced for (slice_info group_id: 1 left, 2 right); null when not one nozzle or unknown. */
+    nozzle?: number | null }[];
   /** beambam's reading of the G-code (`beambam analyze`, file only); null with `check_error` when it failed. */
   check: PrintCheck | null;
   check_error: string;
+  /** beambam's filament -> tray check against the live AMS (reads the printer); null with `mapping_error`. */
+  mapping: PrintMapping | null;
+  mapping_error: string;
+}
+
+/** `printer.print_plan` (beambam `ams map --json` / daemon `/print/plan`). Errors refuse the print; warnings need
+ * the user's OK, which "Start print" gives (`accept_warnings`). */
+export type SupportMode = "auto" | "plate" | "off";
+
+/** Project slot i against the i-th loaded AMS tray (pokefit projectsync.compare). */
+export interface ProjectSync {
+  differs: boolean;
+  /** Slots that already match (material and colour) among those the printer has a spool for. */
+  same: number;
+  project: number;
+  printer: number;
+  /** The project's plate (curr_bed_type). */
+  plate: string | null;
+  rows: { index: number; same: boolean;
+    project: { type: string; colour: string; name: string } | null;
+    spool: { label: string; type: string; colour: string; name: string } | null }[];
+}
+export type BrimType = "auto_brim" | "outer_only" | "no_brim";
+
+export interface PrintMapping {
+  /** beambam's hash of this plan: POST /print with it starts only this plan (beambam ≥ 1.9). */
+  digest?: string;
+  filaments: { filament: number; type: string; colour: string; nozzle: string;
+    tray: { tray_id: number; label: string; type: string; colour: string } | null;
+    errors: string[]; warnings: string[] }[];
+  errors: string[];
+  warnings: string[];
+  notes: string[];
+  /** The daemon's verdict (`/print/plan`): no errors, and whether warnings need the user's OK. */
+  ok?: boolean;
+  needs_confirmation?: boolean;
 }
 
 /** `printer.print_file_check`: what the sliced G-code does, as beambam reads it. */
@@ -521,6 +585,18 @@ export interface Config {
   photos?: boolean;
   /** Local engine with beambam installed: the printer's loaded filaments can be read. */
   printer_link?: boolean;
+  /** The beambam daemon the site is connected to (browser engine): it slices and prints. */
+  beambam?: string;
+  /** The project's own layer height, walls, infill % and brim (the Print settings' "project's" choice). */
+  print_defaults?: PrintDefaults;
+  /** The same with each imported process preset applied (by name, `Params.process`): what "project's" means then. */
+  process_defaults?: Record<string, PrintDefaults>;
+  /** The project's filament list against the loaded spools (pokefit projectsync.compare); null without both. */
+  project_sync?: ProjectSync | null;
+  /** The build plate marker the printer read (X2D device.plate.cur_id), not decoded into a type. */
+  printer_plate?: string | null;
+  /** The plate on the printer by Bambu's name, when its marker is a known one (printer.PLATE_MARKERS). */
+  printer_plate_name?: string | null;
   /** The printer has a Filament Track Switch: any AMS spool can feed either nozzle. */
   track_switch?: boolean;
   /** The printer's loaded AMS filaments (once read): the slots colours are matched to. */

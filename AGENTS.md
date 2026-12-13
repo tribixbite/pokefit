@@ -15,8 +15,9 @@ One Python engine (`pokefit/`) runs two ways:
 - **Locally**: `python -m pokefit serve` (HTTP server + the web UI), or the CLI `python -m pokefit fit …`.
 - **In the browser**: the same package zipped into Pyodide in a Web Worker (`web/src/worker.ts`,
   `web/src/engine/boot.ts`); manifold-3d WASM does the booleans (`pokefit/geom.py` → `_manifold_js.py`).
-  `web/src/api.ts` uses the local server when the page is served by it, else the worker. No slicing on
-  the site.
+  `web/src/api.ts` uses the local server when the page is served by it, else the worker. The site slices and
+  prints only through a beambam daemon on the user's own device (`web/src/beambam.ts`, docs/integration.md); the
+  site itself never slices.
 
 ## Hard rules (the user's, non-negotiable)
 
@@ -78,6 +79,12 @@ End-to-end checks worth doing for engine changes (see `.claude/skills/pokefit-ve
 open a real file in the local UI, export, and `python scripts/verify_export.py <export.3mf>` (paint
 summary + Bambu slice: time, grams, colour changes, purge).
 
+On a machine where the native packages do not install (Termux on the user's phone: no manifold3d/trimesh wheels),
+the engine still runs under Node: `node scripts/engine-smoke.ts` works there and covers the Python engine, and
+`python -m mypy pokefit/<files> --ignore-missing-imports` checks types. `bun run build` then stops at
+`config.json` (it imports pokefit natively); CI builds it. Run bun as `env -u BUN_BINARY_PATH bun …` inside a
+Claude Code session (else `bun` re-runs Claude Code).
+
 ## Architecture map
 
 | Python (`pokefit/`) | Role |
@@ -87,7 +94,7 @@ summary + Bambu slice: time, grams, colour changes, purge).
 | `conform.py` | Shape for the ball: bend limbs lying out past the floor up along the sphere (`lift_start`: 2.1 mm inside the floor's reach, the tuned start on a steel's own seat), press/fill a flat base over the steel disc, or over a region (`Params.fill_area`: steel / all / circle / drawn `fill_shape`; `base_fill(region)`: a cell is filled only when ALL its underside is within the fill height, so the base is never taller than the gap + `FILL_OVERLAP`). `conform_shape` (bend + press, cached per spec without its fill: `Session._shapes`) then `conform_fill`: a fill edit only re-fills. Vertex moves only (paint survives) + a separate "flat base" part. Magnet pads (`Session.pads`, `PocketSpec.pad`) are flat-base parts too. |
 | `presets.py` | Bambu preset exports (.bbscfg / .bbsflmt / preset zips): read, resolve `inherits` against installed system profiles, merge into the reference settings; plate-compatibility check. |
 | `toolchange.py` | Colour-change cost: per-layer filament use from paint, per-nozzle simulation, best X2D nozzle split, cost per palette size (report `toolchange`), `best_value_count` = a glTF's "auto" palette size (`Session.auto_texture_count`). Calibrated on Bambu slices. |
-| `printer.py` | The printer via beambam's CLI (a subprocess: beambam has its own venv and cannot run in Pyodide): loaded AMS filaments, per-unit nozzle routing, track-switch detection, `print_progress`, `print_file_check` (`beambam analyze`, reads the file only), `CameraProxy` (live view child, tree-killed); colours matched with `remap.match_slots`. Read-only. Credentials live in `~/.x2d/credentials`, never in the repo. |
+| `printer.py` | The printer via beambam: its CLI (a subprocess: beambam has its own venv and cannot run in Pyodide), or a running beambam daemon when `POKEFIT_BEAMBAM_URL` is set (`POKEFIT_BEAMBAM_TOKEN` for its `--auth-token`; `/state`, `/print/plan`, `/print`, `/print/upload` for a daemon on another machine). Loaded AMS filaments, per-unit nozzle routing, track-switch detection, `print_progress`, `print_file_check` (`beambam analyze`, reads the file only), `print_plan` (beambam's spool check, reads the printer), `send_print` (the only call that changes the printer: on "Start print", `accept_warnings` only after `print_plan`'s warnings were shown), `CameraProxy` (live view child, tree-killed); colours matched with `remap.match_slots`. Credentials live in `~/.x2d/credentials`, never in the repo. |
 | `imageto3d.py` | Photos (front/left/back[/right]) -> coloured GLB via a local ComfyUI running Pixal3D (`python -m pokefit photos`, UI "Make one from photos", `POST /api/photos`). |
 | `photoclean.py` | Ordinary photos (stock, off-angle, in a ball) -> clean front/left/back views with Qwen-Image-Edit-2511 in ComfyUI (`photos --clean`, dialog "Or ordinary photos"), then `imageto3d`; `--pose` adds an OpenPose skeleton (`pose_skeleton`, arms down) as the last reference. Weights listed in its module doc. |
 | `gltf.py` | GLB/glTF → one part with colour as split Bambu paint; `TextureColours` re-cuts the palette (`Params.texture_colours`, plus `texture_details` high-contrast detail filaments). Module doc explains the algorithm. |
@@ -122,7 +129,9 @@ seeds for "fill" steps; a fill also takes the slivers of its colour in split tri
 | `src/api.ts`, `src/worker.ts`, `src/engine/boot.ts` | Local-server vs. Pyodide worker transport; boot fetches the wheels alongside Pyodide and unpacks them into site-packages (no micropip). |
 | `build.ts`, `pack.ts`, `src/version.ts` | Bundles, `pokefit.zip`, build-hash `?v=` stamps on every asset URL. |
 | `src/handoff.ts` | Models from other apps (craftmatic): `pokefit:load` postMessage from trusted origins, `?url=`. |
-| `src/printer.ts` | Printer card (local): "Watch the printer" = camera + status every 15 s while visible. |
+| `src/printer.ts` | Printer card: "Watch the printer" = camera (local) + status every 15 s while visible. |
+| `src/printconfirm.ts` | Send to printer: filament -> spool rows (slot pickers of the live spools), beambam's verdict, spools re-read while open and re-planned on change, "Start print". Local server or daemon (`ConfirmSource`). |
+| `src/beambam.ts` | The site's link to a beambam daemon on the user's device: `/state`, `/slice`, `/print/plan`, `/print`; opt-in, remembered. |
 | `public/` | Static files: CNAME, og.gif, icons, `llms.txt` (keep it in sync with features). |
 
 ## Gotchas that cost real time (keep them in mind)
@@ -255,7 +264,9 @@ appears when the local server reaches ComfyUI at `POKEFIT_COMFY`, default http:/
 
 Plan and boundaries: `docs/integration.md`. beambam (printer control; AGPL-3.0-or-later like
 pokefit) is used as a subprocess (`POKEFIT_BEAMBAM`, default `beambam` on PATH; a venv is at `C:/git/beambam/.venv`
-on the original machine). craftmatic (TS) hands models over as files (`web/src/handoff.ts`; its side is
+on the original machine), or as a running daemon over HTTP: from the local server with `POKEFIT_BEAMBAM_URL`, and
+from the site's page itself once the user connects (`web/src/beambam.ts`; needs beambam ≥ 1.6.2 started with
+`--cors-origin https://pokefit.party`). craftmatic (TS) hands models over as files (`web/src/handoff.ts`; its side is
 `web/src/viewer/pokefit-handoff.ts`, "Fit in a Pokéball").
 
 ## Testing the UI with a browser agent
@@ -271,6 +282,12 @@ PointerEvents on the canvas from JS (the tool's drags do not stroke; a stroke th
 OrbitControls, whose `setPointerCapture` then throws for the fake pointer id). Time engine calls by wrapping
 `Worker.prototype.postMessage` and matching reply ids. Long scripts: start them without awaiting and read results
 from `window` later (the JS tool times out at 45 s).
+
+The site's print flow against a beambam daemon (no browser tool needed): serve `web/dist` on 127.0.0.1:8770, start
+`beambam daemon --http 127.0.0.1:8765 --cors-origin http://127.0.0.1:8770`, open the page in Chrome on the phone and
+drive it over DevTools (`adb forward tcp:9222 localabstract:chrome_devtools_remote`, then `Runtime.evaluate` on the
+page's websocket). Android freezes a backgrounded browser's renderer: `cmd activity unfreeze --sticky <pid>`. Never
+press Start print without the user's OK.
 
 ## Where things stand
 

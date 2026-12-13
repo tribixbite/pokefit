@@ -15,6 +15,11 @@ import {
   budgetCount, budgetShare, countBudget, LEVELS, levelName, shareToSlider, SLIDER_MAX, sliderBudget,
 } from "./simplify";
 import { closeSlotPicker, slotPicker, type SlotChoice } from "./slotpicker";
+import { SliceGate } from "./slicegate";
+import { openPrintConfirm, planNamesSlicedNozzles, remapFilamentMap, type ConfirmSource } from "./printconfirm";
+import { bindPrintSettings, showPrintSettings } from "./printsettings";
+import { renderProjectSync } from "./projectsync";
+import { engineWaitText, isLoopback, normaliseUrl, startCommand } from "./beambam";
 import type {
   AmsSlot, Check, Config, FillArea, Params, PrintPlan, RegionView, Report, SliceResult, SliceVariants, SteelRow,
 } from "./types";
@@ -45,6 +50,7 @@ let defaults: Params = {
   process: null, bend: null, flat_base: null, flat_depth: 1.2, flat_fill: 2.5, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null,
   filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null, texture_details: 0, strengthen: 0,
   simplify: null, despeckle: 0.5, strengthen_at: null, reinforce: false, flexi_gap: 0.4,
+  supports: "auto", layer_height: null, wall_loops: null, infill: null, brim: null, bed_type: null, nozzles: null,
 };
 /** Settings the user changed are remembered in this browser and are the next figure's defaults (prefs.ts). */
 const prefStore = browserStore();
@@ -218,6 +224,10 @@ async function init(): Promise<void> {
   syncControls();
   renderSlots(cfg);
   renderPrinter(cfg);
+  // The site, connected to beambam on an earlier visit: connect again (the browser already allowed it).
+  $<HTMLInputElement>("beambamUrl").value = api.beambamLink().url;
+  $<HTMLInputElement>("beambamToken").value = api.beambamLink().token ?? "";
+  if (cfg.engine === "browser" && api.beambamLink().enabled) void linkBeambam(true, true);
 
   const query = new URLSearchParams(location.search);
   const path = query.get("path");
@@ -297,16 +307,28 @@ function renderSlots(cfg: Config): void {
 
 /** Print card: Bambu slicing needs the desktop slicer, so it only exists in the local version. */
 function renderPrinter(cfg: Config): void {
-  $("printerInfo").textContent = cfg.engine === "browser"
-    ? "Print time and filament come from Bambu Studio itself, which only runs on your computer: install pokefit " +
-      "locally (see About) to slice. Everything else runs here in your browser."
-    : cfg.slicer
-      ? `Sliced with your ${cfg.printer} / ${cfg.process} settings (from ${cfg.reference}).`
-      : "Bambu Studio not found — slicing unavailable; geometry checks still run.";
-  ($("sliceBtn") as HTMLButtonElement).disabled = !cfg.slicer;
-  // Slicing controls only where a slicer exists (the local version).
+  // The site slices and prints through a beambam daemon on the user's device once connected to it.
+  const daemon = cfg.engine === "browser" && Boolean(cfg.beambam);
+  $("printerInfo").textContent = daemon
+    ? `Slices and prints through beambam at ${cfg.beambam}: its Bambu Studio slices with this figure's settings, ` +
+      "and you confirm the spool of every filament before the print starts."
+    : cfg.engine === "browser"
+      ? "Print time and filament come from Bambu Studio itself, which does not run in a browser: connect to " +
+        "beambam on this device (below) to slice and print, or install pokefit locally (see About). Everything " +
+        "else runs here in your browser."
+      : cfg.slicer
+        ? `Sliced with your ${cfg.printer} / ${cfg.process} settings (from ${cfg.reference}).`
+        : "Bambu Studio not found — slicing unavailable; geometry checks still run.";
+  updateSliceBtn(cfg);
+  // Slicing controls only where a slicer exists (the local version, or beambam for the site).
   // The material picker also sets the exported 3MF's filament settings, so it shows everywhere.
-  $("sliceRow").hidden = cfg.engine === "browser";
+  $("sliceRow").hidden = cfg.engine === "browser" && !daemon;
+  $("x10Row").hidden = daemon;               // beambam slices the one print file
+  $("beambamRow").hidden = cfg.engine !== "browser";
+  $("beambamBtn").textContent = daemon ? "Disconnect" : "Connect to beambam";
+  $<HTMLInputElement>("beambamUrl").disabled = daemon;
+  $<HTMLInputElement>("beambamToken").disabled = daemon;
+  showLinkHelp();
   $("engineWhere").textContent = cfg.engine === "browser" ? "in your browser" : "local";
   // The bundled default project is a JSON profile: name it as such rather than by file name.
   $("refInfo").textContent = !cfg.reference ? "" : cfg.reference.endsWith(".json")
@@ -316,6 +338,8 @@ function renderPrinter(cfg: Config): void {
   $("amsRow").hidden = !cfg.printer_link;
   $("printerCard").hidden = !cfg.printer_link;
   $("amsClear").hidden = !cfg.ams.length;
+  renderProjectSync($("projectSync"), cfg, { adopt: adoptPrinter, download: downloadProject,
+    plate: () => state.params.bed_type ?? null });
   // Without a track switch each AMS unit is wired to one nozzle: show which (R / L) beside each spool.
   const side = (a: AmsSlot): string => (cfg.track_switch || a.extruder == null ? "" : a.extruder === 1 ? " (L)" : " (R)");
   $("amsInfo").textContent = cfg.ams.length
@@ -354,7 +378,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
     object_id: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null, texture_details: 0,
-    limbs: null, strengthen: 0, strengthen_at: null,
+    limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
     fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
   try {
@@ -540,6 +564,7 @@ function syncControls(): void {
   for (const [id, key] of POCKET_INPUTS) $<HTMLInputElement>(id).value = String(p[key]);
   syncFillCircle();
   weak.sync();
+  showPrintSettings(p, state.config);
 }
 
 const ORIGIN_TEXT: Record<string, string> = {
@@ -687,10 +712,14 @@ async function runAnalyse(rememberIt = true): Promise<void> {
   const seq = ++state.seq;
   paintDirty = false;
   busy(true);
+  // Before the analysis, not only after it: a change that makes the slice stale also drops its nozzle choice
+  // (`sliceStale`), and the colour-change estimate must not use that map for the changed figure.
+  staleIfChanged();
   try {
     // Quick first (fit, pockets, preview): the printability checks follow in a second call.
     const rep = await api.analyse(state.session, state.params, true);
     if (seq !== state.seq) return;          // a newer request superseded this one
+    staleIfChanged();
     show(rep);
     await completeChecks(rep, seq);
   } catch (e) {
@@ -1058,51 +1087,328 @@ function sliceLine(label: string, r: SliceResult | undefined): HTMLElement {
     h("td", { cls: "muted", textContent: extra }));
 }
 
+/** A slice (and any confirm panel under it) made with settings that changed since: replace it with `why`, so
+ * Start print cannot send a print file that no longer matches what the page shows. */
+function sliceStale(why: string): void {
+  // A nozzle choice belongs to the print file it was sliced for: kept past it, Export and the colour-change
+  // estimate would apply a map keyed by filament number to another palette or setup.
+  state.params.nozzles = null;
+  const out = $("sliceOut");
+  if (out.childElementCount) out.replaceChildren(h("div", { cls: "muted", textContent: why }));
+  gate.stale();        // a slice still running was made with the old settings: its result is dropped
+}
+/** Which slice is current and whether Slice can run (a dropped beambam slice keeps the daemon busy). */
+const gate = new SliceGate(() => updateSliceBtn());
+
+/** Slice is on with a slicer (the local one or beambam's), and off while the current slice runs or the daemon is
+ * still busy with one (it slices one at a time: a new one would be refused until that ends). */
+function updateSliceBtn(cfg: Config | null = state.config): void {
+  const btn = document.getElementById("sliceBtn") as HTMLButtonElement | null;
+  if (!btn) return;
+  const { disabled, waiting } = gate.button(Boolean(cfg?.slicer), api.viaDaemon());
+  btn.disabled = disabled;
+  btn.title = waiting ? "beambam is still slicing: Slice is back when it is done." : "";
+  const out = document.getElementById("sliceOut");
+  const wait = document.getElementById("sliceWait");
+  if (waiting && out && !wait && out.childElementCount) {
+    // Under the slice output (e.g. "Slice again to print it"): why the button is still off.
+    out.append(h("div", { id: "sliceWait", cls: "muted",
+      textContent: "beambam is finishing a slice it started (it slices one at a time): Slice is back when it is done." }));
+  } else if (!waiting) {
+    wait?.remove();
+  }
+}
+/** What the slice on screen was made from (`sliceKey`); null: no slice shown. */
+let slicedKey: string | null = null;
+
+/** Everything a slice depends on: the figure's params (not the nozzle choice, which a re-slice in the confirm
+ * panel changes itself), the project, the printer link and its spools. */
+function sliceKey(): string {
+  const c = state.config;
+  return JSON.stringify([{ ...state.params, nozzles: null }, state.session, c?.reference, c?.beambam ?? null,
+    (c?.ams ?? []).map((a) => [a.slot, a.type, a.colour, a.filament_id ?? ""])]);
+}
+
+/** After any change: a slice made from something else is out of date. */
+function staleIfChanged(): void {
+  if (slicedKey !== null && sliceKey() !== slicedKey) {
+    slicedKey = null;
+    sliceStale("The figure, its project or the spools changed since this slice: Slice again to print it.");
+  }
+}
+
 async function doSlice(): Promise<void> {
   if (!state.session) return;
   const btn = $<HTMLButtonElement>("sliceBtn");
   const out = $("sliceOut");
-  btn.disabled = true;
+  if (btn.disabled) return;               // e.g. beambam still running a dropped slice (updateSliceBtn)
   out.replaceChildren(h("div", { cls: "muted", textContent: "Slicing with Bambu Studio…" }));
+  // A Slice from here is Bambu's own nozzle split: nozzles are chosen per print file, in its confirm panel (a
+  // map kept across slices would pin by filament number, which a palette change renumbers).
+  state.params.nozzles = null;
+  confirmPanel?.stop();
+  const gen = gate.begin();
+  const key = sliceKey();
+  if (api.viaDaemon()) {
+    await sliceWithDaemon(state.session, out, gen, key);
+    return;
+  }
   try {
     const x10 = $<HTMLInputElement>("x10Toggle").checked;
     const res: SliceVariants = await api.slice(state.session, state.params, x10, (s) => {
-      out.firstElementChild!.textContent = `Slicing with Bambu Studio… ${Math.round(s)} s`;
+      if (gate.isCurrent(gen)) out.firstElementChild!.textContent = `Slicing with Bambu Studio… ${Math.round(s)} s`;
     });
+    if (!gate.isCurrent(gen)) return;            // settings changed meanwhile: sliceStale said so
+    slicedKey = key;
     const needs = res.supports_needed;
+    const mode = state.params.supports ?? "auto";
+    // Supports chosen by the user: one slice, so "needed" was not tested.
     const verdict = h("div", {
       cls: `verdict ${needs ? "yes" : "no"}`,
-      textContent: needs === null ? "Supports: unknown" : needs ? "Supports needed" : "No supports needed",
+      textContent: mode === "off" ? "Supports: off (your choice)"
+        : mode === "plate" ? `Supports from the plate only: ${needs ? "Bambu added some" : "none needed"}`
+          : needs === null ? "Supports: unknown" : needs ? "Supports needed" : "No supports needed",
     });
     const per = res.x10?.ok ? h("div", { cls: "muted", textContent:
       `10× plate: ${formatDuration(res.x10.seconds / 10)} and ${(res.x10.grams / 10).toFixed(1)} g per figure` }) : "";
     const tbl = h("table", { cls: "tbl" },
       h("thead", {}, h("tr", {}, ...["", "time", "filament", ""].map((t) => h("th", { textContent: t })))),
       h("tbody", {},
-        sliceLine("1× no supports", res.off),
-        sliceLine("1× auto supports", res.auto),
+        ...(mode === "auto" ? [sliceLine("1× no supports", res.off), sliceLine("1× auto supports", res.auto)]
+          : [sliceLine(mode === "off" ? "1× no supports" : "1× supports from the plate", res.auto)]),
         res.x10 ? sliceLine(`10× ${needs ? "with" : "no"} supports`, res.x10) : h("tr")));
     applySlicerVerdict(res);
-    const warn = [...res.off.warnings, ...res.auto.warnings].filter(Boolean);
+    const warn = [...new Set([...res.off.warnings, ...res.auto.warnings])].filter(Boolean);
     const pf = res.print_file;
     const print = pf ? h("div", {},
       h("a", { href: pf.url, download: pf.name, textContent: `⬇ ${pf.name}`,
         title: "Sliced and ready to print: send it from Bambu Studio or Handy, copy it to the SD card, or beambam print" }),
       h("span", { cls: "muted", textContent: ` — ready to print (${needs ? "with" : "no"} supports)` })) : "";
+    const current = pf ? { file: pf.file, slots: res.ams_slots ?? [] } : null;
     // Send to printer: only when the slice was made for the printer's AMS spools (ams_slots).
     const send = pf && res.ams_slots && state.config?.printer_link
       ? h("div", { cls: "row" }, h("button", { cls: "btn", textContent: "Send to printer…",
-        onclick: () => void showPrintPlan(pf.file, res.ams_slots ?? []) }))
+        onclick: () => void showPrintPlan(current!) }))
       : pf && state.config?.printer_link
         ? h("div", { cls: "muted", textContent: unmappedText() })
         : "";
     out.replaceChildren(verdict, tbl, per, print, send, h("div", { id: "printPlan" }),
       ...warn.map((w) => h("div", { cls: "muted", textContent: `Bambu: ${w}` })));
   } catch (e) {
-    out.replaceChildren(h("div", { cls: "err", textContent: (e as Error).message }));
+    if (gate.isCurrent(gen)) out.replaceChildren(h("div", { cls: "err", textContent: (e as Error).message }));
   } finally {
-    btn.disabled = !state.config?.slicer;
+    // Only the current slice's end turns Slice back on: a dropped one ending must not while a newer one runs.
+    gate.end(gen);
   }
+}
+
+/** The site: the engine builds the print project, the beambam daemon on this device slices it. */
+async function sliceWithDaemon(session: string, out: HTMLElement, gen: number, key: string): Promise<void> {
+  try {
+    const res = await gate.daemonSlice(() => api.sliceOnPrinter(session, state.params, (s, what) => {
+      if (gate.isCurrent(gen)) out.firstElementChild!.textContent = `${what ? what[0].toUpperCase() + what.slice(1) : "Slicing"}… ${Math.round(s)} s`;
+    }));
+    if (!gate.isCurrent(gen)) return;            // settings changed meanwhile: sliceStale said so
+    slicedKey = key;
+    // One holder for the current print file: a re-slice in the panel replaces it, and "Send to printer…"
+    // opened again must show and print that one, not the first.
+    const current = { res };
+    out.replaceChildren(
+      h("div", { id: "sliceSummary", textContent: daemonSummary(res) }),
+      h("div", { cls: "row" }, h("button", { cls: "btn", textContent: "Send to printer…",
+        onclick: () => showDaemonPlan(session, current) })),
+      h("div", { id: "printPlan" }),
+      ...res.warnings.map((w) => h("div", { cls: "muted", textContent: `Bambu: ${w}` })));
+  } catch (e) {
+    if (gate.isCurrent(gen)) out.replaceChildren(h("div", { cls: "err", textContent: (e as Error).message }));
+  } finally {
+    gate.end(gen);
+  }
+}
+
+/** "Sliced by beambam: 2h 44m and 31.7 g (19.2 g + …), supports where needed, filament 2 on the right nozzle." */
+function daemonSummary(res: api.DaemonSliceResult): string {
+  const sup = { auto: "supports only where Bambu finds the figure needs them", plate: "supports from the plate only",
+    off: "no supports" }[state.params.supports ?? "auto"];
+  return `Sliced by beambam: ${formatDuration(res.seconds)} and ${res.grams.toFixed(1)} g ` +
+    `(${res.grams_per_filament.map((g) => `${g.toFixed(1)} g`).join(" + ")}), ${sup}` +
+    (state.params.nozzles ? `, ${nozzleText(state.params.nozzles)}.` : ".");
+}
+
+/** "filaments 1, 4 on the left nozzle, 2, 3 on the right" */
+function nozzleText(nozzles: number[]): string {
+  const side = (n: number): string => nozzles.map((x, i) => (x === n ? i + 1 : 0)).filter(Boolean).join(", ");
+  const l = side(1), r = side(2);
+  return [l && `filament${l.includes(",") ? "s" : ""} ${l} on the left nozzle`,
+    r && `${l ? "" : "filament" + (r.includes(",") ? "s " : " ")}${r} on the right`].filter(Boolean).join(", ");
+}
+
+/**
+ * The start command for the address typed, and the access-token field where it is needed: a daemon on another
+ * machine requires one (beambam refuses a LAN bind without it); one on this device does not, so the usual connect
+ * stays one field.
+ */
+function showLinkHelp(): void {
+  const typed = $<HTMLInputElement>("beambamUrl").value;
+  let url = api.beambamLink().url;
+  try {
+    if (typed.trim()) url = normaliseUrl(typed);
+  } catch { /* not an address yet: keep the last good one */ }
+  $("beambamCmd").textContent = startCommand(location.origin, url);
+  const token = $<HTMLInputElement>("beambamToken");
+  token.hidden = isLoopback(url) && !token.value && !api.beambamLink().token;
+}
+
+/** The site: connect to (or disconnect from) the beambam daemon on this device. `quiet`: the automatic
+ * reconnect on page load, which reports in the Print card instead of covering the page. */
+async function linkBeambam(on: boolean, quiet: boolean): Promise<void> {
+  const info = $("beambamInfo");
+  info.textContent = on ? "Connecting to beambam…" : "";
+  if (!quiet) busy(true, on ? "Connecting to beambam…" : "Disconnecting…");
+  try {
+    state.config = on ? await api.connectBeambam($<HTMLInputElement>("beambamUrl").value,
+      $<HTMLInputElement>("beambamToken").value, (engine) => { info.textContent = engineWaitText(engine); })
+      : await api.disconnectBeambam();
+    renderPrinter(state.config);
+    if (!on) printerCard.stop();          // the camera stream and status poll were that daemon's
+    staleIfChanged();                     // a print file on the daemon just left is no longer reachable
+    info.textContent = on ? `Connected: ${state.config.ams.length} spools loaded. Slice, then Send to printer.` : "";
+    state.params.filament_map = null;
+    if (state.session) await runAnalyse();
+  } catch (err) {
+    info.textContent = (err as Error).message;
+    if (state.config) renderPrinter(state.config);
+    if (/access token/.test(info.textContent)) $("beambamToken").hidden = false;   // beambam answered 401
+  } finally {
+    if (!quiet) busy(false);
+  }
+}
+
+/** "Use the printer's filaments": the project's filament list becomes the loaded spools (and its plate the one
+ * chosen in Print settings), then everything is matched and checked again. */
+async function adoptPrinter(): Promise<void> {
+  busy(true, "Taking the printer's filaments…");
+  try {
+    // The plate on the printer when its marker is a known one (what the button names), else the one chosen in
+    // Print settings. Once the project has it, the Print settings choice is no longer needed.
+    const plate = state.config?.printer_plate_name ?? state.params.bed_type ?? "";
+    const { config, warnings } = await api.adoptPrinter(plate);
+    state.config = config;
+    if (plate) state.params.bed_type = null;
+    renderSlots(state.config);
+    renderPrinter(state.config);
+    syncControls();
+    state.params.filament_map = null;
+    state.params.slot = config.default_slot ?? state.params.slot;   // its old index named another material
+    sliceStale("The project's filaments changed: Slice again to print with them.");
+    if (state.session) await runAnalyse();
+    const left = config.project_sync?.differs ? config.project_sync.printer - config.project_sync.same : 0;
+    toast(warnings.length || left
+      ? [left ? `${left} slot${left > 1 ? "s" : ""} could not take the spool's material (see Slot by slot).` : "",
+        ...warnings].filter(Boolean).join(" ")
+      : "The project now lists the printer's filaments. Download the updated project to keep it.");
+  } catch (e) {
+    toast((e as Error).message);
+  } finally {
+    busy(false);
+  }
+}
+
+/** Save the project as now in use (a copy of the user's .3mf with the new settings, else a project .json). */
+async function downloadProject(): Promise<void> {
+  try {
+    const { name, blob } = await api.updatedProject();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+  } catch (e) {
+    toast(`Could not build the project: ${(e as Error).message}`);
+  }
+}
+
+/** Read the printer's spools for an open confirm panel, keeping the Print card and colour matching current. */
+async function liveTrays(): Promise<AmsSlot[]> {
+  const before = state.config?.ams ?? [];
+  const cfg = await api.readPrinter(false);
+  // The engine now matches against the new reading: a manual colour -> slot choice is a position in that list, so
+  // a spool loaded or run out would shift it onto another tray for the next re-slice. Keep each on its tray.
+  state.params.filament_map = remapFilamentMap(state.params.filament_map, before, cfg.ams);
+  state.config = cfg;
+  renderPrinter(cfg);
+  return cfg.ams;
+}
+
+/**
+ * The confirm panel on screen, if any: only one at a time, and none opened while it re-slices or sends a print
+ * (the panels of one slice share its print-file holder, so a second one could show file A and print file B).
+ */
+let confirmPanel: { stop: () => void; busy: number } | null = null;
+/** The Printer card (camera + status): stopped when the printer link goes. */
+let printerCard: PrinterCard;
+
+/** Open the confirm panel for `src`, closing the previous one; refuses (false) while that one is busy. */
+function openConfirm(src: ConfirmSource, initial: number[] | null, header: (string | HTMLElement)[],
+  notes: string[] = []): boolean {
+  if (confirmPanel && confirmPanel.busy > 0) {
+    toast("Wait for the panel below: it is slicing again or sending the print.");
+    return false;
+  }
+  confirmPanel?.stop();
+  const me = { stop: () => {}, busy: 0 };
+  const track = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+    me.busy++;
+    try {
+      return await fn(...a);
+    } finally {
+      me.busy--;
+    }
+  };
+  const tracked: ConfirmSource = { ...src, start: track(src.start), renozzle: src.renozzle && track(src.renozzle) };
+  me.stop = openPrintConfirm($("printPlan"), tracked, initial, header, notes);
+  confirmPanel = me;
+  return true;
+}
+
+/** The site: confirm and print a file the beambam daemon sliced. Choosing other nozzles slices it again there. */
+function showDaemonPlan(session: string, current: { res: api.DaemonSliceResult }): void {
+  const head = (): string[] => [`${current.res.name}: ${formatDuration(current.res.seconds)}, ` +
+    `${current.res.grams.toFixed(1)} g. Each filament prints from:`];
+  const src: ConfirmSource = {
+    pollMs: 4000,                   // the daemon answers from its cache in milliseconds
+    plan: (slots) => api.daemonPlan(current.res.file, slots),
+    trays: liveTrays,
+    plate: () => state.config?.printer_plate ?? null,
+    start: (slots, accept, onTick, digest) => api.daemonPrint(current.res.file, slots, accept, onTick, digest),
+    nozzles: () => state.params.nozzles ?? null,
+    // Only from a daemon whose plan names the nozzles Bambu really sliced on: an older one reports the map asked
+    // for (all left under Bambu's own split), and a pick built on that would move the other filaments too.
+    renozzle: api.daemonCan("plan-sliced-nozzles") ? async (nozzles, onTick) => {
+      const p = state.params;        // the figure this panel is for, even if another opens meanwhile
+      const before = p.nozzles ?? null;
+      const gen = gate.gen;
+      p.nozzles = nozzles;
+      try {
+        current.res = await gate.daemonSlice(() => api.sliceOnPrinter(session, p, onTick));
+      } catch (e) {
+        gate.restoreNozzles(p, before, gen);
+        throw e;
+      }
+      // The summary on screen is this slice's only while no newer Slice or change replaced it.
+      const sum = gate.isCurrent(gen) ? document.getElementById("sliceSummary") : null;
+      if (sum) sum.textContent = daemonSummary(current.res);
+      return head();
+    } : undefined,
+    // No signing key on this beambam? Offer Bambu Connect (its machine, the user's Bambu login) where it is
+    // installed. `current.res.file` follows a re-slice (renozzle), so the closure sends whatever is current.
+    connect: api.daemonConnectProblem() === "" ? () => api.daemonConnect(current.res.file, current.res.name) : undefined,
+    signingNote: (() => { const s = api.daemonSigning(); return s && !s.ready ? s.problem : undefined; })(),
+  };
+  openConfirm(src, current.res.ams_slots, head(),
+    api.daemonCan("plan-sliced-nozzles") ? [] : ["Update beambam to choose each filament's nozzle here."]);
 }
 
 /** Why a sliced file cannot be sent: the AMS was not read, or some colour has no loaded spool near it. */
@@ -1122,45 +1428,73 @@ function swatch(colour: string): HTMLSpanElement {
   return e;
 }
 
-/** What the print file will print, each filament from its AMS spool, with "Start print" (the only control
- * in pokefit that starts the printer; beambam re-checks every spool before it starts). */
-async function showPrintPlan(file: string, slots: number[]): Promise<void> {
+/** Local version: what the print file will print, each filament from its AMS spool, with "Start print" (the
+ * only control in pokefit that starts the printer; beambam re-checks every spool before it starts). */
+async function showPrintPlan(current: { file: string; slots: number[] }): Promise<void> {
+  if (confirmPanel && confirmPanel.busy > 0) {
+    toast("Wait for the panel below: it is slicing again or sending the print.");
+    return;
+  }
+  const slots = current.slots;
   const box = $("printPlan");
   box.replaceChildren(h("div", { cls: "muted", textContent: "Reading the print file…" }));
+  let plan: PrintPlan;
   try {
-    const plan = await api.printPlan(file, slots);
-    const rows = plan.filaments.map((f) => h("tr", {},
-      h("td", {}, swatch(f.colour), ` ${f.filament} · ${f.type}`),
-      h("td", { textContent: "→" }),
-      h("td", {}, f.spool ? swatch(f.spool.colour) : "",
-        f.spool ? ` ${f.spool.label} · ${f.spool.type}` : ` slot ${f.slot} (not read)`),
-      h("td", { cls: "muted", textContent: f.preset.replace(/ @BBL.*$/, "") })));
-    const status = h("div", { cls: "muted" });
-    const start = h("button", { cls: "btn primary", textContent: "Start print" }) as HTMLButtonElement;
-    const cancel = h("button", { cls: "btn", textContent: "Cancel", onclick: () => box.replaceChildren() });
-    start.addEventListener("click", async () => {
-      start.disabled = true;
-      status.textContent = "Uploading to the printer and starting…";
-      try {
-        const output = await api.startPrint(file, slots, (s, what) => {
-          status.textContent = `${what || "Sending"}… ${Math.round(s)} s`;
-        });
-        status.textContent = `Started. ${output.split("\n").filter(Boolean).slice(-1)[0] ?? ""}`;
-      } catch (e) {
-        status.textContent = (e as Error).message;
-        start.disabled = false;
-      }
-    });
-    box.replaceChildren(
-      h("div", { cls: "print-plan" },
-        h("div", { textContent: `${plan.name} on the ${plan.plate} (bed ${plan.filaments[0]?.bed_temp ?? "?"} °C):` }),
-        h("table", { cls: "tbl" }, h("tbody", {}, ...rows)),
-        printCheckView(plan),
-        h("div", { cls: "muted", textContent: "Check the plate is clean and the spools are right: this starts the printer." }),
-        h("div", { cls: "row" }, start, cancel), status));
+    plan = await api.printPlan(current.file, slots);
   } catch (e) {
     box.replaceChildren(h("div", { cls: "err", textContent: (e as Error).message }));
+    return;
   }
+  let last: PrintPlan | null = plan;
+  let fresh = true;                       // the panel's first plan is the one just read
+  const session = state.session;
+  const src: ConfirmSource = {
+    pollMs: 6000,                         // `beambam status` alone takes ~2.6 s without its daemon
+    nozzles: () => state.params.nozzles ?? null,
+    async renozzle(nozzles, onTick) {
+      if (!session) throw new Error("Open the figure again first.");
+      const p = state.params;        // the figure this panel is for, even if another opens meanwhile
+      const before = p.nozzles ?? null;
+      const gen = gate.gen;
+      p.nozzles = nozzles;
+      try {
+        const res = await api.slice(session, p, false, (sec) => onTick(sec, "slicing"));
+        if (!res.print_file) throw new Error([...res.auto.warnings, res.auto.error ?? "Bambu made no print file"].filter(Boolean).join("; "));
+        plan = await api.printPlan(res.print_file.file, slots);
+        current.file = res.print_file.file;          // "Send to printer…" again opens this one
+      } catch (e) {
+        gate.restoreNozzles(p, before, gen);
+        throw e;
+      }
+      last = plan;
+      fresh = true;
+      return [`${plan.name} on the ${plan.plate} (bed ${plan.filaments[0]?.bed_temp ?? "?"} °C). Each filament prints from:`,
+        printCheckView(plan)];
+    },
+    async plan(s) {
+      if (!(fresh && s && s.join() === slots.join())) last = await api.printPlan(current.file, s ?? slots);
+      fresh = false;
+      if (!last?.mapping) throw new Error(`Spool check unavailable: ${last?.mapping_error ?? "no answer"}`);
+      return last.mapping;
+    },
+    // Left / Right only when beambam's plan names the nozzles the file was sliced on (it reads slice_info since
+    // "plan-sliced-nozzles"): checked against the file itself, whichever beambam (CLI or daemon) answers.
+    nozzlesKnown: (m) => planNamesSlicedNozzles(m, last?.filaments ?? []),
+    trays: liveTrays,
+    plate: () => state.config?.printer_plate ?? null,
+    // The plan's digest: the local server plans again just before it starts and refuses a changed plan, so
+    // accepting the warnings covers only the ones on screen.
+    start: (s, accept, onTick, digest) => api.startPrint(current.file, s, onTick, accept, digest),
+    note: (filament) => {
+      const p = last?.filaments.find((x) => x.filament === filament)?.preset;
+      return p ? `sliced as ${p.replace(/ @BBL.*$/, "")}` : "";
+    },
+  };
+  openConfirm(src, slots, [
+    `${plan.name} on the ${plan.plate} (bed ${plan.filaments[0]?.bed_temp ?? "?"} °C). Each filament prints from:`,
+    printCheckView(plan)],
+  // Shown when the plan's nozzles do not match the file's (`nozzlesKnown`): an older beambam.
+  ["Update beambam to choose each filament's nozzle here."]);
 }
 
 /** beambam's check of the G-code before "Start print": time, weight, waste (purge + prime tower), nozzle swaps, its warnings. */
@@ -1612,9 +1946,21 @@ function bind(): void {
   $("autoPockets").addEventListener("click", () => { state.params.pockets = null; void runAnalyse(); });
   $<HTMLSelectElement>("slotSelect").addEventListener("change", (e) => {
     state.params.slot = +(e.target as HTMLSelectElement).value;
+    staleIfChanged();
+  });
+  bindPrintSettings({
+    params: () => state.params,
+    config: () => state.config,
+    changed: (reanalyse) => {
+      remember();
+      sliceStale("Print settings changed: Slice again to print with them.");
+      if (state.config) renderPrinter(state.config);          // the plate line compares the chosen plate
+      if (reanalyse && state.session) void runAnalyse();      // layer height feeds the islands check
+    },
   });
   $<HTMLSelectElement>("processSelect").addEventListener("change", (e) => {
     state.params.process = (e.target as HTMLSelectElement).value || null;
+    showPrintSettings(state.params, state.config);   // "project's (…)" and the thin-line note follow the preset
     if (state.session) void runAnalyse();     // layer height feeds the islands check
   });
   // The printer's AMS (local engine with beambam): match colours to what is loaded.
@@ -1632,10 +1978,17 @@ function bind(): void {
     }
   };
   $("amsBtn").addEventListener("click", () => void printer(false));
-  new PrinterCard($<HTMLButtonElement>("watchBtn"), $("printerStatus"), $<HTMLImageElement>("camView"));
+  printerCard = new PrinterCard($<HTMLButtonElement>("watchBtn"), $("printerStatus"), $<HTMLImageElement>("camView"));
   $("amsClear").addEventListener("click", () => void printer(true));
   // The same switch beside the slot map: read the AMS, or go back to the project's slots.
   $("slotSourceBtn").addEventListener("click", () => void printer(Boolean(state.config?.ams.length)));
+  $("beambamBtn").addEventListener("click", () => void linkBeambam(!state.config?.beambam, false));
+  for (const id of ["beambamUrl", "beambamToken"]) {
+    $(id).addEventListener("keydown", (e) => {
+      if ((e as KeyboardEvent).key === "Enter") void linkBeambam(true, false);
+    });
+  }
+  $("beambamUrl").addEventListener("input", showLinkHelp);
   // Recolour the figure with the matched filaments' colours (what will actually print).
   $("snapColours").addEventListener("click", () => {
     const rep = state.report;

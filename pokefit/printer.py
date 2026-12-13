@@ -11,11 +11,26 @@ The loaded trays, in order — AMS A slots 1–4, B 1–4, … then the external
 Studio's "sync AMS" makes a project's filament list, so they serve as the slots the figure's colours
 are matched to (`remap.match_slots`), and their colours can replace the figure's palette.
 
+Two ways to reach beambam (both local-only):
+
+* its CLI as a child process (default; `POKEFIT_BEAMBAM` or `beambam` on PATH): every call opens its own
+  printer connection (`beambam status` ≈ 2.6 s);
+* a running beambam daemon (`beambam daemon --http 127.0.0.1:8765`), when `POKEFIT_BEAMBAM_URL` is set
+  (`POKEFIT_BEAMBAM_TOKEN` for its `--auth-token`): one long-lived connection, `/state` answers from its
+  cache in milliseconds, and printing goes through `POST /print/plan` + `POST /print`. The daemon must run on
+  this machine, or files are first sent with `POST /print/upload`.
+
+Printing is two steps either way: `print_plan` (beambam's filament -> tray check, touches nothing) is shown
+to the user, and `send_print(..., accept_warnings=True)` only after they press "Start print" having seen its
+warnings — beambam refuses a plan with warnings otherwise, and hard errors always.
+
 Dual-nozzle printers (H2D, X2D): each AMS unit's `info` hex word holds, in bits 8-11, the nozzle it is
 wired to (0 right, 1 left), or 0xE when a Filament Track Switch is installed and routes any unit to either
 nozzle (`device.fila_switch` is then present; bambuddy's reading, matching the user's X2D: 4 units, all 0xE).
 With the switch the filament-to-nozzle split is free, which is what `toolchange.plan` assumes; the CLI slice
-is identical with `has_filament_switcher` 0 or 1 (Manex Squirtle, 7 colours: 10.19 h / 145.7 g both).
+measured identical with `has_filament_switcher` 0 or 1 (Manex Squirtle, 7 colours: 10.19 h / 145.7 g both),
+but the CLI resets that setting to 0 unless passed as `--has-filament-switcher=1`, so both were probably sliced
+without the switch. TODO: re-measure with the option.
 """
 from __future__ import annotations
 
@@ -25,11 +40,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from dataclasses import asdict, dataclass
 from typing import Any
 
 TIMEOUT_S = 30.0
+POLL_S = 1.0                # daemon print-job poll interval
 
 
 @dataclass
@@ -62,8 +79,69 @@ def beambam_command() -> list[str] | None:
     return [found] if found else None
 
 
+def beambam_url() -> str | None:
+    """The beambam daemon's HTTP address (`POKEFIT_BEAMBAM_URL`, e.g. http://127.0.0.1:8765), if set."""
+    url = (os.environ.get("POKEFIT_BEAMBAM_URL") or "").strip().rstrip("/")
+    return url or None
+
+
+def _daemon(method: str, path: str, body: Any = None, *, timeout: float = TIMEOUT_S,
+            raw: bytes | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
+    """One request to the beambam daemon; its JSON reply. A 4xx/5xx with a JSON `error` raises PrinterError
+    with that message (the daemon's refusals are written for the user)."""
+    import urllib.error
+    import urllib.request
+    url = beambam_url()
+    if url is None:
+        raise PrinterError("POKEFIT_BEAMBAM_URL is not set")
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(url + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json" if raw is None
+                                          else "application/octet-stream", **(headers or {})})
+    token = os.environ.get("POKEFIT_BEAMBAM_TOKEN")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            reply = json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            reply = json.loads(exc.read() or b"{}")
+        except ValueError:
+            reply = {}
+        if isinstance(reply, dict) and exc.code in (409, 422) and "filaments" in reply:
+            return reply                              # a plan with errors is still an answer
+        msg = reply.get("error") if isinstance(reply, dict) else None
+        raise PrinterError(f"beambam daemon: {msg or exc}") from exc
+    except (OSError, ValueError) as exc:
+        raise PrinterError(f"beambam daemon at {url} not reachable ({exc}): start it with "
+                           "`beambam daemon --http 127.0.0.1:8765`, or unset POKEFIT_BEAMBAM_URL") from exc
+    if not isinstance(reply, dict):
+        raise PrinterError(f"beambam daemon sent no JSON object for {path}")
+    return reply
+
+
+def _daemon_is_local() -> bool:
+    from urllib.parse import urlparse
+    return (urlparse(beambam_url() or "").hostname or "") in ("127.0.0.1", "localhost", "::1")
+
+
+def _daemon_file(path: Path) -> str:
+    """The file path the daemon should read: this one when it runs here, else an uploaded copy."""
+    if _daemon_is_local():
+        return str(path.resolve())
+    up = _daemon("POST", "/print/upload", raw=path.read_bytes(), timeout=PRINT_TIMEOUT_S,
+                 headers={"X-Filename": path.name})
+    return str(up["file"])
+
+
 def read_state(timeout: float = TIMEOUT_S) -> dict[str, Any]:
-    """The printer's state report (`beambam status`)."""
+    """The printer's state report (the daemon's `/state`, else `beambam status`)."""
+    if beambam_url():
+        cached = _daemon("GET", "/state", timeout=timeout)
+        if not cached.get("print"):
+            raise PrinterError("the beambam daemon has no printer state yet (just started, or the printer is off)")
+        return cached
     cmd = beambam_command()
     if cmd is None:
         raise PrinterError("beambam not found: install it (pip install -e <beambam>) or set POKEFIT_BEAMBAM")
@@ -103,6 +181,24 @@ def _unit_extruder(info: Any) -> int | None:
 
 # TODO: without a switch, pass each colour's allowed nozzle (its matched slot's `extruder`) to
 # `toolchange.plan(allowed=...)`; needs the firmware-id -> Bambu `filament_map` (1-based) side mapping verified.
+# Build plate markers confirmed against a known plate -> Bambu Studio's `curr_bed_type`. No public table exists, so
+# only checked markers are listed (P0301 = the SuperTack plate, an X2D owner's, 2026-11-26); the same table as
+# beambam's filament_mapping.PLATE_MARKERS.
+PLATE_MARKERS: dict[str, str] = {"P0301": "Supertack Plate"}
+
+
+def plate_id(state: dict[str, Any]) -> str | None:
+    """The build plate's marker id the printer read (X2D `device.plate.cur_id`, e.g. "P0301"), if it reports one."""
+    pr = state.get("print") or state
+    cur = ((pr.get("device") or {}).get("plate") or {}).get("cur_id")
+    return str(cur) if cur else None
+
+
+def plate_name(state: dict[str, Any]) -> str | None:
+    """The plate on the printer as Bambu Studio names it (`curr_bed_type`), when its marker is a known one."""
+    return PLATE_MARKERS.get(plate_id(state) or "")
+
+
 def track_switch(state: dict[str, Any]) -> bool:
     """Whether a Filament Track Switch is installed (any AMS unit can feed either nozzle)."""
     pr = state.get("print") or state
@@ -268,13 +364,36 @@ def print_file_summary(path: Path) -> dict[str, Any]:
     import zipfile
     with zipfile.ZipFile(path) as z:
         ps = json.loads(z.read("Metadata/project_settings.config"))
+        sliced = _sliced_nozzles(z)
     bed = str(ps.get("curr_bed_type", ""))
     temps = ps.get(f"{PLATE_KEYS.get(bed, '')}_plate_temp_initial_layer") or []
     names, types, cols = (list(ps.get(k) or []) for k in ("filament_settings_id", "filament_type", "filament_colour"))
     return {"plate": bed, "filaments": [
         {"filament": i + 1, "preset": names[i] if i < len(names) else "", "type": types[i] if i < len(types) else "",
-         "colour": cols[i] if i < len(cols) else "", "bed_temp": temps[i] if i < len(temps) else ""}
+         "colour": cols[i] if i < len(cols) else "", "bed_temp": temps[i] if i < len(temps) else "",
+         "nozzle": sliced.get(i + 1)}
         for i in range(len(types))]}
+
+
+def _sliced_nozzles(z: Any) -> dict[int, int | None]:
+    """The nozzle each filament of a sliced file was really sliced on (1 left, 2 right), from slice_info.config's
+    `<filament id group_id>` (0 = left; Bambu's own split lands there, while project_settings' `filament_map` is
+    only the request and stays all 1 under "Auto For Flush"). None for a filament on both (dynamic, "0,1") or
+    without a group; {} for a file without slice_info (not sliced by Bambu Studio)."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(z.read("Metadata/slice_info.config"))
+    except (KeyError, ET.ParseError):
+        return {}
+    out: dict[int, int | None] = {}
+    for f in root.iter("filament"):
+        try:
+            fid = int(f.get("id") or "")
+        except ValueError:
+            continue
+        group = (f.get("group_id") or "").strip()
+        out.setdefault(fid, int(group) + 1 if group.isdigit() else None)
+    return out
 
 
 ANALYZE_TIMEOUT_S = 60.0
@@ -312,17 +431,129 @@ def print_file_check(path: Path, timeout: float = ANALYZE_TIMEOUT_S) -> dict[str
             "warnings": [str(w) for w in d.get("warnings") or []], "hints": [str(h) for h in d.get("hints") or []]}
 
 
-def send_print(path: Path, slots: list[int], timeout: float = PRINT_TIMEOUT_S) -> str:
-    """Upload `path` (a sliced .gcode.3mf) to the printer and start it, filament i from AMS slot slots[i]:
-    `beambam print <file> --slot a,b,...`. CHANGES THE PRINTER: call only on the user's explicit action.
-    beambam re-checks each slot's spool against the file (empty slot / wrong material refuse to start)."""
+def _check_slots(slots: list[int]) -> None:
+    if not slots or any(not 0 <= s <= 15 for s in slots):
+        raise PrinterError(f"AMS slots must be 0..15, one per filament: {slots}")
+
+
+def plan_digest(plan: dict[str, Any], path: Path, slots: list[int]) -> str:
+    """A short hash of what the user confirms in a plan (beambam's `plan_digest`, computed here so the CLI's
+    `ams map`, which has none, and a remote daemon, which sees a fresh upload each time, both get a stable one):
+    the local print file (size, mtime), the slots asked for, the plate on the file and the printer, each
+    filament's nozzle and tray, the mapping arrays and every warning / error. `confirm_plan` refuses a start whose
+    plan differs, so accepting the warnings covers only the ones that were shown."""
+    import hashlib
+    try:
+        st = path.stat()
+        stamp = [st.st_size, st.st_mtime_ns]
+    except OSError:
+        stamp = []
+    key = {"stamp": stamp, "slots": list(slots), "plate": plan.get("plate"), "bed": plan.get("bed"),
+           "filaments": [[f.get("filament"), f.get("nozzle"), (f.get("tray") or {}).get("tray_id")]
+                         for f in plan.get("filaments") or []],
+           "ams_mapping": plan.get("ams_mapping"), "ams_mapping2": plan.get("ams_mapping2"),
+           "warnings": plan.get("warnings"), "errors": plan.get("errors")}
+    return hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+class PlanChanged(PrinterError):
+    """The plan made just before a start differs from the one the user confirmed (`plan` is the new one)."""
+
+    def __init__(self, plan: dict[str, Any]):
+        super().__init__("the spools, the plate or the file changed since the plan you confirmed: check the new plan")
+        self.plan = plan
+
+
+def confirm_plan(path: Path, slots: list[int], digest: str, timeout: float = TIMEOUT_S) -> dict[str, Any]:
+    """Plan `path` again just before starting it and return that plan, or raise `PlanChanged` when its digest is
+    not `digest` (the plan on the user's screen when they pressed Start print). Reads the printer, changes
+    nothing. What is left open: a change in the seconds between this plan and beambam starting the print, which
+    beambam's own check at start covers for errors (and, through a local daemon, `beambam_digest` for all of it)."""
+    now = print_plan(path, slots, timeout=timeout)
+    if now.get("digest") != digest:
+        raise PlanChanged(now)
+    return now
+
+
+def print_plan(path: Path, slots: list[int], timeout: float = TIMEOUT_S) -> dict[str, Any]:
+    """beambam's filament -> tray plan for printing `path` with `slots` against the live AMS (`ams map --json`
+    or the daemon's `/print/plan`). Reads the printer, changes nothing. The dict has `filaments` (each with
+    its `tray`, `errors`, `warnings`), flat `errors` / `warnings` and `notes`: errors refuse the print,
+    warnings need the user's OK (`send_print(accept_warnings=True)`)."""
+    _check_slots(slots)
+    if beambam_url():
+        plan = _daemon("POST", "/print/plan", {"file": _daemon_file(path), "slot": slots}, timeout=timeout)
+    else:
+        cmd = beambam_command()
+        if cmd is None:
+            raise PrinterError("beambam not found: install it (pip install -e <beambam>) or set POKEFIT_BEAMBAM")
+        try:
+            out = subprocess.run([*cmd, "ams", "map", str(path), "--slot", ",".join(map(str, slots)), "--json"],
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise PrinterError(f"beambam ams map failed: {exc}") from exc
+        # Exit 0 clean, 2 warnings, 1 errors — all with the JSON plan, unless the file or printer failed.
+        start = out.stdout.find("{")
+        try:
+            parsed: Any = json.loads(out.stdout[start:]) if start >= 0 else None
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            raise PrinterError(f"beambam ams map failed ({out.returncode}): "
+                               f"{(out.stderr or out.stdout).strip()[-400:]}")
+        plan = parsed
+    if "errors" not in plan:          # beambam before 1.6.1 has only per-filament lists
+        plan["errors"] = [f"filament {f.get('filament')}: {e}" for f in plan.get("filaments") or []
+                          for e in f.get("errors") or []]
+        plan["warnings"] = [f"filament {f.get('filament')}: {w}" for f in plan.get("filaments") or []
+                            for w in f.get("warnings") or []]
+    # The daemon's own digest names the file path it read: stable for a daemon on this machine (the same path),
+    # so `send_print` can hand it back for the daemon's check at start; a remote one reads a new upload each time.
+    if isinstance(plan.get("digest"), str) and beambam_url() and _daemon_is_local():
+        plan["beambam_digest"] = plan["digest"]
+    else:
+        plan.pop("beambam_digest", None)
+    plan["digest"] = plan_digest(plan, path, slots)
+    return plan
+
+
+def send_print(path: Path, slots: list[int], timeout: float = PRINT_TIMEOUT_S, *,
+               accept_warnings: bool = False, beambam_digest: str | None = None) -> str:
+    """Upload `path` (a sliced .gcode.3mf) to the printer and start it, filament i from AMS slot slots[i]
+    (`beambam print <file> --slot a,b,...`, or the daemon's `POST /print`). CHANGES THE PRINTER: call only on
+    the user's explicit action. beambam re-checks each slot's spool against the file: errors (empty slot,
+    wrong material) always refuse; warnings (colour, brand, profile) refuse unless `accept_warnings` — pass
+    it only when the user was shown `print_plan`'s warnings before pressing "Start print". `beambam_digest`
+    (a local daemon's, from `print_plan`): the daemon starts only that plan, refusing (409) a changed one."""
+    _check_slots(slots)
+    if beambam_url():
+        req: dict[str, Any] = {"file": _daemon_file(path), "slot": slots, "confirm": True,
+                               "accept_warnings": accept_warnings}
+        if beambam_digest:
+            req["plan_digest"] = beambam_digest
+        reply = _daemon("POST", "/print", req, timeout=TIMEOUT_S)
+        poll = str(reply.get("poll") or "")
+        deadline = time.monotonic() + timeout
+        while poll:
+            job = _daemon("GET", poll)
+            if job.get("done"):
+                if job.get("state") in ("accepted", "sent"):
+                    return str(job.get("message") or job.get("state"))
+                raise PrinterError(f"beambam print {job.get('state')}: {job.get('message')}")
+            if time.monotonic() > deadline:
+                raise PrinterError(f"beambam print still {job.get('state')} after {timeout:.0f} s: check the printer")
+            time.sleep(POLL_S)
+        raise PrinterError(f"beambam daemon did not start a print job: {reply}")
     cmd = beambam_command()
     if cmd is None:
         raise PrinterError("beambam not found: install it (pip install -e <beambam>) or set POKEFIT_BEAMBAM")
-    if not slots or any(not 0 <= s <= 15 for s in slots):
-        raise PrinterError(f"AMS slots must be 0..15, one per filament: {slots}")
+    argv = [*cmd, "print", str(path), "--slot", ",".join(map(str, slots))]
+    if accept_warnings:
+        argv.append("--yes")          # the user saw beambam's plan and pressed Start print
     try:
-        out = subprocess.run([*cmd, "print", str(path), "--slot", ",".join(map(str, slots))], capture_output=True,
+        out = subprocess.run(argv, capture_output=True,
                              text=True, encoding="utf-8", errors="replace", timeout=timeout,
                              env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

@@ -459,6 +459,7 @@
       <section class="card">
         <h2>Print (Bambu Studio)</h2>
         <p id="printerInfo" class="hint"></p>
+        <div id="projectSync" class="project-sync" hidden aria-live="polite"></div>
         <p id="tcInfo" class="hint" hidden></p>
         <label id="slotRow">Filament for every colour
           <select id="slotSelect"></select>
@@ -466,8 +467,44 @@
         <label id="processRow" hidden>Process
           <select id="processSelect"></select>
         </label>
+        <details id="printSettings" class="print-settings">
+          <summary>Print settings <span id="printSettingsSum" class="muted"></span></summary>
+          <div class="grid2">
+            <label title="Where needed: Bambu adds supports only under the parts that need them (none when nothing overhangs). From the plate only: never on the figure itself.">Supports
+              <select id="supportSelect"><option value="auto">where needed</option><option value="plate">from the plate only</option><option value="off">off</option></select>
+            </label>
+            <label>Layer height
+              <select id="layerSelect"><option value="">project's</option><option value="0.08">0.08 mm</option><option value="0.12">0.12 mm</option><option value="0.16">0.16 mm</option><option value="0.20">0.20 mm</option><option value="0.24">0.24 mm</option><option value="0.28">0.28 mm</option></select>
+            </label>
+            <label>Walls
+              <select id="wallSelect"><option value="">project's</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select>
+            </label>
+            <label>Infill
+              <select id="infillSelect"><option value="">project's</option><option value="0">0 %</option><option value="5">5 %</option><option value="10">10 %</option><option value="15">15 %</option><option value="20">20 %</option><option value="25">25 %</option><option value="30">30 %</option><option value="40">40 %</option><option value="50">50 %</option><option value="75">75 %</option><option value="100">100 %</option></select>
+            </label>
+            <label>Brim
+              <select id="brimSelect"><option value="">project's</option><option value="auto_brim">auto</option><option value="outer_only">outside only</option><option value="no_brim">none</option></select>
+            </label>
+            <label title="The build plate the print is sliced for (its bed temperature and first-layer settings)">Plate
+              <select id="plateSelect"><option value="">project's</option><option value="Cool Plate">Cool Plate</option><option value="Engineering Plate">Engineering Plate</option><option value="High Temp Plate">Smooth PEI / High Temp</option><option value="Textured PEI Plate">Textured PEI</option><option value="Supertack Plate">Cool Plate SuperTack</option></select>
+            </label>
+          </div>
+          <p id="layerNote" class="hint" hidden></p>
+          <p class="hint">Used by the next Slice and in exported files. Which nozzle prints each filament is chosen after slicing, under Send to printer.</p>
+        </details>
+        <div id="beambamRow" class="beambam-row" hidden>
+          <p class="hint">To slice and print from this page, run <a href="https://github.com/tribixbite/beambam" rel="noopener">beambam</a> on this phone or computer (on the printer's network). New to it? On a computer, once: <code>uvx beambam init</code> (finds the printer) and <code>uvx beambam slicer install</code> (Bambu Studio, for slicing). Then start it with:</p>
+          <code id="beambamCmd" class="cmd"></code>
+          <div class="row">
+            <input id="beambamUrl" type="url" inputmode="url" spellcheck="false" autocomplete="off" aria-label="beambam address" />
+            <input id="beambamToken" type="password" spellcheck="false" autocomplete="off" hidden
+              placeholder="access token (--auth-token)" aria-label="beambam access token (the --auth-token it was started with)" />
+            <button id="beambamBtn" class="btn">Connect to beambam</button>
+          </div>
+          <p id="beambamInfo" class="muted" aria-live="polite"></p>
+        </div>
         <div class="row" id="sliceRow">
-          <label class="check"><input id="x10Toggle" type="checkbox" checked /> also a plate of 10</label>
+          <label class="check" id="x10Row"><input id="x10Toggle" type="checkbox" checked /> also a plate of 10</label>
           <button id="sliceBtn" class="btn primary">Slice</button>
         </div>
         <div id="sliceOut" class="slice-out"></div>

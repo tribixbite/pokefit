@@ -3,8 +3,11 @@
 Mirrors the local server's JSON API (server.py) without HTTP: the worker
 passes JSON strings and file bytes in, and gets JSON strings and bytes back.
 Sessions live in memory; files are written to Pyodide's in-memory filesystem.
-Bambu slicing needs the desktop slicer and is only available in the local
-version (`python -m pokefit serve`).
+Bambu slicing needs a slicer: the local version (`python -m pokefit serve`)
+runs Bambu Studio; the site hands `print_project`'s file to a beambam daemon
+on the user's own machine (`web/src/beambam.ts`), which slices and prints it.
+The page reads the printer from that daemon too and passes its state report
+in (`set_printer`), so colours match the loaded spools as in the local version.
 """
 from __future__ import annotations
 
@@ -14,9 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from .pipeline import (Params, Session, analyse, app_config, auto_simplify, export, limb_region, open_session, pick, pieces_of_colour, weak_points,
-                       reopened,
+                       print_project as _print_project, reopened,
                        prepare_paint, preview_faces, preview_glb, safe_stem, steel_table)
 from .presets import PresetLibrary, load_settings_file
+from .printer import PLATE_MARKERS, AmsSlot, ams_slots, plate_id, print_progress as _print_progress, track_switch
 
 WORK = Path("/tmp/pokefit")
 _sessions: dict[str, Session] = {}
@@ -24,6 +28,10 @@ _reference: dict | None = None          # the user's own Bambu project settings,
 _reference_name = ""
 _presets = PresetLibrary()              # imported Bambu presets (no system profiles in the browser)
 _ball_model: Path | None = None         # the user's copy of the ball model (for the steel seat shell)
+_ams: list[AmsSlot] | None = None       # the printer's loaded filaments, read by the page from beambam
+_track_switch = False                   # ... and whether a Filament Track Switch feeds either nozzle
+_plate_id: str | None = None            # ... and the build plate marker it read (printer.plate_id)
+_reference_path: Path | None = None     # the file the user's project came from (for "Download the updated project")
 
 
 def _dump(o: Any) -> str:
@@ -53,7 +61,26 @@ def _session(sid: str) -> Session:
 
 
 def config() -> str:
-    return _dump({**app_config(None, _reference, _reference_name, _presets), "engine": "browser"})
+    return _dump({**app_config(None, _reference, _reference_name, _presets, _ams), "engine": "browser",
+                  "track_switch": _track_switch, "printer_plate": _plate_id,
+                  "printer_plate_name": PLATE_MARKERS.get(_plate_id or "")})
+
+
+def set_printer(state_json: str) -> str:
+    """Match colours to the printer's loaded spools: `state_json` is its state report as the beambam daemon
+    sends it (`GET /state`); "" forgets them (back to the project's slots). The config, with `ams`."""
+    global _ams, _track_switch, _plate_id
+    if not state_json:
+        _ams, _track_switch, _plate_id = None, False, None
+    else:
+        state = json.loads(state_json)
+        slots = ams_slots(state)
+        if not slots:
+            raise ValueError("The printer reports no loaded filament.")
+        _ams, _track_switch, _plate_id = slots, track_switch(state), plate_id(state)
+    for s in _sessions.values():
+        s.ams, s.track_switch = _ams, _track_switch
+    return config()
 
 
 def load(name: str, data: Any, params_json: str = "{}", quick: bool = False) -> str:
@@ -68,6 +95,7 @@ def load(name: str, data: Any, params_json: str = "{}", quick: bool = False) -> 
     if _reference is not None:
         s.reference = _reference
     s.presets = _presets
+    s.ams, s.track_switch = _ams, _track_switch
     _sessions[s.id] = s
     params = reopened(s, auto_simplify(s, params))
     rep, _ = analyse(s, params, printing=not quick)
@@ -76,16 +104,43 @@ def load(name: str, data: Any, params_json: str = "{}", quick: bool = False) -> 
 
 def set_reference(name: str, data: Any) -> str:
     """Use the user's own Bambu project (filament slots, printer settings) or add exported presets."""
-    global _reference, _reference_name
+    global _reference, _reference_name, _reference_path
     path = WORK / "reference" / Path(name).name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(_raw(data))
     ref = load_settings_file(path, _presets)
     if ref is not None:
-        _reference, _reference_name = ref, path.name
+        _reference, _reference_name, _reference_path = ref, path.name, path
         for s in _sessions.values():
             s.reference = _reference
     return config()
+
+
+def adopt_printer(bed_type: str = "") -> str:
+    """The project's filament i becomes the printer's AMS tray i (projectsync.adopt), and its plate `bed_type`
+    if given: for this visit's slices and exports. The config, whose `project_sync` then matches."""
+    global _reference, _reference_name
+    from .pipeline import DEFAULT_REFERENCE, reference_settings
+    from .projectsync import adopt
+    if not _ams:
+        raise ValueError("Connect to beambam first: the printer's spools are not read.")
+    ref = _reference if _reference is not None else reference_settings(DEFAULT_REFERENCE)
+    _reference = adopt(ref, _ams, None, bed_type or None)
+    base = _reference_name or DEFAULT_REFERENCE.name
+    _reference_name = base if base.endswith(" (printer's filaments)") else f"{base} (printer's filaments)"
+    for s in _sessions.values():
+        s.reference = _reference
+    return config()
+
+
+def updated_project() -> tuple[str, bytes]:
+    """The project with the filament list (and plate) now in use, to keep: a copy of the user's .3mf with these
+    settings, else a project .json (projectsync.updated_project)."""
+    from .pipeline import DEFAULT_REFERENCE, reference_settings
+    from .projectsync import updated_project as _updated
+    ref = _reference if _reference is not None else reference_settings(DEFAULT_REFERENCE)
+    name = (_reference_name or DEFAULT_REFERENCE.name).replace(" (printer's filaments)", "")
+    return _updated(_reference_path, ref, name)
 
 
 def set_ball_model(name: str, data: Any) -> str:
@@ -170,3 +225,17 @@ def run_export(sid: str, params_json: str) -> tuple[str, list[tuple[str, bytes]]
     res = export(s, Params.from_dict(json.loads(params_json)), out, ball_model=_ball_model)
     files = [Path(p) for p in (res["figure_3mf"], res["import_3mf"], res["colour_stl"], res["shell_stl"], res["report"]) if p]
     return _dump(res), [(f.name, f.read_bytes()) for f in files]
+
+
+def print_progress(state_json: str) -> str:
+    """What the printer is doing (`printer.print_progress`) from the daemon's state report."""
+    return _dump(_print_progress(json.loads(state_json)).to_dict())
+
+
+def print_project(sid: str, params_json: str) -> tuple[str, list[tuple[str, bytes]]]:
+    """The project for beambam to slice and print (`pipeline.print_project`): ({"name", "ams_slots"} JSON,
+    [(file name, bytes)])."""
+    s = _session(sid)
+    res = _print_project(s, Params.from_dict(json.loads(params_json)), WORK / "print" / uuid.uuid4().hex[:8])
+    f = Path(res["file"])
+    return _dump({"name": f.name, "ams_slots": res["ams_slots"]}), [(f.name, f.read_bytes())]

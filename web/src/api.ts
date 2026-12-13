@@ -3,13 +3,17 @@
  *   - "local":   the Python server (`python -m pokefit serve`), with Bambu slicing;
  *   - "browser": the same Python engine in a Web Worker (Pyodide), as on pokefit.party.
  * The local server is used whenever the page is served by it (/api/config answers JSON).
+ * In the browser, the printer calls (read the AMS, slice, print) go to a beambam daemon on the user's own
+ * device once they connect to it (`connectBeambam`, ./beambam.ts).
  * Every call rejects with the engine's error text.
  */
 import type {
   WeakReport,
-  ColourPiece, Config, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
+  ColourPiece, Config, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintMapping, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
 } from "./types";
 import { versioned } from "./version";
+import * as bb from "./beambam";
+import { browserStore } from "./prefs";
 
 export type Mode = "local" | "browser";
 let mode: Mode = "browser";
@@ -99,6 +103,125 @@ export function engineMode(): Mode {
   return mode;
 }
 
+// ------------------------------------------------------------------ beambam daemon link (browser engine)
+
+let link: bb.Link = bb.readLink(browserStore());
+
+/** Where the beambam daemon is and whether the user connected to it (remembered in this browser). */
+export function beambamLink(): bb.Link {
+  return { ...link };
+}
+
+/** Printer calls go to the beambam daemon (the site, connected), not the local server. */
+export function viaDaemon(): boolean {
+  return mode === "browser" && link.enabled;
+}
+
+const linked = (cfg: Config): Config => ({ ...cfg, printer_link: true, beambam: link.url });
+
+/** Connect to the beambam daemon at `url` (with its access token, for one on another machine): read the
+ * printer's spools and match colours to them. Matching runs in the engine, so a connect made while the engine is
+ * still starting (the reconnect on page load) waits for it; `onWait` then gets the engine's start-up status, so
+ * the page can say what the wait is (beambam itself answers in milliseconds). */
+export async function connectBeambam(url: string, token = "", onWait?: (engine: string) => void): Promise<Config> {
+  if (mode !== "browser") throw new Error("The local version reaches beambam itself.");
+  const t = token.trim();
+  const next: bb.Link = { url: bb.normaliseUrl(url), enabled: true, ...(t ? { token: t } : {}) };
+  // Both from beambam in one round trip (`health` never throws; a 401 or no report fails `readState`).
+  const [st, hp] = await Promise.all([bb.readState(next), bb.health(next)]);
+  const waiting = (s: string): void => {
+    if (s !== "ready" && !s.startsWith("failed")) onWait?.(s);
+  };
+  if (onWait && lastStatus !== "ready") {
+    statusListeners.add(waiting);
+    waiting(lastStatus);
+  }
+  let cfg: Config;
+  try {
+    cfg = json<Config>(await call("setPrinter", [JSON.stringify(st)]));
+  } finally {
+    statusListeners.delete(waiting);
+  }
+  daemonHealth = hp;
+  link = next;
+  bb.writeLink(browserStore(), link);
+  return linked(cfg);
+}
+
+/** The connected daemon's `/healthz` (capabilities, signing, Bambu Connect; beambam.ts `health`). */
+let daemonHealth: bb.Health = { capabilities: [], signing: null, bambuConnect: null };
+
+/** The live view through beambam (the site, connected): its MJPEG response, for `readMjpeg`. */
+export async function daemonCamera(signal: AbortSignal): Promise<Response> {
+  if (!viaDaemon()) throw new Error("Watching the printer needs beambam: connect to it under Print.");
+  if (!daemonCan("camera")) throw new Error("this beambam cannot show the camera: update it and start the daemon with --camera");
+  return bb.camera(link, signal);
+}
+
+export function daemonCan(capability: string): boolean {
+  return viaDaemon() && daemonHealth.capabilities.includes(capability);
+}
+
+/** Whether the connected daemon can sign a print start itself (`beambam key`), or null if it does not say. When it
+ * cannot, Bambu Connect is the way to print with the user's Bambu login. */
+export function daemonSigning(): { ready: boolean; problem: string } | null {
+  return viaDaemon() ? daemonHealth.signing : null;
+}
+
+/** Whether the connected daemon can hand a file to Bambu Connect: '' when it can (installed and supported), a
+ * reason when it cannot, null from a beambam without it. */
+export function daemonConnectProblem(): string | null {
+  return viaDaemon() ? daemonHealth.bambuConnect : null;
+}
+
+/** Hand a daemon-side sliced `file` to Bambu Connect on the daemon's machine (the user's Bambu login, no signing
+ * key). Resolves with the `bambu-connect://` URL opened. */
+export function daemonConnect(file: string, name?: string): Promise<string> {
+  if (!viaDaemon()) return Promise.reject(new Error("Not connected to beambam: connect under Print first."));
+  return bb.connect(link, file, name);
+}
+
+/** Stop using the daemon (and the spools read from it). */
+export async function disconnectBeambam(): Promise<Config> {
+  link = { url: link.url, enabled: false };           // the token is forgotten with the link
+  daemonHealth = { capabilities: [], signing: null, bambuConnect: null };
+  bb.writeLink(browserStore(), link);
+  return json<Config>(await call("setPrinter", [""]));
+}
+
+/** The figure sliced by the daemon's Bambu Studio, ready for `daemonPlan` / `daemonPrint`. */
+export interface DaemonSliceResult extends bb.DaemonSlice {
+  /** The print file's name. */
+  name: string;
+  /** The AMS slot each filament was matched to (null: some colour has no loaded spool near it). */
+  ams_slots: number[] | null;
+}
+
+/** Build the print project in the engine and have the daemon slice it. */
+export async function sliceOnPrinter(session: string, params: Params,
+  onTick?: (seconds: number, what: string) => void): Promise<DaemonSliceResult> {
+  if (!viaDaemon()) throw new Error("Connect to beambam first.");
+  const [resJson, files] = await call<[string, [string, Uint8Array][]]>("printProject", [session, JSON.stringify(params)]);
+  const res = JSON.parse(resJson) as { name: string; ams_slots: number[] | null };
+  const [name, bytes] = files[0];
+  onTick?.(0, "sending to beambam");
+  const sliced = await bb.slice(link, name, bytes, onTick);
+  return { ...sliced, name: sliced.file.split("/").pop() ?? name, ams_slots: res.ams_slots };
+}
+
+/** beambam's filament -> tray plan of a daemon-side print file (`slots` null: beambam chooses). */
+export function daemonPlan(file: string, slots: number[] | null): Promise<PrintMapping> {
+  if (!viaDaemon()) return Promise.reject(new Error("Not connected to beambam: connect under Print first."));
+  return bb.plan(link, file, slots);
+}
+
+/** START THE PRINT through the daemon (the user's explicit "Start print"). */
+export function daemonPrint(file: string, slots: number[], acceptWarnings: boolean,
+  onTick?: (seconds: number, what: string) => void, digest?: string): Promise<string> {
+  if (!viaDaemon()) return Promise.reject(new Error("Not connected to beambam: connect under Print first."));
+  return bb.print(link, file, slots, acceptWarnings, onTick, digest);
+}
+
 /** Engine configuration: steels, filament slots, slicer availability. Decides local vs browser. */
 export async function getConfig(): Promise<Config> {
   try {
@@ -155,7 +278,9 @@ export async function setReference(file: File): Promise<Config> {
     return (await res.json()) as Config;
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  return json<Config>(await call("setReference", [file.name, bytes], [bytes.buffer]));
+  const cfg = json<Config>(await call("setReference", [file.name, bytes], [bytes.buffer]));
+  // Still linked to the beambam daemon: keep the printer's card and AMS row (the engine's config does not say so).
+  return viaDaemon() ? linked(cfg) : cfg;
 }
 
 /** Browser engine: the user's copy of the ball model, so exports include the steel-seat shell. */
@@ -252,19 +377,63 @@ export async function exportFiles(session: string, params: Params): Promise<Expo
 
 /** Read (or with `clear`, forget) the printer's loaded AMS filaments through beambam (local only). */
 export async function readPrinter(clear = false): Promise<Config> {
-  if (mode !== "local") throw new Error("Reading the printer needs the local version with beambam.");
+  if (viaDaemon()) {
+    const st = clear ? "" : JSON.stringify(await bb.readState(link));
+    return linked(json<Config>(await call("setPrinter", [st])));
+  }
+  if (mode !== "local") throw new Error("Reading the printer needs beambam: connect to it under Print.");
   return postJson<Config>("/api/printer", { clear });
+}
+
+/**
+ * Take the printer's loaded spools as the project's filament list (and `bedType` as its plate; "" keeps it).
+ * `warnings`: what did not take (beambam's word for a spool without a bundled profile, or beambam failing — the
+ * engine's own adoption then stands, with its fallback presets).
+ */
+export async function adoptPrinter(bedType = ""): Promise<{ config: Config; warnings: string[] }> {
+  if (mode === "local") return { config: await postJson<Config>("/api/printer/adopt", { bed_type: bedType }), warnings: [] };
+  const cfg = linked(json<Config>(await call("adoptPrinter", [bedType])));
+  if (!viaDaemon() || !daemonCan("project-sync")) return { config: cfg, warnings: [] };
+  // The engine has no Bambu system profiles in the browser, so a spool of a material the project lacks got a slot of
+  // another material (a PETG spool, Generic PLA). beambam has the printer's profiles: it gives each slot its spool's
+  // preset, material and colour (POST /project/update, beambam/project_sync.py), and that becomes the project.
+  const [name, bytes] = await call<[string, Uint8Array]>("updatedProject", []);
+  if (!/\.3mf$/i.test(name)) return { config: cfg, warnings: [] };   // presets only: nothing for beambam to rewrite
+  try {
+    const { blob, warnings } = await bb.updateProject(link, name, bytes, bb.traySpools(cfg.ams ?? []), bedType);
+    return { config: await setReference(new File([blob], name.replace(/_printer(\.3mf)$/i, "$1"))), warnings };
+  } catch (e) {
+    return { config: cfg, warnings: [`beambam could not set the spools' presets (${(e as Error).message}): ` +
+      "slots of a material the project lacks keep another slot's preset"] };
+  }
+}
+
+/** The project with the filament list and plate now in use, to keep (a copy of the user's .3mf, else .json). */
+export async function updatedProject(): Promise<{ name: string; blob: Blob }> {
+  if (mode === "local") {
+    const res = await fetch("/api/project/updated", { method: "POST" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project_printer.3mf";
+    return { name, blob: await res.blob() };
+  }
+  const [name, bytes] = await call<[string, Uint8Array]>("updatedProject", []);
+  return { name, blob: new Blob([bytes as BlobPart]) };
 }
 
 /** What the printer is doing (read-only, local only). */
 export async function printerStatus(): Promise<PrintProgress> {
-  if (mode !== "local") throw new Error("Watching the printer needs the local version with beambam.");
+  if (viaDaemon()) return json<PrintProgress>(await call("printProgress", [JSON.stringify(await bb.readState(link))]));
+  if (mode !== "local") throw new Error("Watching the printer needs beambam: connect to it under Print.");
   return (await postJson<{ progress: PrintProgress }>("/api/printer/status", {})).progress;
 }
 
-/** Start (`on`) or stop the printer's live view; returns its MJPEG URL when on. */
+/**
+ * Local version: start (`on`) or stop the `beambam camera` child; returns its MJPEG URL when on. Through the
+ * beambam daemon (the site) the card reads the daemon's relay with `daemonCamera` instead; nothing to start here.
+ */
 export async function printerCamera(on: boolean): Promise<string | null> {
-  if (mode !== "local") throw new Error("Watching the printer needs the local version with beambam.");
+  if (viaDaemon()) return null;
+  if (mode !== "local") throw new Error("Watching the printer needs beambam: connect to it under Print.");
   return (await postJson<{ url: string | null }>("/api/printer/camera", { on })).url;
 }
 
@@ -356,10 +525,14 @@ export async function printPlan(file: string, slots: number[]): Promise<PrintPla
   return postJson<PrintPlan>("/api/printer/print", { file, slots });
 }
 
-/** Upload the print file and START THE PRINT (the user's explicit "Start print"). Returns beambam's output. */
+/** Upload the print file and START THE PRINT (the user's explicit "Start print"). Returns beambam's output.
+ * `digest`: the plan the user confirmed (`PrintMapping.digest`); the server plans again just before it starts and
+ * answers 409 when that plan differs (spools, plate, file or warnings), so the OK covers only what was shown. */
 export async function startPrint(file: string, slots: number[], onTick?: (seconds: number, progress: string) => void,
+  acceptWarnings = false, digest?: string,
 ): Promise<string> {
   if (mode !== "local") throw new Error("Printing needs the local version with beambam.");
-  const { job } = await postJson<{ job: string }>("/api/printer/print", { file, slots, confirm: true });
+  const { job } = await postJson<{ job: string }>("/api/printer/print",
+    { file, slots, confirm: true, accept_warnings: acceptWarnings, ...(digest ? { plan_digest: digest } : {}) });
   return (await waitJob<{ output: string }>(job, 1500, onTick, "the print did not start")).output;
 }
