@@ -406,6 +406,10 @@ exist only on the original Windows machine (ask the user for the files).
    body at this size) curls into the 44.2 mm ball is NOT checked: the user decides (Scale %); the fit check counts the
    body only. A link hanging below the body would go under the bed when conform moves the body down
    (`pipeline._with_links` TODO; flat-printed flexis don't). Weak points still grade links (not excluded).
+29. **manifold3d 4** (released by 2026-12-13): CI picked up 4.0.0 and failed `test_checks::test_open_cube_fails`
+   (constructor raises `ManifoldError` instead of status) and `test_strengthen::test_a_neck_between_two_thick_parts_
+   thickens_to_the_target` (far-side vertices moved 0.25 mm). Pinned `manifold3d<4` in pyproject (TODO there);
+   port: catch the error in `shell.to_manifold`, then find what the union changed.
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 

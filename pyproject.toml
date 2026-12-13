@@ -8,7 +8,11 @@ license-files = ["LICENSE"]
 # The engine also runs in the browser (Pyodide): keep this list to packages Pyodide
 # ships (manifold3d is swapped for its WebAssembly build there, see pokefit/geom.py).
 dependencies = [
-    "numpy", "scipy", "trimesh", "manifold3d", "shapely", "lxml", "contourpy", "pillow", "networkx",
+    "numpy", "scipy", "trimesh", "shapely", "lxml", "contourpy", "pillow", "networkx",
+    # TODO: port to manifold3d 4 (2026-12): its Manifold(Mesh) raises ManifoldError on an open mesh instead of setting
+    # status() (shell.to_manifold), and a strengthen union moved vertices of the untouched surface by 0.25 mm
+    # (tests/test_strengthen.py neck test). Both fail on 4.0.0 and pass on 3.5.4.
+    "manifold3d<4",
     "xxhash",     # trimesh's fast cache-check hash (its blake2b fallback cost ~1 s per figure load)
     "wasmtime",   # runs the vendored meshoptimizer simplifier (pokefit/simplify.py) outside the browser
 ]
