@@ -158,7 +158,7 @@
         </div>
         <div id="flexiRow" class="row" hidden>
           <label title="Print-in-place joints are opened to at least this at the print size: scaling down shrinks the designer's clearance and the links fuse. Smaller is stronger but may fuse. 0 = leave them as scaled.">Joint clearance <input id="flexiGap" type="number" step="0.05" min="0" max="2" inputmode="decimal" /> mm</label>
-          <label title="Links thinner than this at the print size are thickened (up to 0.3 mm a side) before the joints are opened, and each joint's clearance comes off whichever link has more to give: shrinking a figure thins its links and they snap. 0 = don't thicken.">Thicken links to <input id="flexiWall" type="number" step="0.1" min="0" max="3" inputmode="decimal" /> mm</label>
+          <label title="Links thinner than this at the print size are thickened (up to 0.3 mm a side) before the joints are opened, and each joint's clearance comes off whichever link has more to give: shrinking a figure thins its links and they snap. 0 = don't thicken (Joint clearance 0 also leaves the links as they are). At most 2 mm.">Thicken links to <input id="flexiWall" type="number" step="0.1" min="0" max="2" inputmode="decimal" /> mm</label>
           <span id="flexiInfo" class="muted"></span>
         </div>
       </section>

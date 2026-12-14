@@ -236,6 +236,7 @@ export function engineWaitText(engine: string, spools: string[] = []): string {
  * moment beambam answers (the colour matching itself waits for the engine).
  */
 export function loadedSpools(state: Json): string[] {
+  if (!state || typeof state !== "object") return [];
   const pr = (state.print && typeof state.print === "object" ? state.print : state) as Json;
   const units = ((pr.ams as Json | undefined)?.ams ?? []) as Json[];
   const num = (v: unknown): number => Number.parseInt(String(v ?? 0), 10) || 0;

@@ -9,7 +9,11 @@ exist only on the original Windows machine (ask the user for the files).
    (2 h 44 min, 4 filaments, all on the left nozzle) uploaded and the X2D went PREPARE → RUNNING in 8 s; stopped by
    plan 2 s later (`POST /control/stop`: err 0), bed still 25 °C, nozzles 27 °C, so nothing extruded (print_error
    0x0300400C = cancelled). So the dual-nozzle `project_file` does start. **Every later print needs the user's click.**
-   Not yet seen: a full print, or one that uses the right nozzle. Everything before it is built and checked:
+   2026-12-14, with the user's OK ("you have permission even to start a multicolor multi extruder small print"):
+   the strong flexi Mew printed in full, both nozzles: `printed/mew_flexi_25mm_strong/Mew_strong_X2D.gcode.3mf`,
+   PLA A1 (pink, left) + C1/B4 (teal, white, right), track switch on, 56 layers, PREPARE 10:27 -> FINISH 11:23,
+   error 0 (pokefit `send_print` via the beambam 1.10.1 CLI). Not yet known: how the tail holds up (ask the user).
+   `beambam cam start` + `cam snap` returned no frame afterwards (proxy started, snap failed): not looked into. Everything before it is built and checked:
    - Local: Slice → "Send to printer…" → the confirm panel → `beambam print <file> --slot … [--yes]`, or the daemon's
      `POST /print` with `POKEFIT_BEAMBAM_URL` (live X2D: state 0.06 s, plan 0.006 s vs ≈ 2.3 s per CLI call).
    - The confirm panel (`web/src/printconfirm.ts`, local and site): a spool picker per filament with beambam's verdict
@@ -371,7 +375,8 @@ exist only on the original Windows machine (ask the user for the files).
    That clone's own git identity is a personal address: commit there with `-c user.name=tribixbite -c
    user.email=381345+tribixbite@users.noreply.github.com`. 2026-12-14: clone fast-forwarded to origin (1.10.1 +
    site fixes), venv reinstalled (`beambam --version` 1.10.1); local commit 8936063 (NOT pushed: analyze counted
-   purges and hinted from `filament_maps`, which Auto For Flush leaves all 1; now slice_info `group_id`).
+   purges and hinted from `filament_maps`, which Auto For Flush leaves all 1; now slice_info `group_id`), and
+   a7498c2 (8936063 read a value `optimal_assignment` had overwritten by list position: 23 swaps, really 7).
    pokefit side, 2026-12-14: `pokefit serve` finds a local daemon (`printer.find_local_daemon`) and moves off a
    taken port (`server.bind_free`; both default to 8765); a filament with no close spool no longer hides Send to
    printer (`print_ams_slots` gives it the nearest of the usual material); the site lists the spools while the
@@ -417,6 +422,12 @@ exist only on the original Windows machine (ask the user for the files).
    38 s (samples at h/3 + EDT), `_samples_of` 33 s (the 1M-triangle body re-sampled per link: sample it once per
    spacing and filter by box), `_solid` 13 s. In the browser expect several times that: not measured on the Mew.
    Links hanging below the body (conform moved it down) now make the Flexible parts check warn (`_links_below`).
+   Fable audit fixes (2026-12-14): the wall read twice the walk's depth, which next to a convex edge stays under
+   the distance to the side face (a 3 mm square bar read 0.66 mm and was thickened): the chord counts where it is
+   over twice that (`_thickness`); `flexi_wall` capped at 2 mm (the walk's reach). The depth reading also reads a
+   0.5 mm tube 0.37 on this grid: that bias is kept, it is what gave the printed Mew 0.21-0.3 mm growth (with the
+   hybrid the Mew's links get 0.17-0.22; the pure chord would have given 0.06-0.13 and a weak tail again).
+   Open: wall from the medial ridge would be the honest measure (needs re-tuning `WALL` against a print).
    Open: links sit 0.04 mm (one grid step) above the bed after thickening (prints in the first layer). Whether the
    tail (25 mm past the body) curls into the 44.2 mm ball is NOT checked. Weak points still grade links.
 29. **manifold3d 4** (released by 2026-12-13): CI picked up 4.0.0 and failed `test_checks::test_open_cube_fails`

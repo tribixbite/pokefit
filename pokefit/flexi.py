@@ -50,7 +50,8 @@ MAX_GROW = 0.3       # mm at print size: the most a link grows on each side
 WALL_PCT = 25        # the percentile of a link's thickness over its surface (or round a joint) taken as its wall
 THICK_SAMPLES = 15_000    # surface points per part a piece's thickness is measured at
 THICK_K = 8          # a piece's thickness at a place: the median of its nearest this many measured points
-RIDGE = 1.0          # mm: how deep the thickness walk goes (walls up to twice this are measured)
+RIDGE = 1.0          # mm: half the longest chord the thickness walk measures (walls up to 2 x RIDGE)
+WALL_MAX = 2 * RIDGE  # the thickest `wall` that means anything: thicker reads as this
 CONTACT = 0.1        # mm past a joint's narrowest point that still counts as where the two links meet
 GRID = 0.04          # mm at print size: the grid links are rebuilt / cut on (`clear_joints`)
 PAD = 3              # grid steps round a link's box (the solids close there, clear of the link)
@@ -475,19 +476,40 @@ def _signed(parts: list[Part], idx: list[int], g: _Grid, exact: bool = False) ->
 
 
 def _thickness(sd: np.ndarray, g: _Grid, pts: np.ndarray) -> np.ndarray:
-    """How thick the solid of signed distance `sd` is at its surface points `pts`: walking inward along the
-    field's gradient, twice the deepest point reached before leaving the solid (a wall's mid-surface lies half its
-    thickness in). At most 2 x RIDGE."""
+    """How thick the solid of signed distance `sd` is at its surface points `pts`, walking inward along the field's
+    gradient: twice the deepest point reached before leaving the solid (a wall's mid-surface lies half its thickness
+    in), or the chord to where the walk leaves it where that is far longer. At most 2 x RIDGE.
+
+    The depth reading is the calibrated one (it reads a 0.5 mm tube 0.37-0.49 thick on this grid, and the shrunk
+    Mew's links thickened enough on it); but next to a convex edge the walk runs beside the side face and its depth
+    stays under the distance to it, so a 3 mm square bar read 0.66 mm (25th percentile) and was "thickened". There
+    the chord crosses to the far face: a chord over twice the depth reading (plus two steps) is an edge, not a wall."""
     if len(pts) == 0:
         return np.zeros(0)
     h = g.h
     grad = np.stack([g.at(sd, pts + h * e) - g.at(sd, pts - h * e) for e in np.eye(3)], axis=1)
     inward = -grad / np.maximum(np.linalg.norm(grad, axis=1, keepdims=True), 1e-9)
-    steps = np.arange(1, int(np.ceil(RIDGE / (h / 2))) + 1) * (h / 2)
-    depth = np.stack([-g.at(sd, pts + inward * s) for s in steps], axis=1)       # > 0 inside
-    left = np.cumsum(depth < 0, axis=1) > 0                                      # once out, stays out
-    depth[left] = 0
-    return np.asarray(2 * depth.max(axis=1))
+    steps = np.arange(1, int(np.ceil(2 * RIDGE / (h / 2))) + 1) * (h / 2)
+    val = np.stack([g.at(sd, pts + inward * s) for s in steps], axis=1)          # < 0 inside
+    inside = val < 0
+    seen = np.cumsum(inside, axis=1) > 0                                         # been inside
+    out = seen & ~inside                                                         # left again after that
+    gone = np.cumsum(out, axis=1) > 0                                            # once out, stays out
+    depth = np.where(gone, 0.0, -val)
+    depth[steps[None, :].repeat(len(pts), 0) > RIDGE] = 0.0                      # the depth walk's own reach
+    t_depth = 2 * np.clip(depth.max(axis=1), 0.0, None)
+    # The chord: the first step out, interpolated to where the field crosses 0; 2 x RIDGE when no exit that far.
+    has = out.any(axis=1)
+    k = np.argmax(out, axis=1)
+    chord = np.full(len(pts), 2 * RIDGE)
+    r = np.flatnonzero(has)
+    kk = k[r]
+    v1, v0 = val[r, kk], val[r, np.maximum(kk - 1, 0)]
+    frac = np.clip(-v0 / np.maximum(v1 - v0, 1e-9), 0.0, 1.0)
+    chord[r] = steps[np.maximum(kk - 1, 0)] + frac * (h / 2)
+    t = np.where(chord > 2 * t_depth + 2 * h, chord, t_depth)
+    t[~seen.any(axis=1)] = 0.0                                                   # never inside: not measured
+    return np.asarray(np.minimum(t, 2 * RIDGE))
 
 
 @dataclass
@@ -637,6 +659,14 @@ def clear_joints(parts: list[Part], piece: list[int], gap: float,
       Cutting each joint wholly from the link done first had taken it all off a thin crossbar.
     A thickened link is the grid's surface (simplified to TOOL_ERROR); one only cut keeps its own surface (manifold
     difference with the grid-built cutter). The bed (the lowest point of all the parts) bounds the growth."""
+    try:
+        return _clear_joints(parts, piece, gap, wall)
+    finally:
+        _TRI_BOUNDS.clear()          # the bounds of a 1M-triangle body (~80 MB) are not kept between calls
+
+
+def _clear_joints(parts: list[Part], piece: list[int], gap: float, wall: float) -> tuple[list[Part], JointResult]:
+    """`clear_joints`' work (its doc)."""
     from .model3mf import parts_digest
     from .repair import repaired
     from .shell import from_manifold, to_manifold
@@ -686,7 +716,6 @@ def clear_joints(parts: list[Part], piece: list[int], gap: float,
         assert sd_a is not None
         sd_mine = sd_a if mine == [i] else _signed(parts, [j for j in mine if j in box], g)
         assert sd_mine is not None
-        own = _samples_of(parts, [j for j in mine if j in box], g.lo, g.hi, g.h)
         slack = np.float32(GAP_SLACK * g.h)
         # Negative where the link must not be: within `gap` of a rigid part or a link already done (as it now is),
         # or past its dividing line with a link still to do (which then keeps `gap` from this one as cut).

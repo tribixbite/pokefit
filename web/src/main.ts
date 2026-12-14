@@ -1185,7 +1185,7 @@ async function doSlice(): Promise<void> {
       h("a", { href: pf.url, download: pf.name, textContent: `⬇ ${pf.name}`,
         title: "Sliced and ready to print: send it from Bambu Studio or Handy, copy it to the SD card, or beambam print" }),
       h("span", { cls: "muted", textContent: ` — ready to print (${needs ? "with" : "no"} supports)` })) : "";
-    const current = pf ? { file: pf.file, slots: res.ams_slots ?? [] } : null;
+    const current = pf ? { file: pf.file, slots: res.ams_slots ?? [], guessed: res.ams_guessed ?? [] } : null;
     // Send to printer: only when the slice was made for the printer's AMS spools (ams_slots).
     const send = pf && res.ams_slots && state.config?.printer_link
       ? h("div", { cls: "row" }, h("button", { cls: "btn", textContent: "Send to printer…",
@@ -1377,7 +1377,8 @@ function openConfirm(src: ConfirmSource, initial: number[] | null, header: (stri
 /** The site: confirm and print a file the beambam daemon sliced. Choosing other nozzles slices it again there. */
 function showDaemonPlan(session: string, current: { res: api.DaemonSliceResult }): void {
   const head = (): string[] => [`${current.res.name}: ${formatDuration(current.res.seconds)}, ` +
-    `${current.res.grams.toFixed(1)} g. Each filament prints from:`];
+    `${current.res.grams.toFixed(1)} g. Each filament prints from:`,
+    ...(guessedText(current.res.ams_guessed) ? [guessedText(current.res.ams_guessed)] : [])];
   const src: ConfirmSource = {
     pollMs: 4000,                   // the daemon answers from its cache in milliseconds
     plan: (slots) => api.daemonPlan(current.res.file, slots),
@@ -1431,7 +1432,15 @@ function swatch(colour: string): HTMLSpanElement {
 
 /** Local version: what the print file will print, each filament from its AMS spool, with "Start print" (the
  * only control in pokefit that starts the printer; beambam re-checks every spool before it starts). */
-async function showPrintPlan(current: { file: string; slots: number[] }): Promise<void> {
+/** The confirm panel's line naming the filaments whose spool pokefit guessed (none loaded was close in colour). */
+function guessedText(guessed: number[]): string {
+  if (!guessed.length) return "";
+  const which = guessed.length > 1 ? `filaments ${guessed.join(", ")}` : `filament ${guessed[0]}`;
+  return `No loaded spool is close to the colour of ${which}: the nearest was picked. Check ` +
+    `${guessed.length > 1 ? "them" : "it"} below (or load a closer spool and slice again) before Start print.`;
+}
+
+async function showPrintPlan(current: { file: string; slots: number[]; guessed?: number[] }): Promise<void> {
   if (confirmPanel && confirmPanel.busy > 0) {
     toast("Wait for the panel below: it is slicing again or sending the print.");
     return;
@@ -1493,6 +1502,7 @@ async function showPrintPlan(current: { file: string; slots: number[] }): Promis
   };
   openConfirm(src, slots, [
     `${plan.name} on the ${plan.plate} (bed ${plan.filaments[0]?.bed_temp ?? "?"} °C). Each filament prints from:`,
+    ...(guessedText(current.guessed ?? []) ? [guessedText(current.guessed ?? [])] : []),
     printCheckView(plan)],
   // Shown when the plan's nozzles do not match the file's (`nozzlesKnown`): an older beambam.
   ["Update beambam to choose each filament's nozzle here."]);
@@ -1669,7 +1679,7 @@ function bind(): void {
   });
   $<HTMLInputElement>("flexiWall").addEventListener("change", (e) => {
     const mm = +(e.target as HTMLInputElement).value;
-    if (!(mm >= 0 && mm <= 3)) { toast("Link thickness must be 0–3 mm."); return; }
+    if (!(mm >= 0 && mm <= 2)) { toast("Link thickness must be 0–2 mm."); return; }
     state.params.flexi_wall = mm;
     void runAnalyse();
   });

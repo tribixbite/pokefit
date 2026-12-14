@@ -15,8 +15,9 @@ Two ways to reach beambam (both local-only):
 
 * its CLI as a child process (default; `POKEFIT_BEAMBAM` or `beambam` on PATH): every call opens its own
   printer connection (`beambam status` ≈ 2.6 s);
-* a running beambam daemon (`beambam daemon --http 127.0.0.1:8765`), when `POKEFIT_BEAMBAM_URL` is set
-  (`POKEFIT_BEAMBAM_TOKEN` for its `--auth-token`): one long-lived connection, `/state` answers from its
+* a running beambam daemon (`beambam daemon --http 127.0.0.1:8765`), when `POKEFIT_BEAMBAM_URL` is set or
+  `pokefit serve` found one on this machine at start (`find_local_daemon`; `POKEFIT_BEAMBAM_TOKEN` for its
+  `--auth-token`): one long-lived connection, `/state` answers from its
   cache in milliseconds, and printing goes through `POST /print/plan` + `POST /print`. The daemon must run on
   this machine, or files are first sent with `POST /print/upload`.
 
@@ -94,13 +95,19 @@ def find_local_daemon(ports: tuple[int, ...] = DAEMON_PORTS, timeout: float = 0.
     """The URL of a beambam daemon answering on this machine without a token, else None. A daemon is ~40x faster
     than a `beambam` CLI call per printer read (0.06 s vs 2.3 s on the X2D) and slices; `pokefit serve` uses one
     it finds when `POKEFIT_BEAMBAM_URL` is not set. Recognised by `/healthz` carrying `capabilities` and
-    `version` (a 503, printer quiet, still carries them); a daemon that needs a token answers 401 and is skipped."""
+    `version` (a 503, printer quiet, still carries them). `POKEFIT_BEAMBAM_TOKEN`, when set, goes with the probe
+    (later calls send it to the daemon found, so it must be one that accepts it); a daemon that refuses (401) is
+    skipped. Chosen once, when `pokefit serve` starts: a daemon stopped later makes printer calls fail, not fall
+    back to the CLI."""
     import urllib.error
     import urllib.request
+    token = (os.environ.get("POKEFIT_BEAMBAM_TOKEN") or "").strip()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     for port in ports:
         url = f"http://127.0.0.1:{port}"
         try:
-            with urllib.request.urlopen(f"{url}/healthz", timeout=timeout) as r:
+            with urllib.request.urlopen(urllib.request.Request(f"{url}/healthz", headers=headers),
+                                        timeout=timeout) as r:
                 body = r.read()
         except urllib.error.HTTPError as exc:
             if exc.code != 503:
@@ -147,7 +154,8 @@ def _daemon(method: str, path: str, body: Any = None, *, timeout: float = TIMEOU
         raise PrinterError(f"beambam daemon: {msg or exc}") from exc
     except (OSError, ValueError) as exc:
         raise PrinterError(f"beambam daemon at {url} not reachable ({exc}): start it with "
-                           "`beambam daemon --http 127.0.0.1:8765`, or unset POKEFIT_BEAMBAM_URL") from exc
+                           "`beambam daemon --http 127.0.0.1:8765` (or unset POKEFIT_BEAMBAM_URL), then restart pokefit serve "
+                           "to use the CLI instead") from exc
     if not isinstance(reply, dict):
         raise PrinterError(f"beambam daemon sent no JSON object for {path}")
     return reply

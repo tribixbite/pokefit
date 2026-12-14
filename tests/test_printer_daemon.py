@@ -265,3 +265,28 @@ def test_serve_moves_on_when_its_port_is_taken() -> None:
             second.server_close()
     finally:
         first.server_close()
+
+
+class _TokenHealth(_Health):
+    """A daemon started with --auth-token: /healthz only with the bearer token."""
+
+    def do_GET(self) -> None:  # noqa: N802 - http.server's name
+        if self.headers.get("Authorization") != "Bearer s3cret":
+            self.code, self.body = 401, {"error": "token required"}
+        else:
+            self.code, self.body = 200, {"version": "1.10.1", "capabilities": ["plan"]}
+        super().do_GET()
+
+
+def test_a_token_daemon_is_found_only_with_its_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _TokenHealth)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        monkeypatch.delenv("POKEFIT_BEAMBAM_TOKEN", raising=False)
+        assert printer.find_local_daemon((port,)) is None
+        monkeypatch.setenv("POKEFIT_BEAMBAM_TOKEN", "s3cret")
+        assert printer.find_local_daemon((port,)) == f"http://127.0.0.1:{port}"
+    finally:
+        srv.shutdown()
+        srv.server_close()

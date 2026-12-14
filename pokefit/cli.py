@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"(0 = as scaled; default {FLEXI_CLEARANCE})")
     f.add_argument("--flexi-wall", type=float, default=FLEXI_WALL, metavar="MM",
                    help="flexi figures: thicken links thinner than this at the print size before opening the joints "
-                        f"(0 = off; default {FLEXI_WALL})")
+                        f"(0 = off; at most 2; default {FLEXI_WALL})")
     f.add_argument("--steels", "--washers", dest="steels", action="store_true",
                    help="compare every catalogue steel disc and washer (slower)")
     f.add_argument("--out", type=Path, help="write <name>_pokefit_<ball%%>.3mf, shell STL and report here")

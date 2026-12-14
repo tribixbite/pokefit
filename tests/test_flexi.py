@@ -197,6 +197,24 @@ def test_flexi_gap_is_checked() -> None:
     assert Params(flexi_wall=0).flexi_wall == 0
     with pytest.raises(ValueError):
         Params(flexi_wall=-1)
+    assert Params(flexi_wall=2).flexi_wall == 2
+    with pytest.raises(ValueError):
+        Params(flexi_wall=2.5)                  # thicker than the walk measures: every link would grow
+
+
+@pytest.mark.parametrize("extents,low,high", [
+    ((3.0, 3.0, 10.0), 1.2, 2.01),     # a 3 mm square bar: over the default wall, so not thickened
+    ((6.0, 6.0, 6.0), 1.2, 2.01),
+    ((0.8, 6.0, 6.0), 0.6, 0.95),      # a 0.8 mm plate still reads thin
+])
+def test_a_blocky_link_reads_its_thickness_not_its_edges(extents: tuple[float, float, float], low: float,
+                                                          high: float) -> None:
+    """Twice the deepest point of an inward walk read a 3 mm square bar 0.66 mm thick (near each edge the walk
+    stays shallow), so blocky links were "thickened"; where the chord across is far longer, it counts instead."""
+    box = trimesh.creation.box(extents)
+    part = Part("link", 0, np.asarray(box.vertices, np.float64), np.asarray(box.faces, np.int64))
+    _, walls = flexi._piece_thickness([part], [0])
+    assert low <= walls[0] <= high
 
 
 def test_links_below_the_body_are_measured() -> None:

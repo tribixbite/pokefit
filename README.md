@@ -98,7 +98,7 @@ Needs Python 3.11+ and [bun](https://bun.sh); Bambu Studio for slicing.
 ```sh
 pip install -e .            # add ".[full]" for the self-intersection check
 cd web && bun install && bun run build && cd ..
-python -m pokefit serve --open                       # web UI at http://127.0.0.1:8765
+python -m pokefit serve --open                       # web UI at http://127.0.0.1:8765 (the next free port if taken)
 python -m pokefit fit figure.3mf --diameter 44 --magnets 2 --steels --out out/ --slice --x10
 ```
 

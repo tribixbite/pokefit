@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import trimesh
 
-from pokefit.pipeline import BUNDLED_REFERENCE, Params, analyse, open_session, print_ams_slots
+from pokefit.pipeline import BUNDLED_REFERENCE, Params, _print_slots, analyse, open_session, print_ams_slots
 from pokefit.printer import (CameraProxy, PrinterError, ams_slots, beambam_command, print_file_check,
                              print_file_summary,
                              print_progress, read_state, send_print, track_switch)
@@ -244,5 +244,13 @@ def test_print_slots_give_a_filament_without_a_close_spool_the_nearest_one(tmp_p
     assert green and spools[green[0]] is None                   # nothing close to green is loaded
     slots = print_ams_slots(sess, p)
     assert slots is not None and len(slots) == len(spools)
-    petg = {a.slot for a in sess.ams if a.type == "PETG"}
-    assert slots[green[0]] in petg                              # red and blue matched PETG spools
+    _, guessed = _print_slots(sess, p)
+    assert guessed == [green[0] + 1]                            # the panel names it
+    kind = sess.print_settings(p, False)[0]["filament_type"][green[0]]
+    chosen = next(a for a in sess.ams if a.slot == slots[green[0]])
+    assert chosen.type == kind or not any(a.type == kind for a in sess.ams if a.slot <= 15)
+    # A colour matched to the external spool (254: beambam's --slot takes 0..15) is guessed onto an AMS tray too.
+    ext = next(a for a in sess.ams if a.slot == 254)
+    sess.ams_spools = lambda _p: [ext] + [None] * (len(spools) - 1)   # type: ignore[method-assign]
+    slots2, guessed2 = _print_slots(sess, p)
+    assert slots2 is not None and all(0 <= x <= 15 for x in slots2) and 1 in guessed2

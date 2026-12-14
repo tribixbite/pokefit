@@ -627,6 +627,8 @@ export interface SliceVariants {
   print_file?: { name: string; path: string; url: string; file: string } | null;
   /** AMS slot each filament of the print file is sliced for (once the printer's AMS was read). */
   ams_slots?: number[] | null;
+  /** Filaments (1-based) whose AMS slot is a guess: no loaded spool was close to their colour. */
+  ams_guessed?: number[];
 }
 
 export interface Job<T> {

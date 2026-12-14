@@ -26,8 +26,9 @@ and see it fail — a guarded fast path or a lenient assertion can pass on broke
 
 1. Restart the server on the new code (an old one keeps serving stale code; on Windows check no second
    `python -m pokefit serve` is bound to the port):
-   `python -m pokefit serve --port 8765` (run in the background).
-2. In the browser agent: get tab context, open a new tab at http://127.0.0.1:8765/, find the
+   `python -m pokefit serve --port 8765` (run in the background; it prints the URL: with a beambam daemon on
+   8765 it moves to 8767).
+2. In the browser agent: get tab context, open a new tab at the URL serve printed, find the
    "Open figure" file input and upload a figure with the file-upload tool (never click the input).
 3. Screenshot; switch to "Cut" view to see colours without the shell; zoom on details.
 4. Exercise the changed controls; read the console filtered to errors; close the tab when done.

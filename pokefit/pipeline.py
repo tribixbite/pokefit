@@ -14,7 +14,6 @@ import json
 import re
 import sys
 import time
-from collections import Counter
 import uuid
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
@@ -31,7 +30,7 @@ from .checks import (bed_contact_check, merged, islands_check, mesh_checks, over
 from .conform import (DEFAULT_FILL, DEFAULT_MAX_DEPTH, FILL_CELL, FILL_NAME, FILL_OVERLAP, ConformInfo, ConformSpec,
                       Shaped, base_fill, conform_fill, conform_shape, disc_region, without)
 from .strengthen import Local, StrengthenInfo, Thickening, thicken, with_shells
-from .flexi import CLEARANCE as FLEXI_CLEARANCE, WALL as FLEXI_WALL, JointResult, clear_joints, keep_out, rigid
+from .flexi import CLEARANCE as FLEXI_CLEARANCE, WALL as FLEXI_WALL, WALL_MAX as FLEXI_WALL_MAX, JointResult, clear_joints, keep_out, rigid
 from .colorize import (BOUNDED, MAX_PATH, MIRROR_MAX_ERROR, WAND_ANGLES, PaintOp, PaintState, TopologyCache,
                        PaintReplay, apply_paint, centroid_trees, colour_pieces, op_faces, pick_face, region_colours)
 from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset, check_fit, max_scale, prepare_points
@@ -319,8 +318,9 @@ class Params:
         if not 0 <= self.flexi_gap <= 2:
             raise ValueError("flexi_gap must be 0..2 mm (0 = leave the joints as scaled)")
         self.flexi_wall = float(self.flexi_wall)
-        if not 0 <= self.flexi_wall <= 3:
-            raise ValueError("flexi_wall must be 0..3 mm (0 = do not thicken the links)")
+        if not 0 <= self.flexi_wall <= FLEXI_WALL_MAX:
+            raise ValueError(f"flexi_wall must be 0..{FLEXI_WALL_MAX:g} mm (0 = do not thicken the links; thicker "
+                             "walls are not measured)")
         self.despeckle = float(self.despeckle)
         if not 0 <= self.despeckle <= 20:
             raise ValueError("despeckle must be 0..20 mm² (0 = off)")
@@ -1830,8 +1830,10 @@ def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float, wall:
             text += (f" {joints.thickened} thin link{'s' if joints.thickened != 1 else ''} thickened (up to "
                      f"{joints.grow_mm:.2f} mm a side, towards {wall:g} mm).")
         after = f"now {joints.after:.2f} mm" if np.isfinite(joints.after) else "now wider"
+        was = (f"narrowest was {joints.before:.2f} mm at this size, {after}" if np.isfinite(joints.before)
+               else "no link was that close")
         text += (f" Every joint opened to at least {gap:g} mm, the clearance taken from whichever link has more to "
-                 f"give (narrowest was {joints.before:.2f} mm at this size, {after}).")
+                 f"give ({was}).")
     elif np.isfinite(joints.before):
         text += f" Every joint already has {joints.before:.2f} mm or more."
     if joints.broken:
@@ -2601,7 +2603,7 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     chosen = out["auto"] if needs else out["off"]
     out["print_file"] = chosen.get("print_file") or None
     # The AMS slot each filament of the print file is sliced for (send-to-printer passes them on).
-    out["ams_slots"] = print_ams_slots(session, params)
+    out["ams_slots"], out["ams_guessed"] = _print_slots(session, params)
     if x10:
         v = np.vstack([p.vertices for p in final])
         size = np.ptp(v, axis=0)        # (was assigned to `ext`, the object's filament, and written as it)
@@ -2616,37 +2618,47 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     return out
 
 
-def print_ams_slots(session: Session, params: Params) -> list[int] | None:
-    """The AMS slot each filament of the print file prints from, once the printer's AMS was read, else None.
+def _print_slots(session: Session, params: Params) -> tuple[list[int] | None, list[int]]:
+    """(the AMS slot each filament of the print file prints from, the filaments (1-based) whose slot is a guess),
+    once the printer's AMS was read; (None, []) before.
 
-    A filament no loaded spool is close to (often one the figure never prints: the Mew file lists red and gold
-    it does not use) gets the nearest spool in colour, of the material most matched spools share: a starting
-    choice the confirm panel shows with beambam's verdict and lets the user change. Returning None for it hid
-    "Send to printer" altogether."""
+    A filament no loaded AMS spool is close to (often one the figure never prints: the Mew file lists red and gold it
+    does not use), or matched to a spool beambam cannot send (the external spool, 254: `--slot` takes 0..15), gets the
+    nearest AMS spool in colour of the material it is sliced with (`Session.print_settings`: an unmatched filament
+    takes the project slot's material). The panel says which were guessed, and beambam's plan checks them; returning
+    None hid "Send to printer" altogether."""
     spools = session.ams_spools(params)
     if not spools or not session.ams:
-        return None
-    types = Counter(a.type for a in spools if a is not None)
-    usual = types.most_common(1)[0][0] if types else None
+        return None, []
     ams = [a for a in session.ams if 0 <= a.slot <= 15]     # AMS trays: beambam's --slot takes 0..15
-    pool = [a for a in ams if a.type == usual] or ams
-    if not pool:
-        return None
+    if not ams:
+        return None, []
+    ps = session.print_settings(params, False)
+    sliced_as = list((ps[0] if ps else {}).get("filament_type") or [])
     colours = session.colours(params)
     out: list[int] = []
+    guessed: list[int] = []
     for i, a in enumerate(spools):
-        if a is None:
+        if a is None or not 0 <= a.slot <= 15:
             col = colours[i] if i < len(colours) else "#808080"
-            a = min(pool, key=lambda s: delta_e(col, s.colour))
+            kind = sliced_as[i] if i < len(sliced_as) else None
+            pool = [t for t in ams if t.type == kind] or ams
+            a = min(pool, key=lambda t: delta_e(col, t.colour))
+            guessed.append(i + 1)
         out.append(a.slot)
-    return out
+    return out, guessed
+
+
+def print_ams_slots(session: Session, params: Params) -> list[int] | None:
+    """The AMS slot each filament of the print file prints from (`_print_slots`), else None."""
+    return _print_slots(session, params)[0]
 
 
 def print_project(session: Session, params: Params, out_dir: str | Path) -> dict[str, Any]:
     """The project a slicer elsewhere turns into the print file — the beambam daemon's `POST /slice` on the
     phone or computer beside the printer, for the site, which cannot slice. It is the local Slice's "auto
     supports" variant: Bambu adds supports only where the figure needs them, so when it needs none this is
-    the "no supports" print. {"file": path, "ams_slots": print_ams_slots}."""
+    the "no supports" print. {"file": path, "ams_slots", "ams_guessed": `_print_slots`}."""
     session.use_simplify(params.simplify)
     _, final = analyse(session, params)
     obj = session.obj(params)
@@ -2655,7 +2667,8 @@ def print_project(session: Session, params: Params, out_dir: str | Path) -> dict
     written, ext = _print_parts(session, params, final)
     f = write_project(session.project, obj.name, ext, written, out / f"{export_stem(session, params)}.3mf",
                       settings=_slice_settings(session, params, True))
-    return {"file": f, "ams_slots": print_ams_slots(session, params)}
+    slots, guessed = _print_slots(session, params)
+    return {"file": f, "ams_slots": slots, "ams_guessed": guessed}
 
 
 def _print_parts(session: Session, params: Params, final: list[Part]) -> tuple[list[Part], int]:
