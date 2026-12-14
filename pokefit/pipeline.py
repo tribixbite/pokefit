@@ -30,7 +30,7 @@ from .checks import (bed_contact_check, merged, islands_check, mesh_checks, over
 from .conform import (DEFAULT_FILL, DEFAULT_MAX_DEPTH, FILL_CELL, FILL_NAME, FILL_OVERLAP, ConformInfo, ConformSpec,
                       Shaped, base_fill, conform_fill, conform_shape, disc_region, without)
 from .strengthen import Local, StrengthenInfo, Thickening, thicken, with_shells
-from .flexi import CLEARANCE as FLEXI_CLEARANCE, JointResult, clear_joints, keep_out, rigid
+from .flexi import CLEARANCE as FLEXI_CLEARANCE, WALL as FLEXI_WALL, JointResult, clear_joints, keep_out, rigid
 from .colorize import (BOUNDED, MAX_PATH, MIRROR_MAX_ERROR, WAND_ANGLES, PaintOp, PaintState, TopologyCache,
                        PaintReplay, apply_paint, centroid_trees, colour_pieces, op_faces, pick_face, region_colours)
 from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset, check_fit, max_scale, prepare_points
@@ -211,6 +211,9 @@ class Params:
     # least this many mm at the print size (scaling down shrinks the designer's clearance and the links fuse).
     # 0 = leave the joints as scaled.
     flexi_gap: float = FLEXI_CLEARANCE
+    # Links thinner than this (mm at the print size) are thickened towards it before the joints are opened: shrinking
+    # a figure thins its links. 0 = do not thicken.
+    flexi_wall: float = FLEXI_WALL
 
     @property
     def strengthens(self) -> bool:
@@ -314,6 +317,9 @@ class Params:
         self.flexi_gap = float(self.flexi_gap)
         if not 0 <= self.flexi_gap <= 2:
             raise ValueError("flexi_gap must be 0..2 mm (0 = leave the joints as scaled)")
+        self.flexi_wall = float(self.flexi_wall)
+        if not 0 <= self.flexi_wall <= 3:
+            raise ValueError("flexi_wall must be 0..3 mm (0 = do not thicken the links)")
         self.despeckle = float(self.despeckle)
         if not 0 <= self.despeckle <= 20:
             raise ValueError("despeckle must be 0..20 mm² (0 = off)")
@@ -1466,9 +1472,9 @@ def analyse(session: Session, params: Params, recommend: bool = False,
     final = scaled(unit, scale)
     if obj.flexi is not None:
         t5 = time.time()
-        final, joints = clear_joints(final, obj.flexi.piece, params.flexi_gap)
+        final, joints = clear_joints(final, obj.flexi.piece, params.flexi_gap, params.flexi_wall)
         t["flexi"] = time.time() - t5
-        checks.append(_flexi_check(obj.flexi, joints, scale, params.flexi_gap))
+        checks.append(_flexi_check(obj.flexi, joints, scale, params.flexi_gap, params.flexi_wall))
     units = _units_hint(hp.height)
     if units:
         checks.append(units)
@@ -1789,7 +1795,7 @@ def _dense_hint(obj: FigureObject, params: Params) -> Check | None:
                  "the surface moves by at most 0.1 % of the figure's size (about 0.03 mm).", obj.face_count)
 
 
-def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float) -> Check:
+def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float, wall: float) -> Check:
     """The "Flexible parts" check: what was left out of the fit and what opening the joints did (print mm)."""
     reach = info.reach * scale
     text = (f"{info.pieces} moving piece{'s' if info.pieces != 1 else ''} on {info.joints} joint"
@@ -1803,8 +1809,12 @@ def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float) -> Ch
             status = "warn"
             text += f" The narrowest is {joints.before:.2f} mm: links this close may fuse."
     elif joints.opened:
-        text += (f" {joints.opened} link{'s' if joints.opened != 1 else ''} cut back so every joint has at least "
-                 f"{gap:g} mm (narrowest was {joints.before:.2f} mm at this size, now {joints.after:.2f} mm).")
+        if joints.thickened:
+            text += (f" {joints.thickened} thin link{'s' if joints.thickened != 1 else ''} thickened (up to "
+                     f"{joints.grow_mm:.2f} mm a side, towards {wall:g} mm).")
+        after = f"now {joints.after:.2f} mm" if np.isfinite(joints.after) else "now wider"
+        text += (f" Every joint opened to at least {gap:g} mm, the clearance taken from whichever link has more to "
+                 f"give (narrowest was {joints.before:.2f} mm at this size, {after}).")
     elif np.isfinite(joints.before):
         text += f" Every joint already has {joints.before:.2f} mm or more."
     if joints.broken:

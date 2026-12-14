@@ -26,8 +26,9 @@ pokefit takes a figure (3MF, STL, OBJ or GLB — a GLB's texture or material col
   gets it all along;
 - **handles flexi (print-in-place) figures**: links hooked into each other (an articulated tail) are found as the
   file loads and left out of the fit, the flat base and the magnet pockets; the size is yours to set (Scale % goes
-  past the largest fit), and every joint is cut back open to a clearance (0.4 mm) at the print size, since scaling
-  down shrinks the designer's clearance and the links would fuse;
+  past the largest fit). Scaling down shrinks the designer's clearance (the links would fuse) and thins the links
+  (they snap), so links thinner than 1 mm are thickened (up to 0.3 mm a side) and every joint is opened to 0.3 mm
+  at the print size, its clearance taken from whichever link has more to give;
 - **colours single-colour models**: tap the 3D view and each tap fills a part found from the shape (ears, tail,
   eyes, bib…), a separate piece or a brush patch; drag the brush to draw outlines, and a fill stops at a painted
   outline, so eyes or a belly with no crease round them can be painted too. The magic wand (the default) takes the

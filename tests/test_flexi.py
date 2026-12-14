@@ -11,7 +11,7 @@ from pokefit.model3mf import Part
 from pokefit.pipeline import Params, analyse, open_session, scaled
 
 R = 3.0           # the rings' major radius, file mm
-GAP = 0.6         # the designed joint clearance, file mm (0.3 at half size: under the default 0.4)
+GAP = 0.6         # the designed joint clearance, file mm (0.3 at half size)
 
 
 def _centre_distance(zc: float) -> float:
@@ -82,6 +82,7 @@ def test_clear_joints_opens_a_scaled_joint_and_cuts_only_the_link() -> None:
     assert info is not None
     half = scaled(parts, 0.5)                       # the joint is now 0.3 mm
     out, res = flexi.clear_joints(half, info.piece, 0.4)
+    assert res.thickened == 0                       # a 1.2 mm tube is thicker than the 1 mm wall
     assert res.before == pytest.approx(GAP / 2, abs=0.03)
     assert res.after >= 0.4 and res.opened == 1 and not res.broken
     assert res.removed_mm3 > 0
@@ -93,6 +94,70 @@ def test_clear_joints_opens_a_scaled_joint_and_cuts_only_the_link() -> None:
     assert off.opened == 0 and same[2] is half[2]
     _, wide = flexi.clear_joints(scaled(parts, 1.0), info.piece, 0.4)
     assert wide.opened == 0
+
+
+def _bars(part: Part) -> np.ndarray:
+    """Thickness of a part's bars: twice the inside distance along its medial ridge (voxels 0.02 mm)."""
+    from scipy import ndimage
+
+    from pokefit.strengthen import _inside_grid
+
+    h = 0.02
+    lo, hi = part.vertices.min(axis=0) - 3 * h, part.vertices.max(axis=0) + 3 * h
+    xs, ys, zs = (np.arange(lo[k], hi[k], h) for k in range(3))
+    inside = _inside_grid(part.vertices[part.faces], xs, ys, zs)
+    d = ndimage.distance_transform_edt(inside, sampling=h)
+    ridge = inside & (d >= ndimage.maximum_filter(d, size=3)) & (d > h)
+    return np.asarray(2 * d[ridge])
+
+
+def two_links() -> tuple[list[trimesh.Trimesh], float]:
+    """A body with ring A (flat) sunk into it, ring B (upright, major radius 6) hooked through A, and ring C (flat, well clear of A)
+    hooked through B, both joints GAP wide: (meshes, tube radius)."""
+    def circle(c: tuple[float, float, float], upright: bool, rad: float) -> np.ndarray:
+        t = np.linspace(0, 2 * np.pi, 721)
+        if upright:
+            return np.column_stack([np.zeros_like(t), c[1] + rad * np.cos(t), c[2] + rad * np.sin(t)])
+        return np.column_stack([rad * np.cos(t), c[1] + rad * np.sin(t), np.full_like(t, c[2])])
+
+    zc = 7.0
+    ca, cb = circle((0, 8, zc), False, R), circle((0, 14, zc), True, 6.0)
+    r = (float(np.min(np.linalg.norm(ca[:, None] - cb[None], axis=2))) - GAP) / 2
+    body = trimesh.creation.box(extents=(16, 12, 2 * zc))
+    body.apply_translation((0, -1, zc))
+    a = trimesh.creation.torus(R, r, major_sections=96, minor_sections=32)
+    a.apply_translation((0, 8, zc))
+    b = trimesh.creation.torus(6.0, r, major_sections=128, minor_sections=32)
+    b.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, (0, 1, 0)))
+    b.apply_translation((0, 14, zc))
+    c = a.copy()
+    c.apply_translation((0, 12, 0))                 # mirror of A about y = 14: the same gap to B
+    return [body, a, b, c], r
+
+
+def test_thin_links_are_thickened_and_both_sides_of_a_joint_share_the_cut() -> None:
+    """Two links in a row (ring B on the rigid ring A, ring C on B), shrunk so their tubes are 0.5 mm and C's hole is
+    0.75 mm round B's tube: each link is thickened towards the 1 mm wall, the joints still open to the clearance, and
+    the thinnest tube stays at least as thick as it was. Opening the joints alone (no thickening) takes C's tube, the
+    one cut second, to 0.27 mm."""
+    meshes, r = two_links()
+    parts, info = flexi.find(_parts(*meshes))
+    assert info is not None and info.pieces == 2 and info.piece == [0, 0, 1, 2]
+    small = scaled(parts, 0.25 / r)                # tubes 0.5 mm thick
+    out, res = flexi.clear_joints(small, info.piece, 0.3, 1.0)
+    assert res.thickened == 2 and not res.broken and res.grow_mm > 0.2
+    assert res.after >= 0.3
+    plain, off = flexi.clear_joints(small, info.piece, 0.3, 0.0)
+    bed = min(float(q.vertices[:, 2].min()) for q in small)   # ring B's foot, a little under the box
+    assert off.thickened == 0 and off.after >= 0.3
+    for i in (2, 3):
+        before, after, cut_only = (np.percentile(_bars(q[i]), 10) for q in (small, out, plain))
+        assert after >= before + 0.05
+        assert after >= cut_only + 0.05
+        assert trimesh.Trimesh(out[i].vertices, out[i].faces).is_watertight
+        assert out[i].vertices[:, 2].min() >= bed - 1e-6  # never below the bed
+    for i in (0, 1):
+        assert np.array_equal(out[i].vertices, small[i].vertices)
 
 
 def _session(tmp_path: Path, mesh: trimesh.Trimesh, name: str):
@@ -114,7 +179,7 @@ def test_the_fit_and_the_pockets_leave_the_link_out(tmp_path: Path) -> None:
     check = next(c for c in rep.checks if c["id"] == "flexi")
     assert check["status"] in ("info", "warn")
     # Unclamped scale: half size (the joint 0.3 mm) is opened to 0.4.
-    half, _ = analyse(with_link, Params(magnets=2, figure_scale=0.5))
+    half, _ = analyse(with_link, Params(magnets=2, figure_scale=0.5, flexi_gap=0.4))
     check = next(c for c in half.checks if c["id"] == "flexi")
     assert check["value"] is not None and check["value"] >= 0.4
     # No pocket under the link: each pocket's walled disc stays off the link seen from above.
@@ -129,3 +194,6 @@ def test_flexi_gap_is_checked() -> None:
     assert Params(flexi_gap=0).flexi_gap == 0
     with pytest.raises(ValueError):
         Params(flexi_gap=3)
+    assert Params(flexi_wall=0).flexi_wall == 0
+    with pytest.raises(ValueError):
+        Params(flexi_wall=-1)

@@ -103,6 +103,8 @@ export interface Params {
   despeckle: number;
   /** Flexi figures: print-in-place joints opened to at least this at the print size, mm (0 = as scaled). */
   flexi_gap: number;
+  /** Flexi figures: links thinner than this at the print size are thickened first, mm (0 = not). */
+  flexi_wall: number;
 }
 
 export interface Steel {

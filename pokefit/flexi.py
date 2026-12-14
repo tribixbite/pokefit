@@ -9,9 +9,10 @@ joint), so the links move once printed. For pokefit that changes three things:
   pads, the magnet pockets and strengthen use the rest (`rigid`). How far the links reach past the body is reported
   (`FlexiInfo.reach`), so the user can choose the size (the "Scale %" override goes past the largest fit).
 - Bending, pressing, filling under or thickening a link would close its joint, so none of those touch the links.
-- Scaling the figure down scales its joints' clearance down too: 0.4 mm at 60 % is 0.24 mm and the links fuse.
-  `clear_joints` opens every joint back to `Params.flexi_gap` at the print size, taking the material from the
-  flexible side only (the body keeps its shape, pockets and paint).
+- Scaling the figure down scales its joints' clearance down too (0.4 mm at 60 % is 0.24 mm and the links fuse),
+  and thins the links (a 58 % Mew's were 0.5-0.9 mm). `clear_joints` thickens links thinner than `Params.flexi_wall`
+  and opens every joint back to `Params.flexi_gap` at the print size, splitting each joint's clearance between its
+  two links so both stay equally thick; the body keeps its shape, pockets and paint.
 
 Finding them (`find`): each part is split into bodies (faces joined through shared vertices); bodies closer than
 TOUCH are one rigid piece (a link fused to the body, an eye on a head). A piece is flexible when it is joined to the
@@ -41,14 +42,21 @@ SPACING = 0.04       # file mm between surface samples when measuring those gaps
 STEPS = (0.25, 0.1, SPACING)   # file mm: the sample spacing of each pass of that measurement, coarse to fine (`_gap`)
 MAX_BODIES = 200     # more bodies than this (a LEGO model, a scan's crumbs): no flexi search
 MAX_SAMPLES = 2_000_000   # per measured pair: the sample spacing is widened beyond this
-CLEARANCE = 0.4      # mm at print size: joints are opened to this by default (`Params.flexi_gap`)
-GRID = 0.04          # mm at print size: the grid the grown neighbours are built on (`clear_joints`)
-PAD = 3              # grid steps round a link's box (the cutting solid closes there, clear of the link)
-MAX_NODES = 6_000_000     # grid points per joint (the EDT's index arrays: the browser engine is 32-bit); coarser beyond
-TOOL_ERROR = 0.01    # mm at print size the cutting solid's surface may move when it is simplified (`_lighter`)
+CLEARANCE = 0.3      # mm at print size: joints are opened to this by default (`Params.flexi_gap`; 0.4 at first, but
+                     # the user would rather a tail fused than broken)
+WALL = 1.0           # mm at print size: links thinner than this are thickened towards it (`Params.flexi_wall`)
+MAX_GROW = 0.3       # mm at print size: the most a link grows on each side
+WALL_PCT = 25        # the percentile of a link's thickness over its surface (or round a joint) taken as its wall
+THICK_SAMPLES = 15_000    # surface points per part a piece's thickness is measured at
+THICK_K = 8          # a piece's thickness at a place: the median of its nearest this many measured points
+RIDGE = 1.0          # mm: how deep the thickness walk goes (walls up to twice this are measured)
+CONTACT = 0.1        # mm past a joint's narrowest point that still counts as where the two links meet
+GRID = 0.04          # mm at print size: the grid links are rebuilt / cut on (`clear_joints`)
+PAD = 3              # grid steps round a link's box (the solids close there, clear of the link)
+MAX_NODES = 6_000_000     # grid points per link (the EDT's index arrays: the browser engine is 32-bit); coarser beyond
+TOOL_ERROR = 0.01    # mm at print size a grid-built surface may move when it is simplified (`_lighter`)
+CRUMB = 0.05         # mm³: bodies this small left by a cut are dropped
 GAP_SLACK = 1.0      # grid steps added to the clearance: a node marks a surface up to 0.87 steps off, simplifying moves it
-NEAR_STEP = 0.1      # mm at print size: the coarse samples that find where a link comes near a neighbour
-JOIN = 1.0           # mm at print size: such places closer than this are one joint (one box cut, `_joint_boxes`)
 KEEP_OUT = 1.0       # file mm round a flexible part, seen from above, that pockets and the flat base stay out of
 
 
@@ -325,14 +333,18 @@ class JointResult:
 
     before: float                    # narrowest joint before, at the print size (inf: none within the clearance)
     after: float                     # ... after opening
-    opened: int                      # links cut
+    opened: int                      # links changed (cut and/or thickened)
     removed_mm3: float
     broken: list[str]                # links the cut split into more than one body (a thin hook cut through)
+    added_mm3: float = 0.0
+    thickened: int = 0               # links thickened (thinner than the wall)
+    grow_mm: float = 0.0             # the most any link grew on each side
 
     def to_dict(self) -> dict[str, Any]:
         return {"before_mm": round(self.before, 3) if np.isfinite(self.before) else None,
                 "after_mm": round(self.after, 3) if np.isfinite(self.after) else None,
-                "opened": self.opened, "removed_mm3": round(self.removed_mm3, 3), "broken": self.broken}
+                "opened": self.opened, "removed_mm3": round(self.removed_mm3, 3), "broken": self.broken,
+                "added_mm3": round(self.added_mm3, 3), "thickened": self.thickened, "grow_mm": round(self.grow_mm, 3)}
 
 
 def _samples_of(parts: list[Part], idx: list[int], lo: np.ndarray, hi: np.ndarray, spacing: float) -> np.ndarray:
@@ -361,60 +373,204 @@ def _distance(parts: list[Part], i: int, others: list[int], lo: np.ndarray, hi: 
     return tree, own, d
 
 
-def _joint_boxes(close: np.ndarray, margin: float) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Boxes round the groups of points `close` (a link's samples near a neighbour: one group per joint), each grown
-    by `margin`. Points within JOIN of each other are one group, so a link hooked at both ends is cut in two small
-    boxes, not one over the whole link."""
-    cells = np.unique(np.floor(close / (JOIN / 2)).astype(np.int64), axis=0)
-    centres = (cells + 0.5) * (JOIN / 2)
-    pairs = cKDTree(centres).query_pairs(JOIN, output_type="ndarray")
-    n = len(centres)
-    graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)) if len(pairs) else \
-        coo_matrix((n, n))
-    k, label = connected_components(graph, directed=False)
+
+@dataclass
+class _Grid:
+    """A box of grid nodes h apart from `o` (x, y, z order), n nodes per axis."""
+
+    o: np.ndarray
+    h: float
+    n: tuple[int, int, int]
+
+    @staticmethod
+    def over(lo: np.ndarray, hi: np.ndarray, h: float) -> "_Grid":
+        while np.prod(np.ceil((hi - lo) / h) + 2 * PAD + 1) > MAX_NODES:     # a big part: a coarser grid
+            h *= 1.25
+        n = np.ceil((hi - lo) / h).astype(np.intp) + 2 * PAD + 1
+        return _Grid(lo - PAD * h, h, (int(n[0]), int(n[1]), int(n[2])))
+
+    @property
+    def lo(self) -> np.ndarray:
+        return self.o
+
+    @property
+    def hi(self) -> np.ndarray:
+        return self.o + (np.array(self.n) - 1) * self.h
+
+    def axis(self, k: int) -> np.ndarray:
+        return self.o[k] + np.arange(self.n[k]) * self.h
+
+    def at(self, field: np.ndarray, p: np.ndarray) -> np.ndarray:
+        """`field` at the nodes nearest points p (clamped into the grid)."""
+        idx = np.clip(np.rint((p - self.o) / self.h).astype(np.intp), 0, np.array(self.n) - 1)
+        return np.asarray(field[idx[:, 0], idx[:, 1], idx[:, 2]])
+
+
+def _triangles_over(parts: list[Part], idx: list[int], g: _Grid) -> np.ndarray:
+    """The triangles of parts `idx` over the grid's columns (seen from above, all heights: ray parity needs every
+    crossing of a column)."""
+    lo, hi = g.lo, g.hi
     out = []
-    for g in range(k):
-        c = centres[label == g]
-        out.append((c.min(axis=0) - JOIN / 4 - margin, c.max(axis=0) + JOIN / 4 + margin))
-    return out
+    for j in idx:
+        tri = parts[j].vertices[parts[j].faces]
+        keep = np.all(tri[:, :, :2].max(axis=1) >= lo[:2], axis=1) & np.all(tri[:, :, :2].min(axis=1) <= hi[:2], axis=1)
+        if keep.any():
+            out.append(tri[keep])
+    return np.vstack(out) if out else np.zeros((0, 3, 3))
 
 
-def _tool(near: np.ndarray, lo: np.ndarray, hi: np.ndarray, gap: float, h: float) -> trimesh.Trimesh | None:
-    """The neighbours (their surface samples `near`) grown by `gap`, over the box lo..hi: phi = distance - gap on a
-    grid h apart (negative within the gap), the grid's outer layer kept positive so the solid closes there.
-
-    The distance is an exact Euclidean distance transform to the grid nodes nearest the samples (scipy's EDT: 1 s for
-    3M nodes, where a KD-tree query per node took minutes against a million samples). A node stands up to h x sqrt(3)
-    / 2 off the surface it marks, so the solid is grown by GAP_SLACK x h more (the opened gap errs wide)."""
+def _signed(parts: list[Part], idx: list[int], g: _Grid, exact: bool = False) -> np.ndarray | None:
+    """Signed distance (negative inside) of the union of parts `idx` at the grid's nodes, float32; None when none of
+    them reaches the grid. Inside by ray parity along z (`strengthen._inside_grid`); the distance is scipy's EDT to the
+    nodes nearest surface samples (up to 0.87 h off). `exact`: nodes within 2 h of the surface are measured again to
+    samples h/3 apart, so a surface built on the field (a thickened link) has no grid steps."""
     from scipy import ndimage
 
+    from .strengthen import _inside_grid
+
+    near = _samples_of(parts, idx, g.lo - 2 * g.h, g.hi + 2 * g.h, g.h)
+    if len(near) == 0:
+        return None
+    ix = np.rint((near - g.o) / g.h).astype(np.intp)
+    ix = ix[np.all((ix >= 0) & (ix < np.array(g.n)), axis=1)]
+    free = np.ones(g.n, bool)
+    free[ix[:, 0], ix[:, 1], ix[:, 2]] = False
+    d = np.asarray(ndimage.distance_transform_edt(free, sampling=g.h), np.float32)
+    del free
+    if exact:
+        band = np.argwhere(d <= 2 * g.h)
+        pts = g.o + band * g.h
+        fine = _samples_of(parts, idx, pts.min(axis=0) - 3 * g.h, pts.max(axis=0) + 3 * g.h, g.h / 3)
+        if len(fine):
+            dd, _ = cKDTree(fine).query(pts, distance_upper_bound=4 * g.h)
+            d[band[:, 0], band[:, 1], band[:, 2]] = np.minimum(dd, 4 * g.h).astype(np.float32)
+    tri = _triangles_over(parts, idx, g)
+    if len(tri):
+        inside = _inside_grid(tri, g.axis(0), g.axis(1), g.axis(2)).transpose(1, 0, 2)
+        d[inside] *= -1
+    return d
+
+
+def _thickness(sd: np.ndarray, g: _Grid, pts: np.ndarray) -> np.ndarray:
+    """How thick the solid of signed distance `sd` is at its surface points `pts`: walking inward along the
+    field's gradient, twice the deepest point reached before leaving the solid (a wall's mid-surface lies half its
+    thickness in). At most 2 x RIDGE."""
+    if len(pts) == 0:
+        return np.zeros(0)
+    h = g.h
+    grad = np.stack([g.at(sd, pts + h * e) - g.at(sd, pts - h * e) for e in np.eye(3)], axis=1)
+    inward = -grad / np.maximum(np.linalg.norm(grad, axis=1, keepdims=True), 1e-9)
+    steps = np.arange(1, int(np.ceil(RIDGE / (h / 2))) + 1) * (h / 2)
+    depth = np.stack([-g.at(sd, pts + inward * s) for s in steps], axis=1)       # > 0 inside
+    left = np.cumsum(depth < 0, axis=1) > 0                                      # once out, stays out
+    depth[left] = 0
+    return np.asarray(2 * depth.max(axis=1))
+
+
+@dataclass
+class _Thick:
+    """How thick a piece is over its surface: thickness (`_thickness`) at surface points, read anywhere as the
+    median of the nearest few (so both links of a joint read the same values at the same place)."""
+
+    tree: cKDTree
+    t: np.ndarray
+
+    def at(self, p: np.ndarray) -> np.ndarray:
+        k = min(THICK_K, len(self.t))
+        _, idx = self.tree.query(p, k=k)
+        idx = idx.reshape(len(p), k)
+        return np.asarray(np.median(self.t[idx], axis=1))
+
+
+def _piece_thickness(parts: list[Part], members: list[int]) -> tuple[_Thick | None, dict[int, float]]:
+    """(thickness over the piece's surface, each member's wall: the WALL_PCT percentile of its thickness). The
+    piece's parts are measured as one solid (they overlap and print as one), on its surface only."""
+    lo = np.min([_bounds(parts[j])[0] for j in members], axis=0)
+    hi = np.max([_bounds(parts[j])[1] for j in members], axis=0)
+    g = _Grid.over(lo - RIDGE, hi + RIDGE, 2 * GRID)
+    sd = _signed(parts, members, g, exact=True)
+    walls: dict[int, float] = {}
+    if sd is None:
+        return None, walls
+    rng = np.random.default_rng(0)
+    pts_all, t_all = [], []
+    for j in members:
+        pts = _samples_of(parts, [j], lo, hi, g.h)
+        if len(pts) > THICK_SAMPLES:
+            pts = pts[rng.choice(len(pts), THICK_SAMPLES, replace=False)]
+        pts = pts[np.abs(g.at(sd, pts)) <= 1.5 * g.h]          # on the piece's surface (not inside a piece-mate)
+        t = _thickness(sd, g, pts)
+        ok = t > 0
+        walls[j] = float(np.percentile(t[ok], WALL_PCT)) if ok.any() else float("inf")
+        pts_all.append(pts[ok])
+        t_all.append(t[ok])
+    pts = np.vstack(pts_all)
+    if len(pts) == 0:
+        return None, walls
+    return _Thick(cKDTree(pts), np.concatenate(t_all)), walls
+
+
+def _line_offset(sd_a: np.ndarray, sd_b: np.ndarray, g: _Grid, thick_a: _Thick | None, thick_b: _Thick | None,
+                 grow_a: float, grow_b: float, gap: float) -> np.ndarray:
+    """Where the line between pieces a and b lies, per grid node (`clear_joints`): a keeps the points with
+    sd_b - sd_a >= gap + c, b those with sd_a - sd_b >= gap - c (so they end `gap` apart). c puts the line where both
+    come out equally thick; 0 away from where they meet.
+
+    Across the joint (1D): a's face at 0 and b's at g0 (g0 = sd_a + sd_b at a point between them). Each side can
+    grow on its far face by `free`: its growth, less what the other piece needs there (a bar inside the other link's
+    hook faces it on both sides and has no room; a hook's outside has all of it). With a's face at f and b's at
+    f + gap, a ends t_a + free_a + f thick and b t_b + free_b + g0 - f - gap: equal at
+    f = (t_b + free_b - t_a - free_a + g0 - gap) / 2, kept within what each can reach (a's face at most grow_a out,
+    b's at most grow_b). a's face is where sd_b - sd_a = gap + c, so c = (t_a + free_a) - (t_b + free_b), within
+    [g0 - gap - 2 grow_a, gap + 2 grow_b - g0]. Thickness is read where the joint is (`_Thick`), so a thin bar beside
+    a thick hook on the same link keeps its own share (one figure per joint had cut a 0.6 mm bar to 0.3 mm)."""
+    c = np.zeros(sd_a.shape, np.float32)
+    if thick_a is None or thick_b is None:
+        return c
+    reach = gap + 2 * MAX_GROW + 2 * g.h
+    band = np.argwhere((sd_a < reach) & (sd_b < reach))
+    if len(band) == 0:
+        return c
+    nodes = g.o + band * g.h
+    sa = sd_a[band[:, 0], band[:, 1], band[:, 2]].astype(np.float64)
+    sb = sd_b[band[:, 0], band[:, 1], band[:, 2]].astype(np.float64)
+
+    def side(sd_self: np.ndarray, own: np.ndarray, thick: _Thick, sd_other: np.ndarray, grow: float) -> np.ndarray:
+        """Thickness plus the room to grow on the far face, seen from each node."""
+        grad = np.stack([g.at(sd_self, nodes + g.h * e) - g.at(sd_self, nodes - g.h * e) for e in np.eye(3)], axis=1)
+        out = grad / np.maximum(np.linalg.norm(grad, axis=1, keepdims=True), 1e-9)
+        t = thick.at(nodes)
+        far = nodes - out * (own + t + g.h)[:, None]          # just past the far face
+        return np.asarray(t + np.clip(g.at(sd_other, far) - gap, 0.0, grow))
+
+    want = side(sd_a, sa, thick_a, sd_b, grow_a) - side(sd_b, sb, thick_b, sd_a, grow_b)
+    g0 = sa + sb
+    lo, hi = g0 - gap - 2 * grow_a, gap + 2 * grow_b - g0
+    c[band[:, 0], band[:, 1], band[:, 2]] = np.where(lo <= hi, np.clip(want, lo, hi), hi)
+    return c
+
+
+def _solid(phi: np.ndarray, g: _Grid) -> trimesh.Trimesh | None:
+    """The surface phi = 0 (negative inside) over the grid, closed at its border, simplified (`_lighter`)."""
     from .strengthen import _marching_tets
 
-    hs = h
-    while np.prod(np.ceil((hi - lo) / hs) + 2 * PAD + 1) > MAX_NODES:     # a big joint: a coarser grid
-        hs *= 1.25
-    o = lo - PAD * hs
-    n = np.ceil((hi - lo) / hs).astype(np.intp) + 2 * PAD + 1
-    idx = np.rint((near - o) / hs).astype(np.intp)
-    idx = idx[np.all((idx >= 0) & (idx < n), axis=1)]
-    if len(idx) == 0:
-        return None
-    free = np.ones((int(n[0]), int(n[1]), int(n[2])), bool)
-    free[idx[:, 0], idx[:, 1], idx[:, 2]] = False
-    phi = np.asarray(ndimage.distance_transform_edt(free, sampling=hs), np.float64) - gap - GAP_SLACK * hs
-    phi[[0, -1], :, :] = 2 * hs
-    phi[:, [0, -1], :] = 2 * hs
-    phi[:, :, [0, -1]] = 2 * hs
+    phi[[0, -1], :, :] = 2 * g.h
+    phi[:, [0, -1], :] = 2 * g.h
+    phi[:, :, [0, -1]] = 2 * g.h
     nx, ny, nz = phi.shape
-    cubes = (np.arange(nx - 1)[:, None, None] * ny + np.arange(ny - 1)[None, :, None]) * nz + \
-        np.arange(nz - 1)[None, None, :]
-    sv, sf = _marching_tets(phi, cubes.ravel(), o, hs)
+    # Only the cubes the surface can pass through: phi changes by at most 2 per mm (a difference of two distances), so
+    # a cube it crosses has a corner within 2 sqrt(3) h.
+    band = np.argwhere(np.abs(phi[:-1, :-1, :-1]) <= 4 * g.h)
+    if len(band) == 0:
+        return None
+    cubes = (band[:, 0].astype(np.int64) * ny + band[:, 1]) * nz + band[:, 2]
+    sv, sf = _marching_tets(phi, cubes, g.o, g.h)
     return _lighter(sv, sf) if len(sf) else None
 
 
 def _lighter(v: np.ndarray, f: np.ndarray) -> trimesh.Trimesh:
-    """The cutting solid simplified to within TOOL_ERROR mm (meshoptimizer, `simplify.py`): its grid-fine surface
-    becomes the cut link's, and left as it was it took a Mew's 1,800-triangle links to 100-160k triangles each."""
+    """A grid-built solid simplified to within TOOL_ERROR mm (meshoptimizer, `simplify.py`): its grid-fine surface
+    becomes the link's, and left as it was it took a Mew's 1,800-triangle links to 100-160k triangles each."""
     from .repair import repaired
     from .simplify import clean, compact, simplify_indices
 
@@ -435,86 +591,149 @@ def _lighter(v: np.ndarray, f: np.ndarray) -> trimesh.Trimesh:
     return light if light.is_watertight and light.is_winding_consistent else mesh
 
 
-# Opened parts by (geometry of the link and its neighbours, clearance): the quick and the full analysis open the
-# same joints, and an unchanged figure re-analysed (a colour edit) reuses them.
+# Opened parts by (geometry of the links and their neighbours, clearance, wall): the quick and the full analysis open
+# the same joints, and an unchanged figure re-analysed (a colour edit) reuses them.
 _OPENED: dict[bytes, tuple[list[Part], JointResult]] = {}
 OPENED_CACHE = 4
 
 
-def clear_joints(parts: list[Part], piece: list[int], gap: float) -> tuple[list[Part], JointResult]:
-    """`parts` (print mm) with every flexible part cut back to at least `gap` from every part of another piece
-    (module doc). `piece`: per part, its piece (0 = rigid; parts past the list, such as the flat base and the pads,
-    are rigid). Each link in turn loses the solid within `gap` of its neighbours as they are by then (a link cut
-    earlier is a neighbour as cut), so every pair ends at least `gap` apart and the rigid parts keep their shape.
+def clear_joints(parts: list[Part], piece: list[int], gap: float,
+                 wall: float = WALL) -> tuple[list[Part], JointResult]:
+    """`parts` (print mm) with every joint opened to at least `gap`, and links thinner than `wall` thickened first.
+    `piece`: per part, its piece (0 = rigid; parts past the list, such as the flat base and the pads, are rigid).
+    The rigid parts keep their shape: only links change. `gap` 0 leaves everything as it is.
 
-    Coarse to fine, as `find`: samples NEAR_STEP apart find where a link comes within `gap` (+ 2 steps) of a
-    neighbour; only boxes round those places (one per joint, `_joint_boxes`) are sampled GRID apart and cut.
-    Sampling the neighbours finely over a whole link's box and filling a grid over most of it took 500 s for a Mew's
-    five links (the body beside them is 1M triangles)."""
+    Per link, in order, on a grid over the link (GRID apart, `_signed`):
+    - Thicken: a link whose typical wall (`_piece_thickness`) is under `wall` grows by half the difference on every side (at most
+      MAX_GROW), so it is about `wall` thick: shrinking a figure thins its links (a 58 % Mew's were 0.5-0.9 mm, and a
+      crossbar left 0.2 mm after the cut broke).
+    - Cut: the link keeps out of `gap` round the rigid parts and the links already done (as they now are), and on
+      its side of a dividing line with each link still to do (`_line_offset`: placed point by point so both come
+      out equally thick where they meet; that link then keeps `gap` from this one as cut, which is what holds the
+      gap).
+      Cutting each joint wholly from the link done first had taken it all off a thin crossbar.
+    A thickened link is the grid's surface (simplified to TOOL_ERROR); one only cut keeps its own surface (manifold
+    difference with the grid-built cutter). The bed (the lowest point of all the parts) bounds the growth."""
     from .model3mf import parts_digest
     from .repair import repaired
     from .shell import from_manifold, to_manifold
 
-    key = parts_digest(parts) + repr((piece, round(gap, 4))).encode()
+    key = parts_digest(parts) + repr((piece, round(gap, 4), round(wall, 4))).encode()
     if key in _OPENED:
         return _OPENED[key]
     kind = [piece[i] if i < len(piece) else 0 for i in range(len(parts))]
     out = list(parts)
-    h = min(GRID, gap / 6) if gap > 0 else GRID
-    before, after, opened, removed = float("inf"), float("inf"), 0, 0.0
+    before, after, opened, removed, added, thickened = float("inf"), float("inf"), 0, 0.0, 0.0, 0
     broken: list[str] = []
-    for i, k in enumerate(kind):
-        if k == 0 or out[i].subtype != "normal_part" or gap <= 0:
-            continue
-        others = [j for j in range(len(out)) if kind[j] != k and out[j].subtype == "normal_part"]
-        lo, hi = _bounds(out[i])
-        step = max(NEAR_STEP, h)
-        _, own, d = _distance(out, i, others, lo, hi, gap + 2 * step, step)
-        close = own[d <= gap + 2 * step]
-        if len(close) == 0:
-            far = float(d.min()) if len(d) else float("inf")
-            before, after = min(before, far), min(after, far)
-            continue
-        boxes = _joint_boxes(close, step + gap + h)
-        tools: list[trimesh.Trimesh] = []
-        for blo, bhi in boxes:
-            tree, _, d0 = _distance(out, i, others, blo, bhi, gap + 2 * h, h)
-            if tree is None or len(d0) == 0:
-                continue
+    links = [i for i, k in enumerate(kind) if k != 0 and parts[i].subtype == "normal_part" and len(parts[i].faces)]
+    if gap <= 0 or not links:
+        res = JointResult(before, after, 0, 0.0, broken)
+        return out, res
+    bed = float(min(p.vertices[:, 2].min() for p in parts if p.subtype == "normal_part" and len(p.vertices)))
+    # Each flexible piece's thickness, and each link's growth: half what its wall lacks of `wall`.
+    thick: dict[int, _Thick | None] = {}
+    grow: dict[int, float] = {}
+    for k in sorted({kind[i] for i in links}):
+        members = [i for i in links if kind[i] == k]
+        thick[k], walls = _piece_thickness(parts, members)
+        for i in members:
+            grow[i] = float(np.clip((wall - walls.get(i, np.inf)) / 2, 0.0, MAX_GROW)) if wall > 0 else 0.0
+    piece_grow = {k: max(grow[i] for i in links if kind[i] == k) for k in thick}
+    done: set[int] = set()
+    for i in links:
+        done.add(i)                     # whatever happens below, the link is final from here on
+        mine = [j for j in range(len(parts)) if kind[j] == kind[i] and parts[j].subtype == "normal_part"]
+        others = [j for j in range(len(parts)) if kind[j] != kind[i] and parts[j].subtype == "normal_part"]
+        lo, hi = _bounds(parts[i])
+        reach = gap + grow[i] + max(grow.values()) + 2 * GRID
+        _, _, d0 = _distance(parts, i, others, lo, hi, reach + RIDGE, GRID)
+        if len(d0):
             before = min(before, float(d0.min()))
-            if d0.min() >= gap - 1e-3:
-                after = min(after, float(d0.min()))
+        if grow[i] <= 0:
+            # Nothing to do only if every neighbour is still clear as it now is (a link done earlier may have
+            # grown towards this one).
+            _, _, d_now = _distance(out, i, others, lo, hi, reach + RIDGE, GRID)
+            if len(d_now) == 0 or d_now.min() >= gap + GAP_SLACK * GRID:
                 continue
-            tool = _tool(tree.data, blo, bhi, gap, h)
-            if tool is not None:
-                tools.append(tool)
-        if not tools:
-            continue
+        g = _Grid.over(lo - grow[i] - RIDGE, hi + grow[i] + RIDGE, min(GRID, gap / 6))
+        box = [j for j in range(len(parts)) if parts[j].subtype == "normal_part" and
+               np.all(_bounds(parts[j])[0] <= g.hi) and np.all(_bounds(parts[j])[1] >= g.lo)]
+        # The dividing lines are measured on the parts as they came; the gap itself is kept from what is final.
+        sd_a = _signed(parts, [i], g, exact=grow[i] > 0)
+        assert sd_a is not None
+        sd_mine = sd_a if mine == [i] else _signed(parts, [j for j in mine if j in box], g)
+        assert sd_mine is not None
+        own = _samples_of(parts, [j for j in mine if j in box], g.lo, g.hi, g.h)
+        slack = np.float32(GAP_SLACK * g.h)
+        # Negative where the link must not be: within `gap` of a rigid part or a link already done (as it now is),
+        # or past its dividing line with a link still to do (which then keeps `gap` from this one as cut).
+        cutter = None
+        final = [j for j in others if j in box and (kind[j] == 0 or j in done)]
+        if final and (sd_f := _signed(out, final, g)) is not None:
+            cutter = sd_f - np.float32(gap) - slack
+        for k in sorted({kind[j] for j in others if kind[j] != 0 and j in box and j not in done}):
+            group = [j for j in others if kind[j] == k and j in box]
+            if (sd_b := _signed(parts, group, g)) is None:
+                continue
+            c = _line_offset(sd_mine, sd_b, g, thick[kind[i]], thick[k], piece_grow[kind[i]], piece_grow[k], gap)
+            line = sd_b - sd_mine - np.float32(gap) - c - 2 * slack
+            cutter = line if cutter is None else np.minimum(cutter, line)
         mesh = out[i].mesh()
         mesh.merge_vertices()
         body = to_manifold(mesh)
-        cut = body
-        for tool in tools:              # each box's solid on its own: two that overlap are not one valid solid
-            cut = cut - to_manifold(tool)
-        if cut.volume() <= 0:
+        if grow[i] > 0:
+            # The thickened link: within grow of the link, above the bed, out of the cutter (one field, no boolean).
+            z = g.axis(2)[None, None, :].astype(np.float32)
+            # The bed limit one grid step up: where it meets another limit the grid's surface dips up to a step
+            # below it (and pushing those vertices back up after slid faces sideways into a joint: 0.27 mm).
+            phi = np.maximum(sd_a - np.float32(grow[i]), np.float32(bed + g.h) - z)
+            if cutter is not None:
+                phi = np.maximum(phi, -cutter)
+            solid = _solid(phi, g)
+            cut = to_manifold(solid) if solid is not None else None
+        else:
+            if cutter is None or cutter.min() >= 0:
+                continue
+            tool = _solid(cutter, g)
+            cut = body - to_manifold(tool) if tool is not None else body
+        if cut is None or cut.volume() <= 0:
             broken.append(out[i].name)
             continue
-        removed += body.volume() - cut.volume()
+        change = cut.volume() - body.volume()
+        removed += max(0.0, -change)
+        added += max(0.0, change)
         m = from_manifold(cut)
-        v, f = repaired(np.asarray(m.vertices, np.float64), np.asarray(m.faces, np.int64))
+        v, f = _without_crumbs(*repaired(np.asarray(m.vertices, np.float64), np.asarray(m.faces, np.int64)))
         if body_labels(f, len(v))[0] > body_labels(mesh.faces, len(mesh.vertices))[0]:
             broken.append(out[i].name)
         out[i] = remesh_part(out[i], trimesh.Trimesh(v, f, process=False))
         opened += 1
-        for blo, bhi in boxes:          # the cut only removes material: the joints are where they were
-            _, _, d1 = _distance(out, i, others, blo, bhi, gap + 2 * h, h)
-            if len(d1):
-                after = min(after, float(d1.min()))
-    res = JointResult(before, after, opened, removed, broken)
+        thickened += int(grow[i] > 0)
+    for i in links:                     # measured when every link is done (a later link moves away from this one)
+        others = [j for j in range(len(out)) if kind[j] != kind[i] and out[j].subtype == "normal_part"]
+        lo, hi = _bounds(out[i])
+        _, _, d1 = _distance(out, i, others, lo, hi, gap + 4 * GRID, GRID)
+        if len(d1):
+            after = min(after, float(d1.min()))
+    res = JointResult(before, after, opened, removed, broken, added, thickened,
+                      max(grow.values()) if grow else 0.0)
     while len(_OPENED) >= OPENED_CACHE:
         _OPENED.pop(next(iter(_OPENED)))
     _OPENED[key] = (out, res)
     return out, res
+
+
+def _without_crumbs(v: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The mesh without bodies under CRUMB mm³: a dividing line passing a node or two outside the link leaves specks
+    of the grid's surface there."""
+    n, lab = body_labels(f, len(v))
+    if n <= 1:
+        return v, f
+    tri = v[f]
+    vol = np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])) / 6.0
+    per = np.abs(np.bincount(lab, weights=vol, minlength=n))
+    keep = per >= min(CRUMB, float(per.max()))
+    return v, f[keep[lab]]
 
 
 def _bounds(part: Part) -> tuple[np.ndarray, np.ndarray]:

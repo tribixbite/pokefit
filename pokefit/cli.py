@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from .steel import CATALOGUE, DEFAULT_STEEL
+from .flexi import CLEARANCE as FLEXI_CLEARANCE, WALL as FLEXI_WALL
 
 ICON = {"pass": "ok  ", "warn": "WARN", "fail": "FAIL", "info": "info"}
 
@@ -90,7 +91,7 @@ def cmd_fit(a: argparse.Namespace) -> int:
                     rotate_x=a.rotate_x, rotate_y=a.rotate_y, rotate_z=a.rotate_z, pocket_seat=a.magnet_seat,
                     texture_colours=a.texture_colours, texture_details=a.details, bend=_bend(a.bend), flat_base=a.flat_base,
                     flat_depth=a.press, flat_fill=a.fill, paint_depth=a.paint_depth, core_filament=a.core,
-                    flexi_gap=a.flexi_gap, floor_diameter=None if a.floor in (None, "auto") else float(a.floor))
+                    flexi_gap=a.flexi_gap, flexi_wall=a.flexi_wall, floor_diameter=None if a.floor in (None, "auto") else float(a.floor))
     s = open_session(a.input)
     rep, _ = analyse(s, params, recommend=a.steels)
     f = rep.fit
@@ -195,9 +196,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="how far paint reaches into the figure (0 = unlimited; default: the project's setting)")
     f.add_argument("--core", type=int, metavar="N",
                    help="filament N prints the inside, past the paint depth (default: the object's own)")
-    f.add_argument("--flexi-gap", type=float, default=0.4, metavar="MM",
+    f.add_argument("--flexi-gap", type=float, default=FLEXI_CLEARANCE, metavar="MM",
                    help="flexi (print-in-place) figures: open every joint to at least this at the print size "
-                        "(0 = as scaled)")
+                        f"(0 = as scaled; default {FLEXI_CLEARANCE})")
+    f.add_argument("--flexi-wall", type=float, default=FLEXI_WALL, metavar="MM",
+                   help="flexi figures: thicken links thinner than this at the print size before opening the joints "
+                        f"(0 = off; default {FLEXI_WALL})")
     f.add_argument("--steels", "--washers", dest="steels", action="store_true",
                    help="compare every catalogue steel disc and washer (slower)")
     f.add_argument("--out", type=Path, help="write <name>_pokefit_<ball%%>.3mf, shell STL and report here")

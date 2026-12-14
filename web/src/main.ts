@@ -49,7 +49,7 @@ let defaults: Params = {
   pocket_grip: 1.2, pocket_max_seat: 2.0, pocket_seat: "steel", object_id: null, slot: null, settings_source: "reference",
   process: null, bend: null, flat_base: null, flat_depth: 1.2, flat_fill: 2.5, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null,
   filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null, texture_details: 0, strengthen: 0,
-  simplify: null, despeckle: 0.5, strengthen_at: null, reinforce: false, flexi_gap: 0.4,
+  simplify: null, despeckle: 0.5, strengthen_at: null, reinforce: false, flexi_gap: 0.3, flexi_wall: 1.0,
   supports: "auto", layer_height: null, wall_loops: null, infill: null, brim: null, bed_type: null, nozzles: null,
 };
 /** Settings the user changed are remembered in this browser and are the next figure's defaults (prefs.ts). */
@@ -801,6 +801,7 @@ function show(rep: Report): void {
   $("flexiRow").hidden = !flexi;
   if (flexi) {
     $<HTMLInputElement>("flexiGap").value = String(rep.params.flexi_gap);
+    $<HTMLInputElement>("flexiWall").value = String(rep.params.flexi_wall);
     $("flexiInfo").textContent = `${flexi.pieces} moving link${flexi.pieces === 1 ? "" : "s"}, reaching `
       + `${(flexi.reach_mm * f.scale).toFixed(0)} mm past the body`;
   }
@@ -1664,6 +1665,12 @@ function bind(): void {
     const mm = +(e.target as HTMLInputElement).value;
     if (!(mm >= 0 && mm <= 2)) { toast("Joint clearance must be 0–2 mm."); return; }
     state.params.flexi_gap = mm;
+    void runAnalyse();
+  });
+  $<HTMLInputElement>("flexiWall").addEventListener("change", (e) => {
+    const mm = +(e.target as HTMLInputElement).value;
+    if (!(mm >= 0 && mm <= 3)) { toast("Link thickness must be 0–3 mm."); return; }
+    state.params.flexi_wall = mm;
     void runAnalyse();
   });
   $("maxBtn").addEventListener("click", () => {
