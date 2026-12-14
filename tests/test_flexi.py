@@ -197,3 +197,23 @@ def test_flexi_gap_is_checked() -> None:
     assert Params(flexi_wall=0).flexi_wall == 0
     with pytest.raises(ValueError):
         Params(flexi_wall=-1)
+
+
+def test_links_below_the_body_are_measured() -> None:
+    """A link reaching under the body's lowest point is flagged by the Flexible parts check."""
+    from pokefit.pipeline import _flexi_check, _links_below
+    from pokefit.flexi import JointResult
+    body = trimesh.creation.box((10, 10, 4))
+    body.apply_translation((0, 0, 2))
+    link = trimesh.creation.box((2, 2, 2))
+    low = link.copy()
+    low.apply_translation((8, 0, 0.5))           # bottom at -0.5
+    on = link.copy()
+    on.apply_translation((8, 0, 1))              # bottom at 0
+    mk = lambda m, n: Part(n, 0, np.asarray(m.vertices, np.float64), np.asarray(m.faces, np.int64))  # noqa: E731
+    assert _links_below([mk(body, "b"), mk(on, "l")], [0, 1]) == 0.0
+    assert _links_below([mk(body, "b"), mk(low, "l")], [0, 1]) == pytest.approx(0.5)
+    info = type("I", (), {"reach": 3.0, "pieces": 1, "joints": 1})()
+    res = JointResult(0.4, 0.4, 0, 0.0, [])
+    assert _flexi_check(info, res, 1.0, 0.3, 1.0, 0.5).status == "warn"
+    assert _flexi_check(info, res, 1.0, 0.3, 1.0, 0.0).status == "info"

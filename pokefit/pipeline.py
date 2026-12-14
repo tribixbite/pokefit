@@ -14,6 +14,7 @@ import json
 import re
 import sys
 import time
+from collections import Counter
 import uuid
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
@@ -42,7 +43,7 @@ from .gltf import MAX_DETAILS, MAX_PICK
 from .paint import attr_paint, distinct_attrs, encode_tree, leaves, parse_tree, remap_states
 from .presets import PresetLibrary, PresetNote, ams_filaments
 from .printer import AmsSlot
-from .remap import SlotMatch, match_slots, remap_parts, used_filaments
+from .remap import SlotMatch, delta_e, match_slots, remap_parts, used_filaments
 from .report import Check, Status, worst
 from . import toolchange as tc
 from .shell import flat_spot, from_manifold, to_manifold
@@ -987,8 +988,8 @@ def _with_links(parts: list[Part], flex: frozenset[int], done: list[Part], still
     dz = 0.0
     if n and done[0] is not still[0]:
         dz = -float(np.vstack([p.vertices for p in still])[:, 2].min())
-    # TODO: links hanging below the body (lower than every rigid part) end up under the bed when it moves down; a
-    # flexi printed flat, as they are made, has its links on the bed with the body and never moves.
+    # Links hanging below the body (lower than every rigid part) end up under the bed when it moves down: the
+    # Flexible parts check warns (`_links_below`). A flexi printed flat, as made, has its links on the bed with the body.
     shift = trimesh.transformations.translation_matrix([0.0, 0.0, dz])
     out: list[Part] = []
     k = 0
@@ -1474,7 +1475,8 @@ def analyse(session: Session, params: Params, recommend: bool = False,
         t5 = time.time()
         final, joints = clear_joints(final, obj.flexi.piece, params.flexi_gap, params.flexi_wall)
         t["flexi"] = time.time() - t5
-        checks.append(_flexi_check(obj.flexi, joints, scale, params.flexi_gap, params.flexi_wall))
+        checks.append(_flexi_check(obj.flexi, joints, scale, params.flexi_gap, params.flexi_wall,
+                                   _links_below(final, obj.flexi.piece)))
     units = _units_hint(hp.height)
     if units:
         checks.append(units)
@@ -1795,8 +1797,23 @@ def _dense_hint(obj: FigureObject, params: Params) -> Check | None:
                  "the surface moves by at most 0.1 % of the figure's size (about 0.03 mm).", obj.face_count)
 
 
-def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float, wall: float) -> Check:
-    """The "Flexible parts" check: what was left out of the fit and what opening the joints did (print mm)."""
+def _links_below(parts: list[Part], piece: list[int]) -> float:
+    """How far (mm) the lowest flexible part reaches below the lowest rigid one; 0 when none does. Such a link
+    would print under the bed, or lift the body off it when the slicer drops the object onto the plate."""
+    rigid = [p for i, p in enumerate(parts) if (i >= len(piece) or piece[i] == 0) and p.subtype == "normal_part"
+             and len(p.vertices)]
+    links = [p for i, p in enumerate(parts) if i < len(piece) and piece[i] != 0 and p.subtype == "normal_part"
+             and len(p.vertices)]
+    if not rigid or not links:
+        return 0.0
+    low = min(float(p.vertices[:, 2].min()) for p in rigid)
+    return max(0.0, low - min(float(p.vertices[:, 2].min()) for p in links))
+
+
+def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float, wall: float,
+                 below: float = 0.0) -> Check:
+    """The "Flexible parts" check: what was left out of the fit and what opening the joints did (print mm).
+    `below`: how far the links reach under the body's lowest point (`_links_below`)."""
     reach = info.reach * scale
     text = (f"{info.pieces} moving piece{'s' if info.pieces != 1 else ''} on {info.joints} joint"
             f"{'s' if info.joints != 1 else ''} (print-in-place). The size counts the body only: the "
@@ -1820,8 +1837,16 @@ def _flexi_check(info: Any, joints: JointResult, scale: float, gap: float, wall:
     if joints.broken:
         status = "warn"
         text += f" Opening split {', '.join(joints.broken)}: a hook too thin for the clearance at this size."
+    if below > BELOW_BED_MM:
+        status = "warn"
+        text += (f" The links hang {below:.1f} mm below the body's lowest point: they would print under the bed, "
+                 "or lift the body off it. Set Bend legs/tail to off and Flat base Ø to 0 (a flexi prints flat, as "
+                 "it was made), or lay the figure so its links rest on the bed.")
     value = round(joints.after, 3) if np.isfinite(joints.after) else None
     return Check("flexi", "Flexible parts", status, text, value)
+
+
+BELOW_BED_MM = 0.05     # links lower than the body by more than this are flagged (the grid's own step is 0.04)
 
 
 def _units_hint(height: float) -> Check | None:
@@ -2592,11 +2617,29 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
 
 
 def print_ams_slots(session: Session, params: Params) -> list[int] | None:
-    """The AMS slot each filament of the print file prints from (the printer's AMS read and every filament
-    matched to a loaded spool), else None."""
+    """The AMS slot each filament of the print file prints from, once the printer's AMS was read, else None.
+
+    A filament no loaded spool is close to (often one the figure never prints: the Mew file lists red and gold
+    it does not use) gets the nearest spool in colour, of the material most matched spools share: a starting
+    choice the confirm panel shows with beambam's verdict and lets the user change. Returning None for it hid
+    "Send to printer" altogether."""
     spools = session.ams_spools(params)
-    loaded = [a for a in spools if a is not None]
-    return [a.slot for a in loaded] if spools and len(loaded) == len(spools) else None
+    if not spools or not session.ams:
+        return None
+    types = Counter(a.type for a in spools if a is not None)
+    usual = types.most_common(1)[0][0] if types else None
+    ams = [a for a in session.ams if 0 <= a.slot <= 15]     # AMS trays: beambam's --slot takes 0..15
+    pool = [a for a in ams if a.type == usual] or ams
+    if not pool:
+        return None
+    colours = session.colours(params)
+    out: list[int] = []
+    for i, a in enumerate(spools):
+        if a is None:
+            col = colours[i] if i < len(colours) else "#808080"
+            a = min(pool, key=lambda s: delta_e(col, s.colour))
+        out.append(a.slot)
+    return out
 
 
 def print_project(session: Session, params: Params, out_dir: str | Path) -> dict[str, Any]:

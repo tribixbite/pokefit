@@ -123,14 +123,16 @@ const linked = (cfg: Config): Config => ({ ...cfg, printer_link: true, beambam: 
  * printer's spools and match colours to them. Matching runs in the engine, so a connect made while the engine is
  * still starting (the reconnect on page load) waits for it; `onWait` then gets the engine's start-up status, so
  * the page can say what the wait is (beambam itself answers in milliseconds). */
-export async function connectBeambam(url: string, token = "", onWait?: (engine: string) => void): Promise<Config> {
+export async function connectBeambam(url: string, token = "",
+  onWait?: (engine: string, spools: string[]) => void): Promise<Config> {
   if (mode !== "browser") throw new Error("The local version reaches beambam itself.");
   const t = token.trim();
   const next: bb.Link = { url: bb.normaliseUrl(url), enabled: true, ...(t ? { token: t } : {}) };
   // Both from beambam in one round trip (`health` never throws; a 401 or no report fails `readState`).
   const [st, hp] = await Promise.all([bb.readState(next), bb.health(next)]);
+  const spools = bb.loadedSpools(st);          // listed now: beambam answered; the matching waits for the engine
   const waiting = (s: string): void => {
-    if (s !== "ready" && !s.startsWith("failed")) onWait?.(s);
+    if (s !== "ready" && !s.startsWith("failed")) onWait?.(s, spools);
   };
   if (onWait && lastStatus !== "ready") {
     statusListeners.add(waiting);

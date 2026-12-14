@@ -49,9 +49,9 @@ from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, anal
                        slice_variants, steel_table)
 from .gltf import GLTF_SUFFIXES
 from .presets import PresetLibrary, default_system_profiles, load_settings_file
-from .printer import (AmsSlot, CameraProxy, PrinterError, ams_slots, beambam_command, beambam_url,
+from .printer import (CAMERA_PORT, DAEMON_PORTS, AmsSlot, CameraProxy, PrinterError, ams_slots, beambam_command, beambam_url,
                       PlanChanged, confirm_plan, print_file_check, print_plan,
-                      print_file_summary,
+                      find_local_daemon, print_file_summary,
                       PLATE_MARKERS, plate_id, print_progress, read_state, send_print, track_switch)
 from .slicer import find_exe, reference_settings
 from .steel import CATALOGUE, DEFAULT_STEEL
@@ -660,9 +660,37 @@ def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServe
     return _Server((host, port), Handler)
 
 
+# Ports `serve` moves on to when its own is taken; never the camera proxy's or a beambam daemon's.
+PORT_TRIES = 12
+
+
+def bind_free(host: str, port: int) -> ThreadingHTTPServer:
+    """A server on `port`, or the next free port after it when that one is taken (a beambam daemon also defaults
+    to 8765). Skips the camera proxy's and the daemon's ports."""
+    skip = {CAMERA_PORT, *DAEMON_PORTS} - {port}
+    last: OSError | None = None
+    for p in range(port, port + PORT_TRIES):
+        if p in skip:
+            continue
+        try:
+            return make_server(host, p)
+        except OSError as exc:
+            last = exc
+    raise OSError(f"no free port in {port}..{port + PORT_TRIES - 1}: {last}")
+
+
 def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = False) -> None:
-    httpd = make_server(host, port)
-    url = f"http://{host}:{port}/"
+    if not beambam_url():
+        # A beambam daemon on this machine: use it (one printer read in 0.06 s, not a 2.3 s CLI call).
+        found = find_local_daemon()
+        if found:
+            os.environ["POKEFIT_BEAMBAM_URL"] = found
+            print(f"using the beambam daemon at {found} (set POKEFIT_BEAMBAM_URL to choose another)")
+    httpd = bind_free(host, port)
+    bound = httpd.server_address[1]
+    if bound != port:
+        print(f"port {port} is taken (a beambam daemon also defaults to it): using {bound}")
+    url = f"http://{host}:{bound}/"
     print(f"pokefit UI at {url}  (Ctrl+C to stop)")
     if not (WEB_DIST / "index.html").exists():
         print("note: web UI not built yet — run `bun install && bun run build` in web/")

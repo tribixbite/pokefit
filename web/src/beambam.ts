@@ -222,8 +222,36 @@ export async function camera(link: Link, signal: AbortSignal): Promise<Response>
  * start-up status, "" before the first one). On a first visit, and on a phone, that start takes 10-20 s, and
  * "Connecting to beambam…" would blame beambam, which answers in milliseconds.
  */
-export function engineWaitText(engine: string): string {
+export function engineWaitText(engine: string, spools: string[] = []): string {
+  if (spools.length) {
+    const list = `${spools.length} spool${spools.length > 1 ? "s" : ""} loaded (${spools.join(", ")})`;
+    return `beambam answered: ${list}. Matching colours once the engine has started${engine ? `: ${engine}` : "…"}`;
+  }
   return engine ? `beambam answered; the engine is still starting: ${engine}` : "beambam answered; the engine is still starting…";
+}
+
+/**
+ * The loaded spools in a printer state report, as "A1 PLA" labels in AMS order then the external spool: the same
+ * trays and labels as the engine's `printer.ams_slots`, read without the engine so the Print card can list them the
+ * moment beambam answers (the colour matching itself waits for the engine).
+ */
+export function loadedSpools(state: Json): string[] {
+  const pr = (state.print && typeof state.print === "object" ? state.print : state) as Json;
+  const units = ((pr.ams as Json | undefined)?.ams ?? []) as Json[];
+  const num = (v: unknown): number => Number.parseInt(String(v ?? 0), 10) || 0;
+  const loaded = (t: Json): boolean => Boolean(t.tray_type) && Boolean(t.tray_color) && num(t.state ?? 11) !== 0;
+  const out: string[] = [];
+  for (const unit of [...(Array.isArray(units) ? units : [])].sort((a, b) => num(a.id) - num(b.id))) {
+    const trays = (Array.isArray(unit.tray) ? unit.tray : []) as Json[];
+    for (const tray of [...trays].sort((a, b) => num(a.id) - num(b.id))) {
+      if (loaded(tray)) out.push(`${String.fromCharCode(65 + num(unit.id))}${num(tray.id) + 1} ${String(tray.tray_type)}`);
+    }
+  }
+  const ext = pr.vt_tray;
+  for (const tray of (Array.isArray(ext) ? ext : ext && typeof ext === "object" ? [ext] : []) as Json[]) {
+    if (tray.tray_type && tray.tray_color) out.push(`Ext ${String(tray.tray_type)}`);
+  }
+  return out;
 }
 
 /** The printer's state report (the daemon's cached copy: milliseconds). */

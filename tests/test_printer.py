@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import trimesh
 
-from pokefit.pipeline import BUNDLED_REFERENCE, Params, analyse, open_session
+from pokefit.pipeline import BUNDLED_REFERENCE, Params, analyse, open_session, print_ams_slots
 from pokefit.printer import (CameraProxy, PrinterError, ams_slots, beambam_command, print_file_check,
                              print_file_summary,
                              print_progress, read_state, send_print, track_switch)
@@ -222,3 +222,27 @@ def test_print_file_check_reads_beambams_analysis(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("POKEFIT_BEAMBAM", f'"{sys.executable}" "{fail}"')
     with pytest.raises(PrinterError, match="not a .gcode.3mf"):
         print_file_check(f)
+
+
+def test_print_slots_give_a_filament_without_a_close_spool_the_nearest_one(tmp_path: Path) -> None:
+    """A green part matches none of the loaded spools: it still gets one (the nearest of the material the other
+    filaments print in), so the slice offers Send to printer and the confirm panel shows beambam's verdict."""
+    s = trimesh.Scene()
+    for i, (c, x) in enumerate((((200, 20, 20, 255), -12.0), ((20, 20, 200, 255), 0.0), ((20, 200, 20, 255), 12.0))):
+        b = trimesh.creation.box((10.0, 10.0, 16.0))
+        b.apply_translation([x, 0, 8.0])
+        b.visual.face_colors = c
+        s.add_geometry(b, node_name=f"b{i}")
+    path = tmp_path / "three.glb"
+    path.write_bytes(s.export(file_type="glb"))
+    sess = open_session(path, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    p = Params(magnets=0, bend=0, flat_base=0, texture_colours=3)
+    assert print_ams_slots(sess, p) is None                     # the printer was not read
+    sess.ams = ams_slots(STATE)
+    spools = sess.ams_spools(p)
+    green = [i for i, c in enumerate(sess.colours(p)) if c.upper() == "#14C814"]
+    assert green and spools[green[0]] is None                   # nothing close to green is loaded
+    slots = print_ams_slots(sess, p)
+    assert slots is not None and len(slots) == len(spools)
+    petg = {a.slot for a in sess.ams if a.type == "PETG"}
+    assert slots[green[0]] in petg                              # red and blue matched PETG spools

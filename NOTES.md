@@ -367,9 +367,15 @@ exist only on the original Windows machine (ask the user for the files).
    panel keeps ~4 % less than the original (exact cancellation left a 0.1 mm ripple); (e) the user picks a Leafeon
    variant (current / v2 / v3); (f) no test yet for overlapping features' blend (verified on Leafeon only).
 26. **beambam / phone printing**: audit (76 findings, 7 P0) + design + phased task list in
-   `C:\git\beambam\docs\plan-2026-11\` (TASKS.md first). Not committed there: security findings in a public repo, a
-   personal git identity in that clone, and someone's uncommitted edits (`beambam/ams.py`, `doctor.py`, 3 tests).
-   Next: Phase 0 there (S6 runner, port 8780, one AMS parser), then pokefit task 0.4 (`printer.py` reads it).
+   `C:\git\beambam\docs\plan-2026-11\` (TASKS.md first; not committed there: security findings in a public repo).
+   That clone's own git identity is a personal address: commit there with `-c user.name=tribixbite -c
+   user.email=381345+tribixbite@users.noreply.github.com`. 2026-12-14: clone fast-forwarded to origin (1.10.1 +
+   site fixes), venv reinstalled (`beambam --version` 1.10.1); local commit 8936063 (NOT pushed: analyze counted
+   purges and hinted from `filament_maps`, which Auto For Flush leaves all 1; now slice_info `group_id`).
+   pokefit side, 2026-12-14: `pokefit serve` finds a local daemon (`printer.find_local_daemon`) and moves off a
+   taken port (`server.bind_free`; both default to 8765); a filament with no close spool no longer hides Send to
+   printer (`print_ams_slots` gives it the nearest of the usual material); the site lists the spools while the
+   engine starts (`beambam.loadedSpools`). Next there: Phase 0 (S6 runner, port 8780, one AMS parser).
 27. **Neck under a heavy end** (2026-11-11; user: Charmander's tail flame snaps off, PLA, "printed a bunch"; then "make
    it print both colors ... the tail color keeps printing in the middle of the tip"). `printed/charmander.3mf` (Bambu-
    resaved, 6892 tris, prints 24 mm tall, PLA 0.20 HQ, 15 % infill, 2 walls, object filament 16 = red, paint depth
@@ -406,11 +412,13 @@ exist only on the original Windows machine (ask the user for the files).
    scratch `link_bars.py`): the old export had 1.0-1.4 mm long runs at 0.40 mm in two links (the crossbars); the new
    one has none above the first layer, and the open vertical bars (cantilevers with a 0.2-0.5 mm slot) are closed
    into loops round the next link's hook. Thin readings left at z 0.1-0.2 are the links' bottom edges.
-   Open: `clear_joints` takes ~90 s on this 1M-triangle Mew (was 33 s): the piece thickness pass and per-link grids
-   with several EDTs; profile if it matters in the browser. Links sit 0.04 mm (one grid step) above the bed after
-   thickening (prints in the first layer). Whether the tail (25 mm past the body) curls into the 44.2 mm ball is NOT
-   checked. A link hanging below the body would go under the bed when conform moves the body down
-   (`pipeline._with_links` TODO). Weak points still grade links.
+   Speed (2026-12-14, cProfile, scratch `prof_flexi.py`): `clear_joints` 105 -> 86 s on this Mew (KD queries on
+   every core: `flexi.WORKERS`, 1 under Pyodide; per-part triangle bounds cached: `_tri_bounds`). Left: `_signed`
+   38 s (samples at h/3 + EDT), `_samples_of` 33 s (the 1M-triangle body re-sampled per link: sample it once per
+   spacing and filter by box), `_solid` 13 s. In the browser expect several times that: not measured on the Mew.
+   Links hanging below the body (conform moved it down) now make the Flexible parts check warn (`_links_below`).
+   Open: links sit 0.04 mm (one grid step) above the bed after thickening (prints in the first layer). Whether the
+   tail (25 mm past the body) curls into the 44.2 mm ball is NOT checked. Weak points still grade links.
 29. **manifold3d 4** (released by 2026-12-13): CI picked up 4.0.0 and failed `test_checks::test_open_cube_fails`
    (constructor raises `ManifoldError` instead of status) and `test_strengthen::test_a_neck_between_two_thick_parts_
    thickens_to_the_target` (far-side vertices moved 0.25 mm). Pinned `manifold3d<4` in pyproject (TODO there);

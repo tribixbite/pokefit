@@ -85,6 +85,38 @@ def beambam_url() -> str | None:
     return url or None
 
 
+# Where a beambam daemon on this machine listens by default (`beambam daemon --http 127.0.0.1:8765`), and the port
+# its plan moves it to (8780: `pokefit serve` also defaults to 8765).
+DAEMON_PORTS = (8765, 8780)
+
+
+def find_local_daemon(ports: tuple[int, ...] = DAEMON_PORTS, timeout: float = 0.5) -> str | None:
+    """The URL of a beambam daemon answering on this machine without a token, else None. A daemon is ~40x faster
+    than a `beambam` CLI call per printer read (0.06 s vs 2.3 s on the X2D) and slices; `pokefit serve` uses one
+    it finds when `POKEFIT_BEAMBAM_URL` is not set. Recognised by `/healthz` carrying `capabilities` and
+    `version` (a 503, printer quiet, still carries them); a daemon that needs a token answers 401 and is skipped."""
+    import urllib.error
+    import urllib.request
+    for port in ports:
+        url = f"http://127.0.0.1:{port}"
+        try:
+            with urllib.request.urlopen(f"{url}/healthz", timeout=timeout) as r:
+                body = r.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code != 503:
+                continue
+            body = exc.read()
+        except (OSError, ValueError):
+            continue
+        try:
+            info = json.loads(body)
+        except ValueError:
+            continue
+        if isinstance(info, dict) and isinstance(info.get("capabilities"), list) and "version" in info:
+            return url
+    return None
+
+
 def _daemon(method: str, path: str, body: Any = None, *, timeout: float = TIMEOUT_S,
             raw: bytes | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
     """One request to the beambam daemon; its JSON reply. A 4xx/5xx with a JSON `error` raises PrinterError

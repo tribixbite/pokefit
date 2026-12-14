@@ -24,6 +24,7 @@ the rest of pokefit works on; an STL flexi is one part with every link a body in
 """
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -57,6 +58,8 @@ MAX_NODES = 6_000_000     # grid points per link (the EDT's index arrays: the br
 TOOL_ERROR = 0.01    # mm at print size a grid-built surface may move when it is simplified (`_lighter`)
 CRUMB = 0.05         # mm³: bodies this small left by a cut are dropped
 GAP_SLACK = 1.0      # grid steps added to the clearance: a node marks a surface up to 0.87 steps off, simplifying moves it
+# KD-tree queries on every core (scipy's own threads); one under Pyodide, which has no threads.
+WORKERS = 1 if sys.platform == "emscripten" else -1
 KEEP_OUT = 1.0       # file mm round a flexible part, seen from above, that pockets and the flat base stay out of
 
 
@@ -128,7 +131,7 @@ def _near_points(part: Part, faces: np.ndarray, tlo: np.ndarray, thi: np.ndarray
     if around is not None and keep.any():
         sel = np.flatnonzero(keep)
         c, half = (tlo[sel] + thi[sel]) / 2, np.linalg.norm(thi[sel] - tlo[sel], axis=1) / 2
-        d, _ = around[0].query(c, distance_upper_bound=around[1] + float(half.max()) + 1e-9)
+        d, _ = around[0].query(c, distance_upper_bound=around[1] + float(half.max()) + 1e-9, workers=WORKERS)
         keep[sel] = d <= around[1] + half
     if not keep.any():
         return np.zeros((0, 3))
@@ -163,7 +166,7 @@ def _sampled_gap(parts: list[Part], a: _Body, b: _Body, lo: np.ndarray, hi: np.n
                       (tree, radius + reach) if tree is not None else None)
     if len(pa) == 0 or len(pb) == 0:
         return float("inf"), pa[:0]
-    d, _ = cKDTree(pb).query(pa, distance_upper_bound=reach)
+    d, _ = cKDTree(pb).query(pa, distance_upper_bound=reach, workers=WORKERS)
     return float(d.min()), pa[d <= within]
 
 
@@ -347,6 +350,26 @@ class JointResult:
                 "added_mm3": round(self.added_mm3, 3), "thickened": self.thickened, "grow_mm": round(self.grow_mm, 3)}
 
 
+# Each part's triangle bounds, by the arrays they were measured on (held, so an id is never reused while cached):
+# a 1M-triangle body was re-measured on each of ~80 sample calls of one joint opening.
+_TRI_BOUNDS: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+TRI_BOUNDS_CACHE = 24
+
+
+def _tri_bounds(q: Part) -> tuple[np.ndarray, np.ndarray]:
+    """(per-triangle min corner, max corner) of part q, cached."""
+    key = (id(q.vertices), id(q.faces))
+    hit = _TRI_BOUNDS.get(key)
+    if hit is not None and hit[0] is q.vertices and hit[1] is q.faces:
+        return hit[2], hit[3]
+    tri = q.vertices[q.faces]
+    lo, hi = tri.min(axis=1), tri.max(axis=1)
+    while len(_TRI_BOUNDS) >= TRI_BOUNDS_CACHE:
+        _TRI_BOUNDS.pop(next(iter(_TRI_BOUNDS)))
+    _TRI_BOUNDS[key] = (q.vertices, q.faces, lo, hi)
+    return lo, hi
+
+
 def _samples_of(parts: list[Part], idx: list[int], lo: np.ndarray, hi: np.ndarray, spacing: float) -> np.ndarray:
     """Surface samples of parts `idx` about `spacing` apart in the box lo..hi."""
     pts = []
@@ -354,8 +377,8 @@ def _samples_of(parts: list[Part], idx: list[int], lo: np.ndarray, hi: np.ndarra
         q = parts[j]
         if len(q.faces) == 0 or np.any(q.vertices.min(axis=0) > hi) or np.any(q.vertices.max(axis=0) < lo):
             continue
-        tri = q.vertices[q.faces]
-        pts.append(_near_points(q, np.arange(len(q.faces)), tri.min(axis=1), tri.max(axis=1), lo, hi, spacing))
+        tlo, thi = _tri_bounds(q)
+        pts.append(_near_points(q, np.arange(len(q.faces)), tlo, thi, lo, hi, spacing))
     pts = [p for p in pts if len(p)]
     return np.vstack(pts) if pts else np.zeros((0, 3))
 
@@ -369,7 +392,7 @@ def _distance(parts: list[Part], i: int, others: list[int], lo: np.ndarray, hi: 
     if len(nb) == 0 or len(own) == 0:
         return None, own, np.full(len(own), np.inf)
     tree = cKDTree(nb)
-    d, _ = tree.query(own, distance_upper_bound=reach)
+    d, _ = tree.query(own, distance_upper_bound=reach, workers=WORKERS)
     return tree, own, d
 
 
@@ -442,7 +465,7 @@ def _signed(parts: list[Part], idx: list[int], g: _Grid, exact: bool = False) ->
         pts = g.o + band * g.h
         fine = _samples_of(parts, idx, pts.min(axis=0) - 3 * g.h, pts.max(axis=0) + 3 * g.h, g.h / 3)
         if len(fine):
-            dd, _ = cKDTree(fine).query(pts, distance_upper_bound=4 * g.h)
+            dd, _ = cKDTree(fine).query(pts, distance_upper_bound=4 * g.h, workers=WORKERS)
             d[band[:, 0], band[:, 1], band[:, 2]] = np.minimum(dd, 4 * g.h).astype(np.float32)
     tri = _triangles_over(parts, idx, g)
     if len(tri):
@@ -477,7 +500,7 @@ class _Thick:
 
     def at(self, p: np.ndarray) -> np.ndarray:
         k = min(THICK_K, len(self.t))
-        _, idx = self.tree.query(p, k=k)
+        _, idx = self.tree.query(p, k=k, workers=WORKERS)
         idx = idx.reshape(len(p), k)
         return np.asarray(np.median(self.t[idx], axis=1))
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { connect, DaemonError, engineWaitText, headerName, health, normaliseUrl, plan, print, readLink, signingOf, slice, startCommand, writeLink } from "./beambam";
+import { connect, DaemonError, engineWaitText, loadedSpools, headerName, health, normaliseUrl, plan, print, readLink, signingOf, slice, startCommand, writeLink } from "./beambam";
 import type { PrefStore } from "./prefs";
 
 const store = (): PrefStore & { data: Map<string, string> } => {
@@ -48,6 +48,25 @@ describe("link settings", () => {
     expect(engineWaitText("Loading numpy, scipy, shapely…"))
       .toBe("beambam answered; the engine is still starting: Loading numpy, scipy, shapely…");
     expect(engineWaitText("")).toBe("beambam answered; the engine is still starting…");
+    expect(engineWaitText("Loading scipy…", ["A1 PLA", "B2 PETG"]))
+      .toBe("beambam answered: 2 spools loaded (A1 PLA, B2 PETG). Matching colours once the engine has started: Loading scipy…");
+  });
+
+  test("the loaded spools are listed without the engine, labelled as the engine labels them", () => {
+    const state = { print: {
+      ams: { ams: [
+        { id: "1", tray: [{ id: "0", tray_type: "PLA", tray_color: "FFFFFFFF", state: 11 }] },
+        { id: "0", tray: [
+          { id: "1", tray_type: "PETG", tray_color: "1414C8FF", state: 11 },
+          { id: "0", tray_type: "PETG", tray_color: "C81414FF", state: 11 },
+          { id: "2", state: 0 },
+          { id: "3", tray_type: "", tray_color: "", state: 11 },
+        ] },
+      ] },
+      vt_tray: { id: "254", tray_type: "TPU", tray_color: "000000FF" },
+    } };
+    expect(loadedSpools(state)).toEqual(["A1 PETG", "A2 PETG", "B1 PLA", "Ext TPU"]);
+    expect(loadedSpools({})).toEqual([]);
   });
 });
 

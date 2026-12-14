@@ -73,6 +73,11 @@ pokefit's local server talks to beambam one of two ways (`pokefit/printer.py`):
 Either way the page shows beambam's plan before "Start print"; errors (empty slot, other material, a tray that
 cannot reach the nozzle) disable it and warnings are accepted by the click.
 
+Since 2026-12-14 `pokefit serve` looks for a daemon on this machine itself (`printer.find_local_daemon`: `/healthz`
+on 127.0.0.1:8765, then 8780, without a token) when `POKEFIT_BEAMBAM_URL` is not set, and uses it. Both default to
+port 8765: whichever starts second moves on (`pokefit serve` takes the next free port and says so; a daemon on a
+taken port fails to start, so start the daemon first or give it `--http 127.0.0.1:8780`).
+
 ### The site (pokefit.party) on a device that runs beambam
 
 The site cannot slice or reach the printer, so in the browser engine the page itself talks to a beambam daemon on

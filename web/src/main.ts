@@ -1268,7 +1268,7 @@ async function linkBeambam(on: boolean, quiet: boolean): Promise<void> {
   if (!quiet) busy(true, on ? "Connecting to beambam…" : "Disconnecting…");
   try {
     state.config = on ? await api.connectBeambam($<HTMLInputElement>("beambamUrl").value,
-      $<HTMLInputElement>("beambamToken").value, (engine) => { info.textContent = engineWaitText(engine); })
+      $<HTMLInputElement>("beambamToken").value, (engine, spools) => { info.textContent = engineWaitText(engine, spools); })
       : await api.disconnectBeambam();
     renderPrinter(state.config);
     if (!on) printerCard.stop();          // the camera stream and status poll were that daemon's

@@ -214,3 +214,54 @@ def test_a_local_daemon_checks_its_own_digest_at_start(daemon, tmp_path: Path, m
     # A remote daemon reads a fresh upload each time (its digest names that path): not handed back.
     monkeypatch.setattr(printer, "_daemon_is_local", lambda: False)
     assert "beambam_digest" not in print_plan(f, [13])
+
+
+class _Health(BaseHTTPRequestHandler):
+    """`/healthz` only: a beambam daemon (200 or a quiet printer's 503, both with capabilities), one needing a
+    token (401), or some other server on the port (200 without them)."""
+    code = 200
+    body: dict = {"version": "1.10.1", "capabilities": ["plan"], "healthy": True}
+
+    def log_message(self, *_: object) -> None:
+        return
+
+    def do_GET(self) -> None:  # noqa: N802 - http.server's name
+        data = json.dumps(self.body).encode()
+        self.send_response(self.code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@pytest.mark.parametrize("code,body,found", [
+    (200, {"version": "1.10.1", "capabilities": ["plan"]}, True),
+    (503, {"version": "1.10.1", "capabilities": [], "healthy": False}, True),
+    (401, {"error": "token required"}, False),
+    (200, {"status": "ok"}, False),
+])
+def test_a_local_daemon_is_found_by_its_healthz(code: int, body: dict, found: bool) -> None:
+    handler = type("H", (_Health,), {"code": code, "body": body})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        got = printer.find_local_daemon((port,))
+        assert got == (f"http://127.0.0.1:{port}" if found else None)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_serve_moves_on_when_its_port_is_taken() -> None:
+    from pokefit.server import bind_free
+    first = bind_free("127.0.0.1", 0)              # any free port, then ask for that one again
+    port = first.server_address[1]
+    try:
+        second = bind_free("127.0.0.1", port)
+        try:
+            assert second.server_address[1] > port
+        finally:
+            second.server_close()
+    finally:
+        first.server_close()
