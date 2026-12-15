@@ -662,21 +662,24 @@ def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServe
 
 # Ports `serve` moves on to when its own is taken; never the camera proxy's or a beambam daemon's.
 PORT_TRIES = 12
+MAX_PORT = 65535          # highest TCP port: bind_free tries no further
 
 
 def bind_free(host: str, port: int) -> ThreadingHTTPServer:
     """A server on `port`, or the next free port after it when that one is taken (a beambam daemon also defaults
     to 8765). Skips the camera proxy's and the daemon's ports."""
+    if not 0 <= port <= MAX_PORT:
+        raise OSError(f"port must be 0..{MAX_PORT} (0 = any free one), not {port}")
     skip = {CAMERA_PORT, *DAEMON_PORTS} - {port}
     last: OSError | None = None
-    for p in range(port, port + PORT_TRIES):
+    for p in range(port, min(port + PORT_TRIES, MAX_PORT + 1)):
         if p in skip:
             continue
         try:
             return make_server(host, p)
         except OSError as exc:
             last = exc
-    raise OSError(f"no free port in {port}..{port + PORT_TRIES - 1}: {last}")
+    raise OSError(f"no free port in {port}..{min(port + PORT_TRIES, MAX_PORT + 1) - 1}: {last}")
 
 
 def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = False) -> None:

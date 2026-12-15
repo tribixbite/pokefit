@@ -457,6 +457,10 @@ def _signed(parts: list[Part], idx: list[int], g: _Grid, exact: bool = False) ->
         return None
     ix = np.rint((near - g.o) / g.h).astype(np.intp)
     ix = ix[np.all((ix >= 0) & (ix < np.array(g.n)), axis=1)]
+    if len(ix) == 0:
+        # Samples only in the margin round the grid: with no surface node the EDT would measure to the grid's
+        # border instead (a field of small made-up distances).
+        return None
     free = np.ones(g.n, bool)
     free[ix[:, 0], ix[:, 1], ix[:, 2]] = False
     d = np.asarray(ndimage.distance_transform_edt(free, sampling=g.h), np.float32)

@@ -235,3 +235,15 @@ def test_links_below_the_body_are_measured() -> None:
     res = JointResult(0.4, 0.4, 0, 0.0, [])
     assert _flexi_check(info, res, 1.0, 0.3, 1.0, 0.5).status == "warn"
     assert _flexi_check(info, res, 1.0, 0.3, 1.0, 0.0).status == "info"
+
+
+def test_a_grid_the_part_only_grazes_has_no_field() -> None:
+    """Surface samples only in the 2h margin round the grid: no field (an EDT with no surface node measured the
+    distance to the grid's border instead)."""
+    box = trimesh.creation.box(extents=(2, 2, 2))
+    part = Part("p", 1, np.asarray(box.vertices, float), np.asarray(box.faces, np.int64))
+    h = 0.1
+    # The box's face x = 1 lies 1.5 h beyond the grid's low x side: within the margin the samples are taken from.
+    g = flexi._Grid(np.array([1.0 + 1.5 * h, -0.5, -0.5]), h, (8, 8, 8))
+    assert flexi._signed([part], [0], g) is None
+    flexi._TRI_BOUNDS.clear()

@@ -1413,14 +1413,16 @@ function showDaemonPlan(session: string, current: { res: api.DaemonSliceResult }
     api.daemonCan("plan-sliced-nozzles") ? [] : ["Update beambam to choose each filament's nozzle here."]);
 }
 
-/** Why a sliced file cannot be sent: the AMS was not read, or some colour has no loaded spool near it. */
+/** Why a sliced file cannot be sent. A colour without a close spool no longer stops it (the engine takes the
+ *  nearest spool and the confirm panel names it: `ams_guessed`), so only these remain: the AMS was not read, only
+ *  the external spool is loaded (beambam sends to AMS trays 0..15), or the AMS was read after this slice. */
 function unmappedText(): string {
-  if (!state.config?.ams.length) return "To send it to the printer, use my printer's AMS (Colours → Prints from), then slice again.";
-  const missing = (state.report?.import_map ?? []).filter((m) => m.new).map((m) => m.source);
-  return missing.length
-    ? `No loaded spool is close to colour ${missing.join(", ")}: pick a spool for it under Colours → Prints from ` +
-      "(or load one and read the AMS again), then slice again to send it to the printer."
-    : "Slice again to send it to the printer with the spools just read.";
+  const ams = state.config?.ams ?? [];
+  if (!ams.length) return "To send it to the printer, use my printer's AMS (Colours → Prints from), then slice again.";
+  if (!ams.some((a) => a.slot >= 0 && a.slot <= 15)) {
+    return "Only the external spool is loaded: load the filaments into the AMS and read it again to send this print.";
+  }
+  return "Slice again to send it to the printer with the spools just read.";
 }
 
 /** A small colour square (`.sw`). */

@@ -290,3 +290,19 @@ def test_a_token_daemon_is_found_only_with_its_token(monkeypatch: pytest.MonkeyP
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_serve_near_the_last_port_stops_there() -> None:
+    """Asked for a port near 65535, `bind_free` tries only up to it (a port past it raised OverflowError)."""
+    from pokefit.server import MAX_PORT, bind_free
+    try:
+        srv = bind_free("127.0.0.1", MAX_PORT - 2)
+    except OSError as exc:                         # all three taken on this machine: still an OSError, not overflow
+        assert str(MAX_PORT) in str(exc)
+    else:
+        try:
+            assert MAX_PORT - 2 <= srv.server_address[1] <= MAX_PORT
+        finally:
+            srv.server_close()
+    with pytest.raises(OSError):
+        bind_free("127.0.0.1", MAX_PORT + 1)

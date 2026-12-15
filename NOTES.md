@@ -374,9 +374,13 @@ exist only on the original Windows machine (ask the user for the files).
    `C:\git\beambam\docs\plan-2026-11\` (TASKS.md first; not committed there: security findings in a public repo).
    That clone's own git identity is a personal address: commit there with `-c user.name=tribixbite -c
    user.email=381345+tribixbite@users.noreply.github.com`. 2026-12-14: clone fast-forwarded to origin (1.10.1 +
-   site fixes), venv reinstalled (`beambam --version` 1.10.1); local commit 8936063 (NOT pushed: analyze counted
-   purges and hinted from `filament_maps`, which Auto For Flush leaves all 1; now slice_info `group_id`), and
-   a7498c2 (8936063 read a value `optimal_assignment` had overwritten by list position: 23 swaps, really 7).
+   site fixes), venv reinstalled (`beambam --version` 1.10.1). Pushed 2026-12-14 with the user's OK: 8936063
+   (analyze counted purges and hinted from `filament_maps`, which Auto For Flush leaves all 1; now slice_info
+   `group_id`), a7498c2 (8936063 read a value `optimal_assignment` had overwritten by list position: 23 swaps, really
+   7), 3651271 (CI: Windows pip 26.3 refuses `pip install --upgrade pip`, so `python -m pip`; Python 3.10 gets aiortc
+   1.15.0, whose DTLS never completes with pyOpenSSL 26.5.1: capped `<26.5` there, bisected locally: 26.4.0 passes).
+   Open there: AMS HT / `vir_slot` numbering between pokefit (0..15 + 254) and beambam; pokefit adopts a local daemon
+   once, when `serve` starts.
    pokefit side, 2026-12-14: `pokefit serve` finds a local daemon (`printer.find_local_daemon`) and moves off a
    taken port (`server.bind_free`; both default to 8765); a filament with no close spool no longer hides Send to
    printer (`print_ams_slots` gives it the nearest of the usual material); the site lists the spools while the
@@ -434,6 +438,17 @@ exist only on the original Windows machine (ask the user for the files).
    (constructor raises `ManifoldError` instead of status) and `test_strengthen::test_a_neck_between_two_thick_parts_
    thickens_to_the_target` (far-side vertices moved 0.25 mm). Pinned `manifold3d<4` in pyproject (TODO there);
    port: catch the error in `shell.to_manifold`, then find what the union changed.
+30. **Jigglypuff test figure** (2026-12-14; user: "make a multicolor jigglypuff that fits with 2x mag sockets from"
+   PP2.3mf, an A1-mini plate of 5 single-colour STLs: Gengar 2, Jigglypuff 4, Mew 6, Psyduck 8, Snorlax 10).
+   `printed/jigglypuff_2mag/` (git-ignored): object 4, 60 % ball, 31.0 mm tall (129 % of the file, limited by the
+   connector ring), 2 pockets 16.1 mm apart on the steel, 308 mm² flat base. Painted by script (scratch
+   `jiggly_paint.py`; the steps are in `params.json`): palette = loaded spools A1 pink #F95D73, C1 blue #46A8F9,
+   B4 white, A2 brown #7C4B00 (ear insides: the only black loaded is PETG C2, which does not bond to PLA); wand on
+   each eye recess and ear panel, a 1.5 x 1.9 mm stamp highlight per eye. X2D slice (`Jigglypuff_X2D.gcode.3mf`,
+   scratch `jiggly_slice.py`): 1 h 45 min, 37.4 g (waste 14.7 g: purge 6.1 + tower 8.7), 76 tool changes, 13 nozzle
+   swaps, pink left / the rest right (Auto For Flush), supports off (Bambu: not needed; pokefit's check flags 2
+   regions starting mid-air at z 7.4). beambam plan: slots [0, 8, 7, 1], no errors (profile GFL99 vs GFL03
+   warnings on pink and brown). NOT printed: waiting for the user's OK.
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 
