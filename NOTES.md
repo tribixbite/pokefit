@@ -454,6 +454,14 @@ exist only on the original Windows machine (ask the user for the files).
    user about the hands' first layers (mid-air regions at 7.4 mm) and the ear/eye colours. Brim: both slices had taken
    `auto_brim` from the user's X2D project (`pokeball60goodPrinted.3mf`); `Params.brim` now defaults to "no_brim"
    (None = the project's).
+   Weight (user 2026-12-16 "why so heavy? print another as fast/light as possible"): the user's X2D project process
+   ("0.20mm Standard @BBL X2D") prints 100 % infill (26.6 g of pink) and 4 colours wasted 14.7 g. Same figure,
+   supports off, no brim, 2 walls (scratch `jplite_*`): 0.28 mm/10 %, 4 colours 20.8 g 1 h 06; 0.2 mm/10 % 24.3 g
+   1 h 26; 3 colours (no white highlights) 0.28/10 % **14.1 g, 45 min**, purge 0.3 g + tower 5.3 g; 2 colours 13.8 g
+   44 min. Printed the 3-colour one (`Jigglypuff_lite_X2D.gcode.3mf`, `params_lite.json`, slots [0, 8, 1]).
+   Open: should figures default to a light infill (user's figures are 15 %; memory printer-setup) instead of the
+   project's 100 %? The white highlights cost ~6.7 g and 20 min (a third colour on the right nozzle in the eye
+   layers forces purges): pokefit could warn when a small detail colour shares a nozzle in the same layers.
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 
