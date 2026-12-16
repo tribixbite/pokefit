@@ -450,8 +450,8 @@ exist only on the original Windows machine (ask the user for the files).
    regions starting mid-air at z 7.4). beambam plan: slots [0, 8, 7, 1], no errors (profile GFL99 vs GFL03
    warnings on pink and brown). User 2026-12-16: "print the jigglypuff no supports" and the Mew "shouldn't have had
    a brim" -> re-sliced with supports off + no brim (`jiggly_slice.py ... "" "supports=off,brim=no_brim"`, same
-   time/grams) and sent 2026-12-16 (job `Jigglypuff_X2D`, scratch `watch_print.py Jigglypuff_X2D`). Check with the
-   user: the hands' first layers (mid-air regions at 7.4 mm) and the ear/eye colours. Brim: both slices had taken
+   time/grams), printed 2026-12-16, FINISH, error 0, 155 layers. Ask the
+   user about the hands' first layers (mid-air regions at 7.4 mm) and the ear/eye colours. Brim: both slices had taken
    `auto_brim` from the user's X2D project (`pokeball60goodPrinted.3mf`); `Params.brim` now defaults to "no_brim"
    (None = the project's).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
