@@ -71,7 +71,8 @@
   neck is widened round its own centre line while the piece keeps its shape. A 300k figure takes ~12 s to grade and ~30 s to thicken on a PC, ~18 s and ~40 s in the browser
   engine. "Print weak parts solid" instead adds Bambu modifier volumes over grade C-F
   parts in the export (6 walls, 100 % infill): the shape stays; nothing changes when the process already prints 100 %
-  infill (Bambu's X2D 0.20 mm Standard does).
+  infill (Bambu's X2D 0.20 mm Standard does). On by default, with light print settings: 15 % infill, 3 walls and
+  no brim unless the Print card says otherwise ("project's" keeps the project's own).
 - Changes to your model (top of the Figure card): every setting reshaping the figure now (simplified, parts reshaped,
   legs bent, base pressed or filled, thickened), where it came from (your last figure, the default, set now) and an
   Undo; its control is marked. A setting carried over from the last figure that reshapes the new one is also announced

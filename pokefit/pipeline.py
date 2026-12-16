@@ -83,6 +83,8 @@ def _whole(v: Any, name: str, lo: int, hi: int) -> int:
         raise ValueError(f"{name} must be a whole number {lo}..{hi}")
     return int(v)
 BRIM_TYPES = ("auto_brim", "outer_only", "no_brim")
+FIGURE_WALLS = 3        # default `Params.wall_loops` for a figure (the user prints figures with 2; one more as a shell)
+FIGURE_INFILL = 15      # default `Params.infill` (%): the user's figure infill
 LAYER_HEIGHTS = (0.08, 0.28)   # mm: Bambu's range for a 0.4 mm nozzle
 LINE_MARGIN = 0.02             # mm a line widened for a tall layer stays wider than the layer
 MIN_SCALE_FOR_MAGNETS = 0.6   # never shrink a figure below this fraction of its fit size for the magnets
@@ -177,10 +179,13 @@ class Params:
     # plate) or "off". `infill` is the sparse infill density in %, `brim` Bambu's `brim_type`: none by default, not
     # the project's (the user's X2D project and MakerWorld files carry Bambu's "auto", which put a brim round the
     # Mew's small flat base that had to be trimmed off; the figure stands on its magnet base). None = the project's.
+    # Walls and infill: a light figure by default (FIGURE_WALLS / FIGURE_INFILL), not the project's. The user's X2D
+    # project prints "0.20mm Standard @BBL X2D" at 100 % infill: a 31 mm Jigglypuff took 26.6 g of pink where 15 %
+    # infill and an extra wall over the user's usual 2 hold the shape; `reinforce` prints the thin parts solid.
     supports: str = "auto"
     layer_height: float | None = None
-    wall_loops: int | None = None
-    infill: int | None = None
+    wall_loops: int | None = FIGURE_WALLS
+    infill: int | None = FIGURE_INFILL
     brim: str | None = "no_brim"
     # The build plate the print is sliced for (Bambu `curr_bed_type`, projectsync.BED_TYPES; None = the project's).
     bed_type: str | None = None
@@ -207,8 +212,9 @@ class Params:
     # filament change on every layer it spans (colorize.Topology.specks). 0 = keep every patch.
     despeckle: float = 0.5
     # Print weak features solid (joints.reinforcements): the export gets Bambu modifier volumes over every thin feature
-    # graded C or worse (more walls, 100 % infill inside). The shape is unchanged.
-    reinforce: bool = False
+    # graded C or worse (more walls, 100 % infill inside). The shape is unchanged. On by default: the default infill is
+    # light (`infill`), so thin features would otherwise print with a sparse core.
+    reinforce: bool = True
     # Flexi figures (flexi.py): every print-in-place joint between a flexible link and its neighbours is opened to at
     # least this many mm at the print size (scaling down shrinks the designer's clearance and the links fuse).
     # 0 = leave the joints as scaled.
@@ -2557,12 +2563,24 @@ def export(session: Session, params: Params, out_dir: str | Path, ball_model: Pa
             "reinforced": [w.to_dict() for w in held], "reinforce_volumes": len(mods)}
 
 
+# `reinforced` by part geometry and the settings it strengthens: grading the weak points takes ~8 s for a 31 mm
+# figure, and an export, each slice variant and the daemon's project all ask for the same shape.
+_REINFORCED: dict[tuple[bytes, str], tuple[list[Part], list[Any]]] = {}
+_REINFORCED_MAX = 8
+
+
 def reinforced(final: list[Part], process: dict | None) -> tuple[list[Part], list[Any]]:
     """Modifier parts printing the weak features of `final` (print size) more solid than `process` does, and the
     weak points graded for it (joints.reinforcements)."""
-    from .joints import reinforcements
+    from .joints import reinforcements, stronger
 
-    return reinforcements(final, 1.0, process=process)
+    key = (parts_digest(final), json.dumps(stronger(process), sort_keys=True))
+    if key not in _REINFORCED:
+        if len(_REINFORCED) >= _REINFORCED_MAX:
+            _REINFORCED.pop(next(iter(_REINFORCED)))
+        _REINFORCED[key] = reinforcements(final, 1.0, process=process)
+    mods, held = _REINFORCED[key]
+    return list(mods), list(held)
 
 
 def _shell_mesh(model: Path) -> trimesh.Trimesh:

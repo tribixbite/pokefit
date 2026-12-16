@@ -459,9 +459,12 @@ exist only on the original Windows machine (ask the user for the files).
    supports off, no brim, 2 walls (scratch `jplite_*`): 0.28 mm/10 %, 4 colours 20.8 g 1 h 06; 0.2 mm/10 % 24.3 g
    1 h 26; 3 colours (no white highlights) 0.28/10 % **14.1 g, 45 min**, purge 0.3 g + tower 5.3 g; 2 colours 13.8 g
    44 min. Printed the 3-colour one (`Jigglypuff_lite_X2D.gcode.3mf`, `params_lite.json`, slots [0, 8, 1]).
-   Open: should figures default to a light infill (user's figures are 15 %; memory printer-setup) instead of the
-   project's 100 %? The white highlights cost ~6.7 g and 20 min (a third colour on the right nozzle in the eye
-   layers forces purges): pokefit could warn when a small detail colour shares a nozzle in the same layers.
+   User: "yes and maybe extra shell / reinforce thin parts too" -> defaults now 15 % infill, 3 walls (FIGURE_INFILL /
+   FIGURE_WALLS), no brim, "Print weak parts solid" on (`reinforced` cached by geometry: ~8 s per figure natively).
+   Jigglypuff 3 colours with these defaults: 18.3 g / 1 h 05 at 0.20 mm, 16.2 g / 50 min at 0.28 (scratch `jpdef_*`).
+   Open: reinforce now grades weak points on every export (llms.txt: ~18 s in the browser engine) — not timed in the
+   browser with the default on. The white highlights cost ~6.7 g and 20 min (a third colour on the right nozzle in
+   the eye layers forces purges): pokefit could warn when a small detail colour shares a nozzle in the same layers.
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 

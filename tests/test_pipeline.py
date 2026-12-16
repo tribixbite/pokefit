@@ -321,11 +321,13 @@ def test_print_overrides_apply_the_print_cards_settings():
     st = {"filament_settings_id": ["a", "b", "c"], "enable_support": "1", "support_type": "tree(auto)",
           "layer_height": "0.16", "wall_loops": "2", "sparse_infill_density": "15%", "brim_type": "auto_brim",
           "filament_map_mode": "Auto For Flush", "filament_map": ["1", "1", "1"]}
-    # Nothing chosen: the project's own, except the brim (none: a figure stands on its magnet base; the project's
-    # "auto" brim had to be trimmed off a printed Mew). `brim=None` asks for the project's.
-    assert print_overrides(st, Params()) == {**st, "brim_type": "no_brim"}
-    assert print_overrides(st, Params(brim=None)) == st
+    # Nothing chosen: a light figure (15 % infill, 3 walls) without a brim, not the project's (its "auto" brim had to
+    # be trimmed off a printed Mew; its 100 % infill made a 31 mm Jigglypuff 26.6 g). None asks for the project's.
+    assert print_overrides(st, Params()) == {**st, "brim_type": "no_brim", "wall_loops": "3",
+                                             "sparse_infill_density": "15%"}
+    assert print_overrides(st, Params(brim=None, wall_loops=None, infill=None)) == st
     assert Params.from_dict({}).brim == "no_brim" and Params.from_dict({"brim": None}).brim is None
+    assert Params().reinforce and Params.from_dict({"infill": None}).infill is None
     out = print_overrides(st, Params(supports="off", layer_height=0.2, wall_loops=3, infill=25, brim="no_brim"))
     assert (out["enable_support"], out["layer_height"], out["wall_loops"], out["sparse_infill_density"],
             out["brim_type"]) == ("0", "0.2", "3", "25%", "no_brim")

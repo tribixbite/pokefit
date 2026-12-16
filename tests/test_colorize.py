@@ -194,7 +194,8 @@ def test_pipeline_paint_survives_the_pocket_cut(critter: Path, tmp_path: Path) -
     assert any(c["id"].startswith("cut:") for c in rep.to_dict()["checks"])
     out = export(s, params, tmp_path / "out")
     proj = read_project(out["figure_3mf"], as_written=True)
-    (part,) = proj.objects[0].parts
+    # The figure itself (reinforcement modifier volumes come after it, on by default).
+    (part,) = [q for q in proj.objects[0].parts if q.subtype == "normal_part"]
     painted = [decode_majority(a.split('paint_color="')[1].split('"')[0])
                for a in part.tri_extra.values() if "paint_color" in a]
     assert painted and set(painted) == {2}
