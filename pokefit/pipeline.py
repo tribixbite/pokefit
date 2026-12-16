@@ -174,12 +174,14 @@ class Params:
     paint_depth: float | None = None
     # Print settings for the slice (`print_overrides`; None = the reference project's own). `supports`: "auto"
     # (Bambu adds supports only where the figure needs them), "plate" (the same, but only standing on the build
-    # plate) or "off". `infill` is the sparse infill density in %, `brim` Bambu's `brim_type`.
+    # plate) or "off". `infill` is the sparse infill density in %, `brim` Bambu's `brim_type`: none by default, not
+    # the project's (the user's X2D project and MakerWorld files carry Bambu's "auto", which put a brim round the
+    # Mew's small flat base that had to be trimmed off; the figure stands on its magnet base). None = the project's.
     supports: str = "auto"
     layer_height: float | None = None
     wall_loops: int | None = None
     infill: int | None = None
-    brim: str | None = None
+    brim: str | None = "no_brim"
     # The build plate the print is sliced for (Bambu `curr_bed_type`, projectsync.BED_TYPES; None = the project's).
     bed_type: str | None = None
     # The nozzle each filament prints with on a two-nozzle printer (index 0 = filament 1; 1 = left, 2 = right):

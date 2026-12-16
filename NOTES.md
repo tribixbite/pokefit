@@ -448,7 +448,12 @@ exist only on the original Windows machine (ask the user for the files).
    scratch `jiggly_slice.py`): 1 h 45 min, 37.4 g (waste 14.7 g: purge 6.1 + tower 8.7), 76 tool changes, 13 nozzle
    swaps, pink left / the rest right (Auto For Flush), supports off (Bambu: not needed; pokefit's check flags 2
    regions starting mid-air at z 7.4). beambam plan: slots [0, 8, 7, 1], no errors (profile GFL99 vs GFL03
-   warnings on pink and brown). NOT printed: waiting for the user's OK.
+   warnings on pink and brown). User 2026-12-16: "print the jigglypuff no supports" and the Mew "shouldn't have had
+   a brim" -> re-sliced with supports off + no brim (`jiggly_slice.py ... "" "supports=off,brim=no_brim"`, same
+   time/grams) and sent 2026-12-16 (job `Jigglypuff_X2D`, scratch `watch_print.py Jigglypuff_X2D`). Check with the
+   user: the hands' first layers (mid-air regions at 7.4 mm) and the ear/eye colours. Brim: both slices had taken
+   `auto_brim` from the user's X2D project (`pokeball60goodPrinted.3mf`); `Params.brim` now defaults to "no_brim"
+   (None = the project's).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 

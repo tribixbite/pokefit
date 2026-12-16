@@ -50,7 +50,7 @@ let defaults: Params = {
   process: null, bend: null, flat_base: null, flat_depth: 1.2, flat_fill: 2.5, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null,
   filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null, texture_details: 0, strengthen: 0,
   simplify: null, despeckle: 0.5, strengthen_at: null, reinforce: false, flexi_gap: 0.3, flexi_wall: 1.0,
-  supports: "auto", layer_height: null, wall_loops: null, infill: null, brim: null, bed_type: null, nozzles: null,
+  supports: "auto", layer_height: null, wall_loops: null, infill: null, brim: "no_brim", bed_type: null, nozzles: null,
 };
 /** Settings the user changed are remembered in this browser and are the next figure's defaults (prefs.ts). */
 const prefStore = browserStore();
