@@ -462,6 +462,9 @@ exist only on the original Windows machine (ask the user for the files).
    User: "yes and maybe extra shell / reinforce thin parts too" -> defaults now 15 % infill, 3 walls (FIGURE_INFILL /
    FIGURE_WALLS), no brim, "Print weak parts solid" on (`reinforced` cached by geometry: ~8 s per figure natively).
    Jigglypuff 3 colours with these defaults: 18.3 g / 1 h 05 at 0.20 mm, 16.2 g / 50 min at 0.28 (scratch `jpdef_*`).
+   Light print (3 colours) FINISHED 2026-12-16; user: "the white in the eyes is crucial and shouldn't have been cut".
+   Reprinted with all 4 colours and the new defaults (`Jigglypuff_white_X2D.gcode.3mf`, slots [0, 8, 7, 1]: 26.5 g,
+   1 h 32, waste 14.7 g; manual nozzles pink+white left / blue+brown right was worse, 28.3 g).
    Open: reinforce now grades weak points on every export (llms.txt: ~18 s in the browser engine) — not timed in the
    browser with the default on. The white highlights cost ~6.7 g and 20 min (a third colour on the right nozzle in
    the eye layers forces purges): pokefit could warn when a small detail colour shares a nozzle in the same layers.
