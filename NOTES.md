@@ -459,8 +459,15 @@ exist only on the original Windows machine (ask the user for the files).
    card): same fit, two objects by object, flame on its narrowed peg (Cyndaquil: 20.9 g, body + 2 pockets). Live
    site: joins in ~85 s in Pyodide. **Printed from the live site 2026-12-17** (user's OK; no CLI): apart, 2
    magnets, spools red A4 / blue C1 / eyes C2 PETG / khaki C3 cream / yellow C4; beambam slice 2 h 07, 19.9 g, 263
-   layers; gcode checked: PLA 220 °C, PETG (tool 2) 255, by object, tower off, self_index 1..5. Ask the user: peg fit
-   (0.12 mm a side), PETG eyes holding, flame supports. Open: the Send-to-printer panel overflows the card sideways
+   layers; gcode checked: PLA 220 °C, PETG (tool 2) 255, by object, tower off, self_index 1..5. **It failed
+   (spaghetti) at layer 68 / z 10.9 mm of the body; cancelled with the user's OK** (daemon `/control/stop`: the
+   site has no stop button). Evidence from the print file (`scripts`-style per-layer summary, scratchpad
+   `gcode_layers.py`): Bambu "Auto For Flush" put blue (T1) and khaki (T3), the body's two colours on almost every
+   layer, on the SAME nozzle (`filament_maps` 1 2 1 1 2), so each layer cut + flushed 1-2 times with no prime tower
+   (186 swaps on a 16 x 21 mm body); tree supports (2 mm branches) and "Floating vertical shell" start at z ~10 mm,
+   where it failed. Root cause not proven (one photo). Next, the user's call: body colours on different nozzles
+   (nozzle switch, no cut/flush) and/or both pieces by layer with a tower; then reprint. Ask also: peg fit,
+   PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
    at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool
    carries its own profile id (GFL95, GFL03: beambam warns).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
