@@ -455,9 +455,11 @@ exist only on the original Windows machine (ask the user for the files).
    joined as one `FigureObject` ("4+2"), Figure card checkbox "Join ...". Cyndaquil joined: 21.6 mm (74.9 %), 2
    magnets, ~14 s native to find the joint. Slice of the joined figure by layer + tower (before the main-material
    fix: red on PETG B3): 94 g, 7.1 h, 287 tool changes, 64 g purge + 26 g tower — the price of 5 colours every
-   layer. Open: Pyodide time for `find_joint` on the live site; then the live-site build + print (user: "No cli for
-   anything"). Ask the user afterwards: eyes (C2 is the only black: PETG), flame orientation (square peg: turn by
-   fewest overlap).
+   layer. The user chose separate parts (2026-12-17): `Params.join_apart` ("print the pieces apart" in the Figure
+   card): same fit, two objects by object, flame on its narrowed peg (Cyndaquil: 20.9 g, body + 2 pockets). Live
+   site: joins in ~85 s in Pyodide. The site could not reach beambam: Chrome's `loopback-network` permission was
+   "prompt" (local-network granted) — the user must click Allow. Then: map spools, slice, Start print (one print,
+   plate confirmed clear). Ask the user afterwards: eyes (C2 is the only black: PETG), peg fit (0.12 mm a side).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 

@@ -82,6 +82,9 @@ class Joint:
     piece_has_peg: bool
     size: tuple[float, float]   # the socket's rectangle
     inside: float               # share of the piece's sample points left inside the base
+    # The peg, in the frame of the object holding it (the piece's when `piece_has_peg`, else the base's): printed
+    # apart, that object stands on the peg's end.
+    peg: Feature | None = None
 
 
 def _face_geometry(v: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -317,7 +320,7 @@ def find_joint(base_id: str, base: list[Part], piece_id: str, piece: list[Part])
             inside = float(_inside(moved[pick], bv, bf).mean()) if len(pick) else 0.0
             # Least of the piece inside the base first; then the smallest turn from the file's pose (2 % steps).
             score = (round(inside / 0.02), _rotation_angle(t))
-            joint = Joint(base_id, piece_id, t, piece_has_peg, socket.size, inside)
+            joint = Joint(base_id, piece_id, t, piece_has_peg, socket.size, inside, peg)
             if best is None or score < best[:2]:
                 best = (score[0], score[1], joint)
     assert best is not None

@@ -567,11 +567,6 @@ _ROOT_RELS = """<?xml version="1.0" encoding="UTF-8"?>
  <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
 </Relationships>
 """
-_MODEL_RELS = """<?xml version="1.0" encoding="UTF-8"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
- <Relationship Target="/3D/Objects/object_1.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
-</Relationships>
-"""
 
 
 def _plate_filament_map(settings: dict | None) -> str:
@@ -586,6 +581,16 @@ def _plate_filament_map(settings: dict | None) -> str:
             f'    <metadata key="filament_maps" value="{maps}"/>\n')
 
 
+@dataclass
+class PlateObject:
+    """One object of a Bambu 3MF: its parts in print coordinates about the object's origin (XY centre, z = 0 on the
+    bed), its filament, and the plate XY of each copy."""
+    name: str
+    extruder: int
+    parts: list[Part]
+    positions: list[tuple[float, float]]
+
+
 def write_project(src: Project, name: str, extruder: int, parts: list[Part], out_path: str | Path,
                   positions: list[tuple[float, float]] | None = None,
                   settings: dict | None = None, made: dict | None = None) -> Path:
@@ -595,64 +600,89 @@ def write_project(src: Project, name: str, extruder: int, parts: list[Part], out
     the bed). `positions` are plate XY positions of each instance (default: one
     copy at the plate centre). `settings` replaces the project settings. `made`: written as `POKEFIT_META`.
     """
-    out_path = Path(out_path)
     settings = settings if settings is not None else src.settings
     if positions is None:
         positions = [plate_centre(settings)]
         settings = front_wipe_tower(settings)
-    obj_id = len(parts) + 1
+    return write_objects(src, name, [PlateObject(name, extruder, parts, positions)], out_path, settings, made)
 
-    # Part meshes: one sub-model file, ids 1..k; the top-level object composes them.
-    sub = ['<?xml version="1.0" encoding="UTF-8"?>',
-           f'<model unit="millimeter" xml:lang="en-US" xmlns="{NS_CORE}" '
-           f'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="{NS_PROD}" requiredextensions="p">',
-           ' <metadata name="BambuStudio:3mfVersion">1</metadata>', ' <resources>']
-    sub += [_mesh_xml(i + 1, p) for i, p in enumerate(parts)]
-    sub += [' </resources>', ' <build/>', '</model>', '']
 
-    comps = "\n".join(f'    <component p:path="/3D/Objects/object_1.model" objectid="{i + 1}" '
-                      f'transform="1 0 0 0 1 0 0 0 1 0 0 0"/>' for i in range(len(parts)))
-    items = "\n".join(f'  <item objectid="{obj_id}" transform="1 0 0 0 1 0 0 0 1 {x:.4f} {y:.4f} 0" printable="1"/>'
-                      for x, y in positions)
-    root = (f'<?xml version="1.0" encoding="UTF-8"?>\n'
-            f'<model unit="millimeter" xml:lang="en-US" xmlns="{NS_CORE}" '
-            f'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="{NS_PROD}" requiredextensions="p">\n'
+def write_objects(src: Project, title: str, objects: list[PlateObject], out_path: str | Path,
+                  settings: dict | None = None, made: dict | None = None) -> Path:
+    """Write a Bambu 3MF holding `objects` on plate 1 (a figure printed as pieces, "by object"). Each object's
+    parts go in their own sub-model file `3D/Objects/object_<k>.model`, as Bambu Studio writes them; part ids run
+    1..n across all objects and the objects take the ids after them (one object: parts 1..k, object k + 1)."""
+    out_path = Path(out_path)
+    settings = settings if settings is not None else src.settings
+    head = (f'<model unit="millimeter" xml:lang="en-US" xmlns="{NS_CORE}" '
+            f'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="{NS_PROD}" requiredextensions="p">')
+    n_parts = sum(len(o.parts) for o in objects)
+    files: dict[str, str] = {}
+    root_objs: list[str] = []
+    items: list[str] = []
+    cfg_objs: list[str] = []
+    rels: list[str] = []
+    instances: list[str] = []
+    first = 1                                          # the id of this object's first part
+    for k, o in enumerate(objects, 1):
+        obj_id = n_parts + k
+        ids = range(first, first + len(o.parts))
+        first += len(o.parts)
+        path = f"3D/Objects/object_{k}.model"
+        sub = ['<?xml version="1.0" encoding="UTF-8"?>', head, ' <metadata name="BambuStudio:3mfVersion">1</metadata>',
+               ' <resources>']
+        sub += [_mesh_xml(i, p) for i, p in zip(ids, o.parts)]
+        sub += [' </resources>', ' <build/>', '</model>', '']
+        files[path] = "\n".join(sub)
+        rels.append(f' <Relationship Target="/{path}" Id="rel-{k}" '
+                    'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>')
+        comps = "\n".join(f'    <component p:path="/{path}" objectid="{i}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+                          for i in ids)
+        root_objs.append(f'  <object id="{obj_id}" type="model">\n   <components>\n{comps}\n'
+                         f'   </components>\n  </object>')
+        items += [f'  <item objectid="{obj_id}" transform="1 0 0 0 1 0 0 0 1 {x:.4f} {y:.4f} 0" printable="1"/>'
+                  for x, y in o.positions]
+        part_cfg = "\n".join(
+            f'    <part id="{i}" subtype="{p.subtype}">\n'
+            f'      <metadata key="name" value={quoteattr(p.name)}/>\n'
+            f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
+            + (f'      <metadata key="extruder" value="{p.extruder}"/>\n' if p.extruder else "")
+            + "".join(f'      <metadata key={quoteattr(kk)} value={quoteattr(v)}/>\n' for kk, v in p.settings.items())
+            + f'      <mesh_stat face_count="{len(p.faces)}" edges_fixed="0" degenerate_facets="0" '
+              f'facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>'
+            for i, p in zip(ids, o.parts))
+        cfg_objs.append(f'  <object id="{obj_id}">\n    <metadata key="name" value={quoteattr(o.name)}/>\n'
+                        f'    <metadata key="extruder" value="{o.extruder}"/>\n{part_cfg}\n  </object>')
+        # identify_id: unique per copy on the plate (100, 101, ... as for one object's copies before).
+        instances += [f'    <model_instance>\n      <metadata key="object_id" value="{obj_id}"/>\n'
+                      f'      <metadata key="instance_id" value="{i}"/>\n'
+                      f'      <metadata key="identify_id" value="{100 + len(instances) + i}"/>\n    </model_instance>'
+                      for i in range(len(o.positions))]
+    root = (f'<?xml version="1.0" encoding="UTF-8"?>\n{head}\n'
             # Bambu Studio only loads Metadata/project_settings.config from files
             # whose Application starts with "BambuStudio-"; anything else is
             # treated as a bare-geometry 3MF and sliced with defaults.
             f' <metadata name="Application">BambuStudio-{_esc(str((settings or {}).get("version", "02.00.00.00")))}</metadata>\n'
             f' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
-            f' <metadata name="Title">{_esc(name)}</metadata>\n'
-            f' <resources>\n  <object id="{obj_id}" type="model">\n   <components>\n{comps}\n'
-            f'   </components>\n  </object>\n </resources>\n <build>\n{items}\n </build>\n</model>\n')
-
-    part_cfg = "\n".join(
-        f'    <part id="{i + 1}" subtype="{p.subtype}">\n'
-        f'      <metadata key="name" value={quoteattr(p.name)}/>\n'
-        f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
-        + (f'      <metadata key="extruder" value="{p.extruder}"/>\n' if p.extruder else "")
-        + "".join(f'      <metadata key={quoteattr(k)} value={quoteattr(v)}/>\n' for k, v in p.settings.items())
-        + f'      <mesh_stat face_count="{len(p.faces)}" edges_fixed="0" degenerate_facets="0" '
-          f'facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>'
-        for i, p in enumerate(parts))
-    instances = "\n".join(f'    <model_instance>\n      <metadata key="object_id" value="{obj_id}"/>\n'
-                          f'      <metadata key="instance_id" value="{i}"/>\n'
-                          f'      <metadata key="identify_id" value="{100 + i}"/>\n    </model_instance>'
-                          for i in range(len(positions)))
-    model_cfg = (f'<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="{obj_id}">\n'
-                 f'    <metadata key="name" value={quoteattr(name)}/>\n'
-                 f'    <metadata key="extruder" value="{extruder}"/>\n{part_cfg}\n  </object>\n'
-                 f'  <plate>\n    <metadata key="plater_id" value="1"/>\n'
-                 f'    <metadata key="plater_name" value=""/>\n    <metadata key="locked" value="false"/>\n'
-                 f'{_plate_filament_map(settings)}{instances}\n  </plate>\n</config>\n')
+            f' <metadata name="Title">{_esc(title)}</metadata>\n'
+            f' <resources>\n' + "\n".join(root_objs) + '\n </resources>\n <build>\n' + "\n".join(items)
+            + '\n </build>\n</model>\n')
+    model_cfg = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + "\n".join(cfg_objs) +
+                 '\n  <plate>\n    <metadata key="plater_id" value="1"/>\n'
+                 '    <metadata key="plater_name" value=""/>\n    <metadata key="locked" value="false"/>\n'
+                 f'{_plate_filament_map(settings)}' + "\n".join(instances) + '\n  </plate>\n</config>\n')
+    model_rels = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+                  + "\n".join(rels) + '\n</Relationships>\n')
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
         zout.writestr("[Content_Types].xml", _CONTENT_TYPES)
         zout.writestr("_rels/.rels", _ROOT_RELS)
         zout.writestr("3D/3dmodel.model", root)
-        zout.writestr("3D/_rels/3dmodel.model.rels", _MODEL_RELS)
-        zout.writestr("3D/Objects/object_1.model", "\n".join(sub))
+        zout.writestr("3D/_rels/3dmodel.model.rels", model_rels)
+        for path, text in files.items():
+            zout.writestr(path, text)
         zout.writestr("Metadata/model_settings.config", model_cfg)
         if settings is not None:
             zout.writestr("Metadata/project_settings.config", json.dumps(settings, indent=4))

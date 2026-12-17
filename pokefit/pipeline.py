@@ -37,9 +37,9 @@ from .colorize import (BOUNDED, MAX_PATH, MIRROR_MAX_ERROR, WAND_ANGLES, PaintOp
 from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset, check_fit, max_scale, prepare_points
 from .magnets import (HeightField, Pocket, PocketMap, PocketSpec, choose_pockets, cut_pockets, find_feet,
                       height_field, pocket_map, pockets_cut_cached, required_steel, seat_pockets, validate_pockets)
-from .joinpieces import Joint, find_joint
-from .model3mf import (FigureObject, Part, Project, digest, parts_digest, plate_size, read_project,
-                       remesh_part, world_parts, write_project)
+from .joinpieces import Feature, Joint, find_joint
+from .model3mf import (FigureObject, Part, PlateObject, Project, digest, parts_digest, plate_centre, plate_size,
+                       read_project, remesh_part, world_parts, write_objects, write_project)
 from .gltf import MAX_DETAILS, MAX_PICK
 from .paint import attr_paint, distinct_attrs, encode_tree, leaves, parse_tree, remap_states
 from .presets import PresetLibrary, PresetNote, ams_filaments
@@ -72,7 +72,11 @@ _HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 SHAPE_CACHE = 4             # fit / underside / printability results kept per session (recent shapes)
 # Params that change only colours, never the figure's shape, fit or pockets: editing them reuses those results.
 JOIN_AUTO_MAX = 4      # files with at most this many objects join fitting pieces unless told not to (Params.join)
+JOIN_PEG_CLEARANCE = 0.12   # mm a side a peg printed apart is narrowed by (print size): printed peg in printed socket
+JOIN_PEG_TAPER = (0.45, 0.05)   # mm below the peg's shoulder where the narrowing starts to ease off / is gone
+JOIN_PEG_EDGE = 0.05        # mm outside the peg's rectangle still counted as its wall
 COLOUR_ONLY = frozenset({"slot", "settings_source", "process", "filament_map", "colours", "paint", "colour_map",
+                         "join_apart",
                          "paint_depth", "core_filament", "simplify_auto",
                          "texture_colours", "texture_details", "despeckle",
                          "supports", "layer_height", "wall_loops", "infill", "brim", "bed_type", "nozzles"})
@@ -131,6 +135,10 @@ class Params:
     # Pieces of the file plugged into the figure (joinpieces.py: a peg seated in its socket), printed as ONE piece.
     # None = every piece found to fit (files of up to JOIN_AUTO_MAX objects); [] = none; else these object ids.
     join: list[str] | None = None
+    # A joined figure printed as its pieces, one object each ("by object": each piece finished before the next, so
+    # no layer mixes them; Bambu then drops the prime tower): fitted, cut and painted as joined, each moved piece
+    # stood on its peg (narrowed JOIN_PEG_CLEARANCE a side) beside the base. Plug it in after printing.
+    join_apart: bool = False
     slot: int | None = None                      # reference filament slot for slicing/export
     settings_source: str = "reference"           # "reference" (user's printer) or "original"
     process: str | None = None                   # an imported process preset's name (None = the project's own)
@@ -453,7 +461,8 @@ class Session:
     _shapes: dict[tuple, Shaped] = field(default_factory=dict)              # conform step before its fill
     _keepout: dict[tuple, Any] = field(default_factory=dict)                # figure frame -> `flexi.keep_out`
     _joints: dict[tuple[str, str], Joint | None] = field(default_factory=dict)  # (object, piece) -> how it plugs in
-    _joined: dict[tuple, FigureObject] = field(default_factory=dict)        # object + pieces -> the joined figure
+    _joined: dict[tuple, "JoinedFigure"] = field(default_factory=dict)      # object + pieces -> the joined figure
+    _orient_m: dict[tuple, np.ndarray] = field(default_factory=dict)        # orientation -> object world -> figure
     _import: dict[tuple, dict] = field(default_factory=dict)               # loaded spools -> `import_settings`
 
     def chosen(self, params: Params) -> FigureObject:
@@ -484,14 +493,25 @@ class Session:
         """The figure: the chosen object, with the pieces that plug into it joined (`joints`). The piece holding the
         socket stays where it is (a body, with a flame or a head plugged in): when the chosen object holds the peg,
         the socket's piece is the base and the chosen one moves."""
+        joined = self.joined(params)
+        return joined.obj if joined else self.chosen(params)
+
+    def joined(self, params: Params) -> "JoinedFigure | None":
+        """The chosen object with its pieces joined (`_joined_object`), None when nothing plugs into it."""
         main = self.chosen(params)
         joints = self.joints(params)
         if not joints:
-            return main
+            return None
         key = (main.id,) + tuple(j.piece for j in joints)
         if key not in self._joined:
             self._joined[key] = _joined_object(self.project, main, joints)
         return self._joined[key]
+
+    def orientation(self, params: Params) -> np.ndarray:
+        """4x4 from the object's world frame (`world_parts`) to the figure frame at scale 1: the rotation, centring
+        and lift of `_oriented_parts` (not the reshape or conform steps, which move vertices)."""
+        self._oriented_parts(params)
+        return self._orient_m[self._orientation(params)]
 
     def flexible(self, params: Params) -> frozenset[int]:
         """Indices of the object's flexible parts (flexi.py). The same in every parts list made from the object's: the
@@ -698,6 +718,7 @@ class Session:
             mn, mx = v.min(axis=0), v.max(axis=0)
             shift = trimesh.transformations.translation_matrix([-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2]])
             self._oriented[okey] = [p.transformed(shift) for p in parts]
+            self._orient_m[okey] = shift @ rot
         return self._oriented[okey]
 
     def _shaped_parts(self, params: Params) -> list[Part]:
@@ -2042,7 +2063,23 @@ def _join_info(session: Session, params: Params) -> list[dict[str, Any]]:
              "size": [round(j.size[0], 2), round(j.size[1], 2)]} for j in found]
 
 
-def _joined_object(project: Project, main: FigureObject, joints: list[Joint]) -> FigureObject:
+@dataclass
+class MovedPiece:
+    """A piece of a joined figure that was moved onto the base (`_joined_object`)."""
+    obj: FigureObject
+    to_base: np.ndarray            # 4x4, its world frame -> the joined figure's world frame (the base's)
+    peg: Feature                   # its peg, in its world frame (every moved piece holds the peg)
+    names: frozenset[str]          # its parts' names in the joined figure
+
+
+@dataclass
+class JoinedFigure:
+    obj: FigureObject              # the joined object the pipeline fits
+    base: FigureObject             # the piece that stays put (holds the socket)
+    moved: list[MovedPiece]
+
+
+def _joined_object(project: Project, main: FigureObject, joints: list[Joint]) -> JoinedFigure:
     """One object of `main` and the pieces of `joints` seated in their sockets. The base (whose frame and build
     transform the joined object keeps) is the piece holding the socket: `main` when every piece plugs into it,
     else the first piece whose socket takes `main`'s peg (that piece stays put and `main` moves onto it)."""
@@ -2051,36 +2088,157 @@ def _joined_object(project: Project, main: FigureObject, joints: list[Joint]) ->
     holder = next((j for j in joints if not j.piece_has_peg), None)
     base = by_id[holder.piece] if holder else main
     g = np.linalg.inv(holder.transform) if holder else np.eye(4)
-    moves: list[tuple[FigureObject, np.ndarray]] = []        # (object, world transform onto the base)
+    # (object, world transform onto the base, its peg). The pieces that move always hold the peg.
+    moves: list[tuple[FigureObject, np.ndarray, Feature | None]] = []
     if holder:
-        moves.append((main, g))
+        moves.append((main, g, holder.peg))
     for j in joints:
         if j.piece_has_peg:
-            moves.append((by_id[j.piece], g @ j.transform))      # seated on main, then carried with it
+            moves.append((by_id[j.piece], g @ j.transform, j.peg))   # seated on main, then carried with it
         elif j is not holder:
             # TODO: a second piece with a socket for main's peg (two bases) is not joined.
             continue
     local = np.linalg.inv(base.transform)
+    # Part names in the joined figure, unique (a moved piece's part named like one before it takes its object's
+    # name too): printed apart, a piece's parts are found again by name after the fit, conform and cuts.
+    taken = {p.name for p in base.parts}
+    names: list[list[str]] = []
+    for o, _, _ in moves:
+        own = []
+        for p in o.parts:
+            n = p.name if p.name not in taken else f"{p.name} ({o.name})"
+            taken.add(n)
+            own.append(n)
+        names.append(own)
 
     def load() -> list[Part]:
         parts = list(base.parts)
-        for o, m in moves:
+        for (o, m, _), own in zip(moves, names):
             to_base = local @ m @ o.transform
-            for p in o.parts:
+            for p, n in zip(o.parts, own):
                 q = p.transformed(to_base)
                 q.extruder = p.extruder or o.extruder or 1
+                q.name = n
                 parts.append(q)
         return parts
 
-    names = [base.name] + [o.name for o, _ in moves]
-    joined = FigureObject("+".join([base.id] + [o.id for o, _ in moves]), " + ".join(names), base.extruder,
+    joined = FigureObject("+".join([base.id] + [o.id for o, _, _ in moves]),
+                          " + ".join([base.name] + [o.name for o, _, _ in moves]), base.extruder,
                           None, base.transform, load)
     # Each object's parts were already repaired and stripped of old pockets as they loaded: taken as they are (the
     # seated peg overlaps its socket on purpose). Flexi links, old pockets and the load notes are the base's.
     joined.as_written = True
     joined.flexi, joined.old_pockets, joined.old_bases = base.flexi, base.old_pockets, base.old_bases
     joined.repaired, joined.simplified = base.repaired, base.simplified
-    return joined
+    moved = [MovedPiece(o, m, peg, frozenset(own)) for (o, m, peg), own in zip(moves, names) if peg is not None]
+    return JoinedFigure(joined, base, moved)
+
+
+def pieces_apart(session: Session, params: Params, final: list[Part], scale: float
+                 ) -> list[tuple[str, list[Part]]] | None:
+    """`final` (the joined figure at print size, `analyse`) as its pieces for `Params.join_apart`: the base's parts
+    (with the pockets, the flat base and pads) first, then each moved piece stood on its peg (`_stand_on_peg`).
+    Each piece keeps what the pipeline did to it (strengthen, paint). None when not printing apart or nothing is
+    joined. Parts are in print mm about their own XY centre, on z = 0."""
+    joined = session.joined(params) if params.join_apart else None
+    if joined is None or not joined.moved:
+        return None
+    # TODO: a reshaped limb that lowers the figure (`_shaped_parts` lifts it back) shifts the pieces by that lift.
+    figure = np.diag([scale, scale, scale, 1.0]) @ session.orientation(params)
+    rest = list(final)
+    pieces: list[tuple[str, list[Part]]] = []
+    for mv in joined.moved:
+        own = [q for q in final if q.name in mv.names]
+        rest = [q for q in rest if q.name not in mv.names]
+        pieces.append((mv.obj.name, _stand_on_peg(own, mv.peg, figure @ mv.to_base, scale)))
+    return [(joined.base.name, _on_plate(rest))] + pieces
+
+
+def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: float) -> list[Part]:
+    """A moved piece's parts (print size) turned to stand on its peg's end, the peg narrowed by JOIN_PEG_CLEARANCE
+    a side (vertex moves: paint and triangles stay), eased off just below its shoulder so the shoulder keeps its
+    shape. `to_final` maps the piece's world frame (where `peg` was found) to these parts' frame."""
+    r = to_final[:3, :3] / scale
+    centre = to_final[:3, :3] @ peg.centre + to_final[:3, 3]
+    normal = r @ peg.normal
+    turn = trimesh.geometry.align_vectors(normal / np.linalg.norm(normal), [0.0, 0.0, -1.0])
+    m = turn @ trimesh.transformations.translation_matrix(-centre)
+    # The peg's rectangle axes on the bed (z = 0 is its end, its walls run up to z = depth).
+    ax = (turn[:3, :3] @ (r @ peg.axis))[:2]
+    ax /= np.linalg.norm(ax)
+    ay = np.array([-ax[1], ax[0]])
+    half = np.array(peg.size) * scale / 2
+    depth = peg.depth * scale
+    keep = (half - JOIN_PEG_CLEARANCE) / half                  # scale of the peg across, per axis
+    ease, gone = JOIN_PEG_TAPER
+    out = []
+    for p in parts:
+        q = p.transformed(m)
+        v = q.vertices.copy()
+        x, y, z = v[:, :2] @ ax, v[:, :2] @ ay, v[:, 2]
+        on_peg = (np.abs(x) <= half[0] + JOIN_PEG_EDGE) & (np.abs(y) <= half[1] + JOIN_PEG_EDGE) & \
+            (z >= -JOIN_PEG_EDGE) & (z <= depth)
+        w = np.clip((depth - gone - z) / (ease - gone), 0.0, 1.0) * on_peg
+        dx, dy = x * (1 - keep[0]) * w, y * (1 - keep[1]) * w
+        v[:, :2] -= dx[:, None] * ax + dy[:, None] * ay
+        q.vertices = v
+        out.append(q)
+    return _on_plate(out)
+
+
+def _on_plate(parts: list[Part]) -> list[Part]:
+    """`parts` moved to their XY centre, lowest point on z = 0."""
+    v = np.vstack([p.vertices for p in parts])
+    lo, hi = v.min(axis=0), v.max(axis=0)
+    t = trimesh.transformations.translation_matrix([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    return [p.transformed(t) for p in parts]
+
+
+def _apart_settings(settings: dict | None) -> dict | None:
+    """Slice settings for a figure printed as pieces: "by object" (one piece finished before the next). Bambu
+    drops the prime tower then, so it is off explicitly."""
+    if not settings:
+        return settings
+    return {**settings, "print_sequence": "by object", "enable_prime_tower": "0"}
+
+
+def _lay_out(objects: list[PlateObject], settings: dict | None) -> None:
+    """Positions for pieces printed by object: in a row along X about the plate centre, `extruder_clearance_max_radius`
+    (+ 2 mm) apart, the room Bambu wants round an object the head finished so it can print the next."""
+    cx, cy = plate_centre(settings)
+    try:
+        gap = float((settings or {}).get("extruder_clearance_max_radius", 60)) + 2.0
+    except (TypeError, ValueError):
+        gap = 62.0
+    widths = [float(np.ptp(np.vstack([p.vertices for p in o.parts])[:, 0])) for o in objects]
+    x = cx - (sum(widths) + gap * (len(objects) - 1)) / 2
+    for o, w in zip(objects, widths):
+        o.positions = [(x + w / 2, cy)]
+        x += w + gap
+
+
+def _write_print(session: Session, params: Params, final: list[Part], scale: float, out_path: Path,
+                 settings: dict | None, made: dict | None = None, matches: list[SlotMatch] | None = None,
+                 positions: list[tuple[float, float]] | None = None) -> Path:
+    """The Bambu 3MF printing `final`: one object (cored and reinforced: `_print_parts`), or the joined figure's
+    pieces apart (`pieces_apart`, "by object"). `matches`: filaments renumbered to the user's slots (the import
+    file). `positions`: copies of the one object (a plate of 10; ignored for pieces)."""
+    obj = session.obj(params)
+    pieces = pieces_apart(session, params, final, scale)
+    if pieces is None:
+        written, ext = _print_parts(session, params, final)
+        if matches:
+            written, ext = remap_parts(written, ext, matches)
+        return write_project(session.project, obj.name, ext, written, out_path, positions=positions,
+                             settings=settings, made=made)
+    objects = []
+    for name, parts in pieces:
+        written, ext = _print_parts(session, params, parts)
+        if matches:
+            written, ext = remap_parts(written, ext, matches)
+        objects.append(PlateObject(name, ext, written, []))
+    _lay_out(objects, settings)
+    return write_objects(session.project, obj.name, objects, out_path, settings=_apart_settings(settings), made=made)
 
 
 def _obj_info(session: Session, obj: FigureObject, params: Params) -> dict[str, Any]:
@@ -2723,9 +2881,9 @@ def export(session: Session, params: Params, out_dir: str | Path, ball_model: Pa
     # Weak features printed solid (joints.reinforcements): Bambu modifier volumes, written to the 3MFs only.
     settings = export_settings(session, params)
     mods, held = reinforced(final, settings) if params.reinforce else ([], [])
-    written, ext = cored(final + mods, session.extruder(params), params.core_filament)
-    f3 = write_project(session.project, obj.name, ext, written,
-                       out_dir / f"{stem}_pokefit_{pct}.3mf", settings=settings, made=made_with(params))
+    scale = float(rep.fit["scale"])
+    f3 = _write_print(session, params, final, scale, out_dir / f"{stem}_pokefit_{pct}.3mf", settings,
+                      made=made_with(params))
     shell_path = out_dir / f"shell_floor{session.cavity(params).seat_diameter:.1f}mm_{pct}.stl"
     shell_note = ""
     try:
@@ -2738,9 +2896,8 @@ def export(session: Session, params: Params, out_dir: str | Path, ball_model: Pa
     imp = None
     matches = [m for m in session.slot_matches(params) if m.used]
     if matches and session.reference:
-        parts, ext = remap_parts(written, ext, matches)
-        imp = write_project(session.project, obj.name, ext, parts, out_dir / f"{stem}_pokefit_{pct}_import.3mf",
-                            settings=session.import_settings(), made=made_with(params))
+        imp = _write_print(session, params, final, scale, out_dir / f"{stem}_pokefit_{pct}_import.3mf",
+                           session.import_settings(), made=made_with(params), matches=matches)
     # The same figure as one STL with a colour per triangle, for tools that take STL (Bambu Studio ignores it).
     cstl, cnote = write_coloured_stl(out_dir / f"{stem}_pokefit_{pct}_colour.stl", final, session.extruder(params),
                                      session.colours(params))
@@ -2791,18 +2948,17 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
                    work_root: str | Path | None = None) -> dict[str, Any]:
     """Bambu slices: supports off, auto supports, and (best-effort) 10 copies with supports as needed."""
     session.use_simplify(params.simplify)
-    _, final = analyse(session, params)
-    obj = session.obj(params)
+    rep, final = analyse(session, params)
+    scale = float(rep.fit["scale"])
+    apart = pieces_apart(session, params, final, scale) is not None
     root = Path(work_root) if work_root else session.work_dir / f"slice_{int(time.time() * 1000)}"
     root.mkdir(parents=True, exist_ok=True)
     out: dict[str, Any] = {}
     stem = export_stem(session, params)
-    written, ext = _print_parts(session, params, final)
     # Supports chosen by the user ("off" / "plate"): one slice, shown as both variants (`supports_mode` says so).
     variants = (("off", False), ("auto", True)) if params.supports == "auto" else (("auto", True),)
     for name, sup in variants:
-        f = write_project(session.project, obj.name, ext, written, root / f"{name}.3mf",
-                          settings=_slice_settings(session, params, sup))
+        f = _write_print(session, params, final, scale, root / f"{name}.3mf", _slice_settings(session, params, sup))
         label = name if params.supports == "auto" else params.supports
         out[name] = slice_3mf(f, work_dir=root / name, export_name=f"{stem}_{label}.gcode.3mf").to_dict()
     out.setdefault("off", out["auto"])
@@ -2815,7 +2971,10 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     # The AMS slot each filament of the print file is sliced for (send-to-printer passes them on).
     out["ams_slots"], out["ams_guessed"] = _print_slots(session, params)
     out["ams_notes"] = _spool_notes(session, params)
-    if x10:
+    if apart:
+        out["x10"] = SliceResult(False, error="a figure printed as pieces is sliced once (no plate of 10)",
+                                 copies=10).to_dict()
+    elif x10:
         v = np.vstack([p.vertices for p in final])
         size = np.ptp(v, axis=0)        # (was assigned to `ext`, the object's filament, and written as it)
         st = _slice_settings(session, params, needs)
@@ -2823,8 +2982,7 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
         if pos is None:
             out["x10"] = SliceResult(False, error="10 copies do not fit on one plate", copies=10).to_dict()
         else:
-            f = write_project(session.project, obj.name, ext, written, root / "x10.3mf",
-                              positions=pos, settings=st)
+            f = _write_print(session, params, final, scale, root / "x10.3mf", st, positions=pos)
             out["x10"] = slice_3mf(f, copies=10, work_dir=root / "x10").to_dict()
     return out
 
@@ -2858,13 +3016,11 @@ def print_project(session: Session, params: Params, out_dir: str | Path) -> dict
     supports" variant: Bambu adds supports only where the figure needs them, so when it needs none this is
     the "no supports" print. {"file": path, "ams_slots", "ams_guessed": `_print_slots`, "ams_notes"}."""
     session.use_simplify(params.simplify)
-    _, final = analyse(session, params)
-    obj = session.obj(params)
+    rep, final = analyse(session, params)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    written, ext = _print_parts(session, params, final)
-    f = write_project(session.project, obj.name, ext, written, out / f"{export_stem(session, params)}.3mf",
-                      settings=_slice_settings(session, params, True))
+    f = _write_print(session, params, final, float(rep.fit["scale"]), out / f"{export_stem(session, params)}.3mf",
+                     _slice_settings(session, params, True))
     slots, guessed = _print_slots(session, params)
     return {"file": f, "ams_slots": slots, "ams_guessed": guessed, "ams_notes": _spool_notes(session, params)}
 

@@ -127,3 +127,41 @@ def test_the_pipeline_fits_the_joined_figure(tmp_path) -> None:
     assert o["id"] == "1" and [j["joined"] for j in o["joins"]] == [False]
     v = np.vstack([q.vertices for q in final]) / rep.fit["scale"]
     assert abs(np.ptp(v[:, 2]) - 16.0) < 1e-3
+
+
+def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
+    """`join_apart`: the same fit, written as two objects "by object" without the tower: the body as fitted, the
+    piece turned to stand on its peg's end, the peg JOIN_PEG_CLEARANCE thinner a side (print size)."""
+    import json
+    import zipfile
+
+    from pokefit.pipeline import (BUNDLED_REFERENCE, JOIN_PEG_CLEARANCE, Params, analyse, open_session, pieces_apart,
+                                  print_project)
+    pose = _rotation([1.0, 0.0, 0.0], 90.0)              # the piece lies on its side in the file
+    pose[:3, 3] = [70.0, 0.0, 20.0]
+    path = _two_object_3mf(tmp_path / "two.3mf", [(_body_with_socket(), np.eye(4)), (_piece_with_peg(), pose)])
+    s = open_session(path, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    p = Params(magnets=0, bend=0, flat_base=0, object_id="1", join_apart=True)
+    rep, final = analyse(s, p)
+    scale = float(rep.fit["scale"])
+    assert rep.to_dict()["object"]["id"] == "1+2"
+    pieces = pieces_apart(s, p, final, scale)
+    assert pieces is not None and [n for n, _ in pieces] == ["piece1", "piece2"]
+    body = np.vstack([q.vertices for q in pieces[0][1]]) / scale
+    assert abs(np.ptp(body[:, 2]) - 16.0) < 1e-3                    # the body alone, upright
+    v = np.vstack([q.vertices for q in pieces[1][1]]) / scale
+    assert abs(np.ptp(v[:, 2]) - 14.8) < 1e-3 and abs(v[:, 2].min()) < 1e-9   # standing on the peg: 4.8 + 10
+    end = v[v[:, 2] < 1e-6]                                           # the peg's end on the bed
+    assert np.allclose(np.ptp(end[:, :2], axis=0) * scale, 5.94 * scale - 2 * JOIN_PEG_CLEARANCE, atol=1e-6)
+    top = v[v[:, 2] > 4.8 + 1e-6]                                     # the block above keeps its size
+    assert np.allclose(np.ptp(top[:, :2], axis=0), [12.0, 9.0], atol=1e-6)
+    res = print_project(s, p, tmp_path / "print")
+    with zipfile.ZipFile(res["file"]) as z:
+        st = json.loads(z.read("Metadata/project_settings.config"))
+        assert st["print_sequence"] == "by object" and st["enable_prime_tower"] == "0"
+        assert {"3D/Objects/object_1.model", "3D/Objects/object_2.model"} <= set(z.namelist())
+        assert z.read("3D/3dmodel.model").decode().count("<item ") == 2
+    # Joined (the default): one object, as before.
+    res = print_project(s, Params(magnets=0, bend=0, flat_base=0, object_id="1"), tmp_path / "print1")
+    with zipfile.ZipFile(res["file"]) as z:
+        assert z.read("3D/3dmodel.model").decode().count("<item ") == 1

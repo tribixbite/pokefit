@@ -59,6 +59,9 @@ export interface Params {
   /** Pieces of the file plugged into the figure (a peg seated in its socket: pokefit/joinpieces.py), printed as one
    *  piece. null = every piece found to fit; [] = none; else these object ids. */
   join?: string[] | null;
+  /** A joined figure printed as its pieces, "by object" (no prime tower): each piece stands on its peg, the peg
+   *  narrowed to plug in after printing (pipeline.pieces_apart). The fit and colours are the joined figure's. */
+  join_apart?: boolean;
   slot: number | null;
   settings_source: "reference" | "original";
   /** An imported process preset's name; null = the project's own process. */
