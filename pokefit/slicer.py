@@ -126,6 +126,12 @@ def _filaments_from(ref: dict, src: list[int], colours: list[str]) -> dict:
             out[key] = [val[0]] + [val[1 + i] for i in src] + [val[-1]]
         elif key == "flush_volumes_matrix":
             out[key] = val            # rebuilt below
+        elif key == "filament_self_index" and len(val) >= n_ref and len(val) % n_ref == 0:
+            # Bambu finds filament i's per-variant values (temperature, flow, retraction...) through this index:
+            # it must name the filament's NEW position. Copied from the source slots it pointed PLA at a PETG's
+            # block (255 °C: a failed Cyndaquil).
+            k = len(val) // n_ref
+            out[key] = [str(i + 1) for i in range(n) for _ in range(k)]
         elif len(val) >= n_ref and len(val) % n_ref == 0:
             k = len(val) // n_ref
             out[key] = [x for i in src for x in val[i * k:(i + 1) * k]]

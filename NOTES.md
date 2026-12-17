@@ -459,10 +459,14 @@ exist only on the original Windows machine (ask the user for the files).
    is PETG), blue -> C1 light blue, black eyes -> C2 **PETG** (the only black; it bonds poorly to PLA, item 30 used
    brown instead), khaki belly -> C3 cream, yellow -> C4; the body's unpainted underside (the file's red default
    filament) printed cream. Sent 2026-12-17 (`Cyndaquil_X2D.gcode.3mf`, slots [3, 8, 9, 10, 11]).
-   **Failed 2026-12-17 02:22**: paused at layer 46/206 (23 %), HMS 0300-8003 (AI spaghetti detection); camera
-   (scratch `cy_pause.jpg`): the body is a multicolour tangle with strings, flame not started. Likely cause: prime
-   tower off for "by object" (each nozzle swap primes onto the part), small footprint, no brim. Printer left
-   PAUSED for the user. Next: two separate prints with the tower on (body 3 colours, flame 2), or by layer.
+   **Failed 2026-12-17 02:22** at layer 46/206, HMS 0300-8003 (AI spaghetti detection); the user's photo: blue
+   body under cream blobs and strings. **Root cause (fixed in `slicer._filaments_from`)**: `filament_self_index`
+   was copied from the reference slots (2, 9, 1, 2, 12) instead of renumbered 1..n; Bambu reads each filament's
+   per-variant values (temperature, flow, retraction) through it, so red, cream and yellow PLA got the PETG's
+   **255 °C** (gcode `M104 S255` after T0/T3/T4). Any slice whose spools mix materials was hit (pokefit's AMS
+   adoption `projectsync.adopt` too). Re-sliced `printed/cyndaquil/slice4/auto/` (same plan, fix only): PLA 220,
+   PETG 255; 19.07 g, 1 h 43. Bambu drops the prime tower in "by object" (slice5: tower 0 g); by layer with the
+   tower (slice6) is 74.4 g / 5.3 h. Not yet reprinted: waiting for the user's OK. Still a compromise: PETG eyes.
    Ask the user: do the eyes hold, does the peg fit (0.12 mm a side), flame orientation (rotation about the socket
    axis guessed: the peg is square). Idea: multi-piece support in pokefit (fit the assembly, print the pieces by
    object); the flame's own orientation and "by object" clearance are not checked by pokefit.

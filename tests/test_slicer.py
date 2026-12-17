@@ -49,6 +49,16 @@ def test_adapt_settings_shapes() -> None:
     assert adapt_settings(ref, ["#FF1010"], 1, supports=False)["enable_support"] == "0"
 
 
+def test_filament_self_index_renumbered() -> None:
+    """Bambu Studio finds filament i's per-nozzle-variant values (temperature, flow, retraction) through
+    `filament_self_index`, which must read i+1 for every entry of filament i's block. Copied unchanged from the
+    reference slots, it sent a Cyndaquil's PLA filaments to the PETG's block: printed at 255 °C, a stringy tangle."""
+    ref = {**fake_ref(), "filament_self_index": [str(i + 1) for i in range(3) for _ in range(2)]}
+    out = adapt_settings(ref, ["#111111", "#222222", "#333333"], 0, False, src=[2, 1, 2])
+    assert out["filament_self_index"] == ["1", "1", "2", "2", "3", "3"]
+    assert out["nozzle_temperature"] == ["221", "250", "221"]
+
+
 @pytest.mark.skipif(not REF.exists(), reason="reference project not present")
 def test_adapt_real_reference_lengths() -> None:
     ref = reference_settings(REF)

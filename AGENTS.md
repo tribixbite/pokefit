@@ -147,6 +147,11 @@ seeds for "fill" steps; a fill also takes the slivers of its colour in split tri
   thumbnails rendered by the CLI) and takes NAME relative to `--outputdir` (an absolute path writes nothing).
 - **Bambu CLI**: a 3MF must carry `<metadata name="Application">BambuStudio-…` or embedded settings are
   ignored; it writes `result.json` into its cwd; it sometimes hangs after writing it (handled: poll + kill).
+- **Bambu `filament_self_index`** (per-filament × nozzle-variant arrays, X2D/H2D): entry j names the filament
+  (1-based) that value j belongs to, and the slicer looks up temperatures/flow/retraction through it. When filaments
+  are re-ordered or copied from other slots it must be renumbered, not copied: a stale index printed PLA at a PETG's
+  255 °C (a failed Cyndaquil). Check a print file's `M104 S… ; set nozzle temperature` per `T` before sending.
+- **Bambu "by object"** drops the prime tower even with `enable_prime_tower` 1 (nozzle swaps restart on the part).
 - **Cloudflare** in front of GitHub Pages keeps .js/.wasm/.zip for 4 h while HTML is 600 s: every asset
   URL is stamped `?v=<build hash>` (build.ts). Keep new assets stamped (`versioned()` in `src/version.ts`).
 - **Pyodide**: `np.intp` is int32 (cast repeat counts); no rtree/embree/manifold3d/pymeshlab; trimesh and
