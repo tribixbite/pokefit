@@ -83,6 +83,9 @@
   footer clears them. Settings set before a file is opened are used for its first analysis.
 - Scale %: any size as a share of the file's own, not limited by the slider or the largest fit (the fit check then
   reports how far it pokes out).
+- Pieces that plug together (a flame with a square peg and a body with its socket, in one file of up to 4
+  objects) are joined as the file opens: the peg is seated in its socket and the figure fits, gets magnets and
+  prints as ONE piece, layer by layer with the prime tower. Untick "Join ..." in the figure card to keep them apart.
 - Flexi (print-in-place) figures: links hooked into each other with a clearance (an articulated tail) are found as
   the file loads. The fit, the flat floor, bending, the flat base, magnet pockets and thickening use the body only
   (the links curl or lie loose in the ball; their reach past the body is shown, and the size is yours to set). Scaling

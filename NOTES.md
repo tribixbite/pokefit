@@ -446,30 +446,18 @@ exist only on the original Windows machine (ask the user for the files).
    Open: reinforce now grades weak points on every export (llms.txt: ~18 s in the browser engine) — not timed in the
    browser with the default on. The white highlights cost ~6.7 g and 20 min (a third colour on the right nozzle in
    the eye layers forces purges): pokefit could warn when a small detail colour shares a nozzle in the same layers.
-31. **Two-piece figures** (Cyndaquil, 2026-12-17; user: "print resized magneted colored cyndaquil"; file in
-   `printed/cyndaquil/`, git-ignored). The 3MF holds the body (object 4, painted 4 colours, a 11.40 mm square socket
-   on its back, axis (0, 0.856, 0.517)) and the flame (object 2, red/yellow, an 11.35 mm square peg 7.4 mm long;
-   socket 7.7 deep). pokefit fits ONE object: fitting the body alone gives 32.7 mm, but with the flame plugged in
-   the figure only fits at 74.8 % (21.5 mm tall). Done by scratch scripts: `cynda_assemble.py` (peg into socket by
-   their flat faces -> `asm/assembled.3mf`, fit with 2 magnets), `cynda_slice.py` (the assembled analysis' body +
-   pockets + flat base; the flame re-made from the file at the same scale, peg narrowed 0.12 mm a side, laid
-   peg-down), `two_objects.py` (a 2-object Bambu 3MF). Printed side by side in one object every layer mixed 5
-   colours: 79.6 g with 75 g purge/tower, 5.9 h. As two objects, `print_sequence` "by object", prime tower off:
-   **19.0 g, 1 h 44**, waste 14.4 g (eye layers), supports auto (Bambu: 0.2 g). Spools: red -> A4 orange PLA (B3 red
-   is PETG), blue -> C1 light blue, black eyes -> C2 **PETG** (the only black; it bonds poorly to PLA, item 30 used
-   brown instead), khaki belly -> C3 cream, yellow -> C4; the body's unpainted underside (the file's red default
-   filament) printed cream. Sent 2026-12-17 (`Cyndaquil_X2D.gcode.3mf`, slots [3, 8, 9, 10, 11]).
-   **Failed 2026-12-17 02:22** at layer 46/206, HMS 0300-8003 (AI spaghetti detection); the user's photo: blue
-   body under cream blobs and strings. **Root cause (fixed in `slicer._filaments_from`)**: `filament_self_index`
-   was copied from the reference slots (2, 9, 1, 2, 12) instead of renumbered 1..n; Bambu reads each filament's
-   per-variant values (temperature, flow, retraction) through it, so red, cream and yellow PLA got the PETG's
-   **255 °C** (gcode `M104 S255` after T0/T3/T4). Any slice whose spools mix materials was hit (pokefit's AMS
-   adoption `projectsync.adopt` too). Re-sliced `printed/cyndaquil/slice4/auto/` (same plan, fix only): PLA 220,
-   PETG 255; 19.07 g, 1 h 43. Bambu drops the prime tower in "by object" (slice5: tower 0 g); by layer with the
-   tower (slice6) is 74.4 g / 5.3 h. Not yet reprinted: waiting for the user's OK. Still a compromise: PETG eyes.
-   Ask the user: do the eyes hold, does the peg fit (0.12 mm a side), flame orientation (rotation about the socket
-   axis guessed: the peg is square). Idea: multi-piece support in pokefit (fit the assembly, print the pieces by
-   object); the flame's own orientation and "by object" clearance are not checked by pokefit.
+31. **Two-piece figures: joined** (Cyndaquil, 2026-12-17; file in `printed/cyndaquil/`, git-ignored). Body (object
+   4, 11.4 mm square socket on its back) + flame (object 2, peg). First print (by object, no tower) failed at layer
+   46: `filament_self_index` copied, PLA at 255 °C (fixed 261bcd6, then the filament audit e25e8c0: per-filament keys
+   by name `pokefit/filkeys.py`, one spool decision `Session.spool_plan`, main material = what most loaded trays
+   hold). User: "why is it separate parts with no prime tower, fix that" -> `pokefit/joinpieces.py` +
+   `Params.join` (None = auto for files of <= 4 objects): a peg seated in its socket, the socket's piece stays put,
+   joined as one `FigureObject` ("4+2"), Figure card checkbox "Join ...". Cyndaquil joined: 21.6 mm (74.9 %), 2
+   magnets, ~14 s native to find the joint. Slice of the joined figure by layer + tower (before the main-material
+   fix: red on PETG B3): 94 g, 7.1 h, 287 tool changes, 64 g purge + 26 g tower — the price of 5 colours every
+   layer. Open: Pyodide time for `find_joint` on the live site; then the live-site build + print (user: "No cli for
+   anything"). Ask the user afterwards: eyes (C2 is the only black: PETG), flame orientation (square peg: turn by
+   fewest overlap).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 

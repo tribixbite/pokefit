@@ -37,6 +37,7 @@ from .colorize import (BOUNDED, MAX_PATH, MIRROR_MAX_ERROR, WAND_ANGLES, PaintOp
 from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset, check_fit, max_scale, prepare_points
 from .magnets import (HeightField, Pocket, PocketMap, PocketSpec, choose_pockets, cut_pockets, find_feet,
                       height_field, pocket_map, pockets_cut_cached, required_steel, seat_pockets, validate_pockets)
+from .joinpieces import Joint, find_joint
 from .model3mf import (FigureObject, Part, Project, digest, parts_digest, plate_size, read_project,
                        remesh_part, world_parts, write_project)
 from .gltf import MAX_DETAILS, MAX_PICK
@@ -70,6 +71,7 @@ SHELL_DISK = 8.0      # outer flat disk of the steel seat shell, final mm
 _HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 SHAPE_CACHE = 4             # fit / underside / printability results kept per session (recent shapes)
 # Params that change only colours, never the figure's shape, fit or pockets: editing them reuses those results.
+JOIN_AUTO_MAX = 4      # files with at most this many objects join fitting pieces unless told not to (Params.join)
 COLOUR_ONLY = frozenset({"slot", "settings_source", "process", "filament_map", "colours", "paint", "colour_map",
                          "paint_depth", "core_filament", "simplify_auto",
                          "texture_colours", "texture_details", "despeckle",
@@ -126,6 +128,9 @@ class Params:
     pocket_max_seat: float = 2.0                 # raised, auto placement: highest pocket opening above the steel
     pocket_seat: str = "steel"                  # "steel": openings on the steel disc; "raised": into floating parts
     object_id: str | None = None
+    # Pieces of the file plugged into the figure (joinpieces.py: a peg seated in its socket), printed as ONE piece.
+    # None = every piece found to fit (files of up to JOIN_AUTO_MAX objects); [] = none; else these object ids.
+    join: list[str] | None = None
     slot: int | None = None                      # reference filament slot for slicing/export
     settings_source: str = "reference"           # "reference" (user's printer) or "original"
     process: str | None = None                   # an imported process preset's name (None = the project's own)
@@ -447,10 +452,46 @@ class Session:
     _selfint: dict[str, list[Check]] = field(default_factory=dict)          # object id -> self-intersection checks
     _shapes: dict[tuple, Shaped] = field(default_factory=dict)              # conform step before its fill
     _keepout: dict[tuple, Any] = field(default_factory=dict)                # figure frame -> `flexi.keep_out`
+    _joints: dict[tuple[str, str], Joint | None] = field(default_factory=dict)  # (object, piece) -> how it plugs in
+    _joined: dict[tuple, FigureObject] = field(default_factory=dict)        # object + pieces -> the joined figure
     _import: dict[tuple, dict] = field(default_factory=dict)               # loaded spools -> `import_settings`
 
-    def obj(self, params: Params) -> FigureObject:
+    def chosen(self, params: Params) -> FigureObject:
+        """The object picked (`object_id`, else the file's largest), before any piece is joined to it."""
         return self.project.object(params.object_id) if params.object_id else self.project.default_object()
+
+    def joints(self, params: Params) -> list[Joint]:
+        """How the file's other pieces plug into the chosen object (`joinpieces.find_joint`), for the pieces
+        `Params.join` asks for: all of them by default when the file has at most JOIN_AUTO_MAX objects (finding
+        the joints reads every object's mesh)."""
+        main = self.chosen(params)
+        others = [o for o in self.project.objects if o.id != main.id]
+        if params.join is not None:
+            others = [o for o in others if o.id in params.join]
+        elif len(self.project.objects) > JOIN_AUTO_MAX:
+            others = []
+        out: list[Joint] = []
+        for o in others:
+            key = (main.id, o.id)
+            if key not in self._joints:
+                self._joints[key] = find_joint(main.id, world_parts(main), o.id, world_parts(o))
+            j = self._joints[key]
+            if j is not None:
+                out.append(j)
+        return out
+
+    def obj(self, params: Params) -> FigureObject:
+        """The figure: the chosen object, with the pieces that plug into it joined (`joints`). The piece holding the
+        socket stays where it is (a body, with a flame or a head plugged in): when the chosen object holds the peg,
+        the socket's piece is the base and the chosen one moves."""
+        main = self.chosen(params)
+        joints = self.joints(params)
+        if not joints:
+            return main
+        key = (main.id,) + tuple(j.piece for j in joints)
+        if key not in self._joined:
+            self._joined[key] = _joined_object(self.project, main, joints)
+        return self._joined[key]
 
     def flexible(self, params: Params) -> frozenset[int]:
         """Indices of the object's flexible parts (flexi.py). The same in every parts list made from the object's: the
@@ -936,7 +977,7 @@ class Session:
 
         - The user's choice (`filament_map`) is kept as it is.
         - Otherwise the closest colour; but where that spool is another material than the figure's main one (the
-          material most filaments match), a spool of the main material that is still "the same colour"
+          material most loaded trays hold), a spool of the main material that is still "the same colour"
           (NEW_SLOT_DELTA_E) is taken instead: PETG and PLA bond poorly, and mixing them puts both temperatures
           and both beds on one print. When none is close the other material stays, with a note.
         - No spool close at all: the nearest of the main material (or any) is guessed and listed in `guessed`.
@@ -949,8 +990,11 @@ class Session:
         colours = self.colours(params)
         matched = self.ams_spools(params)
         manual = {int(k) for k in (params.filament_map or {})}
-        kinds = Counter(a.type for i, a in enumerate(matched) if a is not None and 0 <= a.slot <= 15)
-        main = kinds.most_common(1)[0][0] if kinds else Counter(t.type for t in trays).most_common(1)[0][0]
+        # The main material: what most loaded trays hold (the user's everyday material: 12 of 16 PLA), ties broken
+        # by the colour matches. Taken from the matches alone, one close red PETG spool made a PLA figure PETG.
+        loaded = Counter(t.type for t in trays)
+        kinds = Counter(a.type for a in matched if a is not None and 0 <= a.slot <= 15)
+        main = max(loaded, key=lambda m: (loaded[m], kinds.get(m, 0)))
         spools: list[AmsSlot] = []
         guessed: list[int] = []
         notes: list[str] = []
@@ -1984,8 +2028,67 @@ def _made_with(session: Session) -> dict[str, Any] | None:
     return keep or None
 
 
+def _join_info(session: Session, params: Params) -> list[dict[str, Any]]:
+    """The pieces that plug into the chosen object: {"id", "name", "joined", "size"} (socket mm, file scale)."""
+    if params.join is not None and not params.join:
+        # Left apart: still say which would fit (from what was found before), so the UI can offer them again.
+        found = [j for (m, _), j in session._joints.items() if j is not None and m == session.chosen(params).id]
+        joined = set()
+    else:
+        found = session.joints(params)
+        joined = {j.piece for j in found}
+    by_id = {o.id: o for o in session.project.objects}
+    return [{"id": j.piece, "name": by_id[j.piece].name, "joined": j.piece in joined,
+             "size": [round(j.size[0], 2), round(j.size[1], 2)]} for j in found]
+
+
+def _joined_object(project: Project, main: FigureObject, joints: list[Joint]) -> FigureObject:
+    """One object of `main` and the pieces of `joints` seated in their sockets. The base (whose frame and build
+    transform the joined object keeps) is the piece holding the socket: `main` when every piece plugs into it,
+    else the first piece whose socket takes `main`'s peg (that piece stays put and `main` moves onto it)."""
+    by_id = {o.id: o for o in project.objects}
+    # The base: the first piece whose socket takes main's peg, else main. `g` moves main onto it (world frame).
+    holder = next((j for j in joints if not j.piece_has_peg), None)
+    base = by_id[holder.piece] if holder else main
+    g = np.linalg.inv(holder.transform) if holder else np.eye(4)
+    moves: list[tuple[FigureObject, np.ndarray]] = []        # (object, world transform onto the base)
+    if holder:
+        moves.append((main, g))
+    for j in joints:
+        if j.piece_has_peg:
+            moves.append((by_id[j.piece], g @ j.transform))      # seated on main, then carried with it
+        elif j is not holder:
+            # TODO: a second piece with a socket for main's peg (two bases) is not joined.
+            continue
+    local = np.linalg.inv(base.transform)
+
+    def load() -> list[Part]:
+        parts = list(base.parts)
+        for o, m in moves:
+            to_base = local @ m @ o.transform
+            for p in o.parts:
+                q = p.transformed(to_base)
+                q.extruder = p.extruder or o.extruder or 1
+                parts.append(q)
+        return parts
+
+    names = [base.name] + [o.name for o, _ in moves]
+    joined = FigureObject("+".join([base.id] + [o.id for o, _ in moves]), " + ".join(names), base.extruder,
+                          None, base.transform, load)
+    # Each object's parts were already repaired and stripped of old pockets as they loaded: taken as they are (the
+    # seated peg overlaps its socket on purpose). Flexi links, old pockets and the load notes are the base's.
+    joined.as_written = True
+    joined.flexi, joined.old_pockets, joined.old_bases = base.flexi, base.old_pockets, base.old_bases
+    joined.repaired, joined.simplified = base.repaired, base.simplified
+    return joined
+
+
 def _obj_info(session: Session, obj: FigureObject, params: Params) -> dict[str, Any]:
     return {"id": obj.id, "name": obj.name, "faces": obj.face_count,
+            # The object picked, and the file's pieces plugged into it (joinpieces.py): each found piece with
+            # whether it is joined, so the UI can offer to leave them apart.
+            "chosen": session.chosen(params).id,
+            "joins": _join_info(session, params),
             # Triangles in the file itself: the UI's Simplify levels are shares of this.
             "file_faces": obj.simplified.faces_before if obj.simplified else obj.face_count,
             # Triangles before and after the import's simplify step, and how far the surface moved (file mm).

@@ -56,6 +56,9 @@ export interface Params {
   /** GLB: extra filaments for small, high-contrast details (eyes), 0..3 (gltf.TextureColours._details). */
   texture_details: number;
   object_id: string | null;
+  /** Pieces of the file plugged into the figure (a peg seated in its socket: pokefit/joinpieces.py), printed as one
+   *  piece. null = every piece found to fit; [] = none; else these object ids. */
+  join?: string[] | null;
   slot: number | null;
   settings_source: "reference" | "original";
   /** An imported process preset's name; null = the project's own process. */
@@ -182,6 +185,10 @@ export interface ObjectInfo {
   /** GLB/glTF colour: the automatic filament count, the count in use and the most allowed. */
   texture_colours: { auto: number; count: number; max: number; details: number; max_details: number } | null;
   objects: { id: string; name: string; faces: number }[];
+  /** The object picked (before pieces are joined to it: `id` is then the joined figure's, e.g. "4+2"). */
+  chosen?: string;
+  /** The file's pieces found to plug into the picked object, and whether each is joined. size: the socket (file mm). */
+  joins?: { id: string; name: string; joined: boolean; size: number[] }[];
 }
 
 /** part: up to concave valleys; region: up to any crease; piece: connected shell; brush: a disc; face: one triangle. */

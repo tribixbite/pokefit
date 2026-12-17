@@ -1,0 +1,129 @@
+"""Joining a file's pieces: a peg seated in its socket (pokefit/joinpieces.py)."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import trimesh
+
+from pokefit.joinpieces import OVERLAP, features, find_joint
+from pokefit.model3mf import Part
+
+
+def _part(mesh: trimesh.Trimesh, name: str, extruder: int = 1) -> Part:
+    return Part(name, extruder, np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64))
+
+
+def _body_with_socket(side: float = 6.0, depth: float = 5.0) -> trimesh.Trimesh:
+    """A 30 x 20 x 16 block with a square socket in its top, `side` wide and `depth` deep."""
+    body = trimesh.creation.box((30.0, 20.0, 16.0))
+    body.apply_translation([0.0, 0.0, 8.0])
+    hole = trimesh.creation.box((side, side, depth + 1.0))
+    hole.apply_translation([4.0, 2.0, 16.0 - depth + (depth + 1.0) / 2])
+    return trimesh.boolean.difference([body, hole], engine="manifold")
+
+
+def _piece_with_peg(side: float = 5.94, length: float = 4.8) -> trimesh.Trimesh:
+    """A 12 x 9 x 10 block standing on a square peg (`side` wide, `length` long) whose end is at z = 0."""
+    block = trimesh.creation.box((12.0, 9.0, 10.0))
+    block.apply_translation([1.0, 0.0, length + 5.0])
+    peg = trimesh.creation.box((side, side, length + 0.5))
+    peg.apply_translation([0.0, 0.0, (length + 0.5) / 2])
+    return trimesh.boolean.union([block, peg], engine="manifold")
+
+
+def _rotation(axis: list[float], deg: float) -> np.ndarray:
+    return trimesh.transformations.rotation_matrix(np.radians(deg), axis)
+
+
+def test_features_find_the_peg_and_the_socket() -> None:
+    sock = [f for f in features([_part(_body_with_socket(), "body")]) if f.kind == "socket"]
+    peg = [f for f in features([_part(_piece_with_peg(), "piece")]) if f.kind == "peg"]
+    assert len(sock) == 1 and len(peg) == 1
+    assert np.allclose(sock[0].size, (6.0, 6.0), atol=0.02) and abs(sock[0].depth - 5.0) < 0.1
+    assert np.allclose(sock[0].normal, [0, 0, 1], atol=1e-6) and np.allclose(sock[0].centre, [4.0, 2.0, 11.0])
+    assert np.allclose(peg[0].normal, [0, 0, -1], atol=1e-6) and abs(peg[0].depth - 4.8) < 0.1
+
+
+@pytest.mark.parametrize("deg", [0.0, 37.0])
+def test_the_piece_is_seated_in_the_socket(deg: float) -> None:
+    """Wherever the piece lies (moved aside, turned), its peg ends up in the socket and the rest of it on the body:
+    the peg (4.8 mm) is shorter than the socket (5 mm), so its shoulder rests on the rim, OVERLAP into it."""
+    body = _part(_body_with_socket(), "body")
+    pose = _rotation([1.0, 0.3, 0.0], deg)
+    pose[:3, 3] = [60.0, -20.0, 3.0]
+    piece = _part(_piece_with_peg(), "piece").transformed(pose)
+    j = find_joint("1", [body], "2", [piece])
+    assert j is not None and j.piece_has_peg and j.inside == 0.0
+    seated = piece.transformed(j.transform)
+    v = seated.vertices
+    # The shoulder on the rim (z = 16) less OVERLAP: the peg's end 4.8 mm below that, centred on the socket.
+    assert abs(v[:, 2].min() - (16.0 - OVERLAP - 4.8)) < 1e-6
+    end = v[np.abs(v[:, 2] - v[:, 2].min()) < 1e-6]
+    assert np.allclose(end[:, :2].mean(axis=0), [4.0, 2.0], atol=1e-6)
+    # The block above stands upright on the body's top (z = 16): turned back to the pose it was modelled in.
+    assert np.allclose(np.abs(j.transform[:3, :3] @ pose[:3, :3]), np.eye(3), atol=1e-6)
+
+
+def test_the_socket_piece_moves_onto_a_peg_of_the_base() -> None:
+    """The figure chosen may hold the peg (a head on a neck peg): then the other piece, holding the socket, moves."""
+    base = _part(_piece_with_peg(), "neck")
+    other = _part(_body_with_socket(), "head").transformed(_rotation([0.0, 0.0, 1.0], 90.0))
+    j = find_joint("1", [base], "2", [other])
+    assert j is not None and not j.piece_has_peg
+    seated = other.transformed(j.transform)
+    sock = [f for f in features([seated]) if f.kind == "socket"]
+    # The peg points down (its end at z = 0): the socket faces up under it, its rim OVERLAP above the shoulder
+    # (the peg is 0.2 mm shorter than the socket is deep, so the floor is 0.2 below the peg's end).
+    assert len(sock) == 1 and np.allclose(sock[0].normal, [0, 0, 1], atol=1e-6)
+    assert np.allclose(sock[0].centre, [0.0, 0.0, -0.2 + OVERLAP], atol=1e-6)
+
+
+def test_no_joint_without_a_matching_peg() -> None:
+    body = _part(_body_with_socket(side=6.0), "body")
+    assert find_joint("1", [body], "2", [_part(_piece_with_peg(side=4.0), "small")]) is None
+    plain = trimesh.creation.box((10.0, 10.0, 10.0))
+    assert find_joint("1", [body], "2", [_part(plain, "box")]) is None
+
+
+def _two_object_3mf(path, meshes: list[tuple[trimesh.Trimesh, np.ndarray]]):
+    """A core-spec 3MF with one object and build item per (mesh, transform)."""
+    import zipfile
+    objs, items = [], []
+    for k, (mesh, m) in enumerate(meshes, 1):
+        verts = "".join(f'<vertex x="{a}" y="{b}" z="{c}"/>' for a, b, c in mesh.vertices.tolist())
+        tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in mesh.faces.tolist())
+        objs.append(f'<object id="{k}" type="model" name="piece{k}"><mesh><vertices>{verts}</vertices>'
+                    f'<triangles>{tris}</triangles></mesh></object>')
+        tf = " ".join(f"{x:.9g}" for x in np.vstack([m[:3, :3].T, m[:3, 3]]).ravel())
+        items.append(f'<item objectid="{k}" transform="{tf}"/>')
+    model = ('<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" '
+             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>' + "".join(objs) +
+             '</resources><build>' + "".join(items) + '</build></model>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("3D/3dmodel.model", model)
+    return path
+
+
+def test_the_pipeline_fits_the_joined_figure(tmp_path) -> None:
+    """Opening a file whose pieces plug together fits them as ONE figure (whichever object is picked, the socket's
+    piece is the base), and `join: []` leaves them apart."""
+    from pokefit.pipeline import BUNDLED_REFERENCE, Params, analyse, open_session
+    aside = np.eye(4)
+    aside[:3, 3] = [70.0, 0.0, 0.0]
+    path = _two_object_3mf(tmp_path / "two.3mf", [(_body_with_socket(), np.eye(4)), (_piece_with_peg(), aside)])
+    s = open_session(path, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    for picked in ("1", "2"):
+        p = Params(magnets=0, bend=0, flat_base=0, object_id=picked)
+        rep, final = analyse(s, p)
+        o = rep.to_dict()["object"]
+        assert o["id"] == "1+2" and o["chosen"] == picked
+        assert [j["joined"] for j in o["joins"]] == [True]
+        # Body 16 mm tall plus the block standing 10 mm on its top (less the overlap): one piece 25.8 mm tall.
+        v = np.vstack([q.vertices for q in final]) / rep.fit["scale"]
+        assert abs(np.ptp(v[:, 2]) - (26.0 - OVERLAP)) < 1e-3
+    p = Params(magnets=0, bend=0, flat_base=0, object_id="1", join=[])
+    rep, final = analyse(s, p)
+    o = rep.to_dict()["object"]
+    assert o["id"] == "1" and [j["joined"] for j in o["joins"]] == [False]
+    v = np.vstack([q.vertices for q in final]) / rep.fit["scale"]
+    assert abs(np.ptp(v[:, 2]) - 16.0) < 1e-3

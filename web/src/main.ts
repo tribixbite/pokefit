@@ -377,8 +377,8 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
   busy(true, `Loading ${name}…`);
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
-    object_id: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null, texture_details: 0,
-    limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
+    object_id: null, join: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
+    texture_details: 0, limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
     fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
   try {
@@ -492,7 +492,7 @@ async function showFigure(session: string, regions: RegionView | null, overlay: 
  * steel and floor). */
 function geometryKey(): string {
   const p = state.params;
-  return JSON.stringify([state.session, p.object_id, p.rotate_x, p.rotate_y, p.rotate_z, p.bend, p.flat_base,
+  return JSON.stringify([state.session, p.object_id, JSON.stringify(p.join ?? null), p.rotate_x, p.rotate_y, p.rotate_z, p.bend, p.flat_base,
     p.steel, p.floor_diameter, JSON.stringify(p.limbs ?? null), p.flat_depth, p.flat_fill, p.fill_area, p.fill_circle, p.fill_shape, p.ball_scale, p.ball_diameter,
     p.clearance, p.strengthen, JSON.stringify(p.strengthen_at ?? null),
     p.strengthen || p.strengthen_at?.length ? p.figure_height : null, p.simplify]);
@@ -852,11 +852,24 @@ function renderObjects(rep: Report): void {
   $("objectCount").textContent = `${o.objects.length} figures in this file — pick one`;
   const sel = $<HTMLSelectElement>("objectSelect");
   sel.replaceChildren(...o.objects.map((x) => h("option", { value: x.id, textContent: `${x.name} (${x.faces.toLocaleString()} faces)` })));
-  sel.value = o.id;
+  sel.value = o.chosen ?? o.id;
+  // Pieces that plug into this one (a flame into a socket on the back): joined, they print as ONE piece, layer by
+  // layer with the prime tower; apart they would need gluing, or printing one after the other without a tower.
+  const joins = o.joins ?? [];
+  $("joinRow").hidden = !joins.length;
+  $<HTMLInputElement>("joinPieces").checked = joins.some((j) => j.joined);
+  $("joinText").textContent = joins.length
+    ? `Join ${joins.map((j) => j.name).join(", ")} (peg into its ${j0Size(joins[0].size)} socket): one piece to print`
+    : "";
   $("partsList").replaceChildren(...o.parts.map((p) => {
     const col = o.colours[(p.extruder - 1 + o.colours.length) % o.colours.length] ?? "#888";
     return h("div", {}, swatch(col), `${p.name} — ${p.faces.toLocaleString()} faces${p.painted ? `, ${p.painted} painted` : ""}`);
   }));
+}
+
+/** "11.4 × 11.3 mm" for a socket's rectangle (file mm). */
+function j0Size(size: number[]): string {
+  return `${size.map((v) => v.toFixed(1)).join(" × ")} mm`;
 }
 
 /** Pocket fields of the "Pocket size and limits" form, by element id. */
@@ -1879,8 +1892,22 @@ function bind(): void {
     const v = +(e.target as HTMLInputElement).value;
     if (v >= 0) { state.params.clearance = v; state.params.figure_scale = null; void runAnalyse(); }
   });
+  /** Join the file's pieces into the figure, or leave them apart: another shape, so paint and pockets start over. */
+  $<HTMLInputElement>("joinPieces").addEventListener("change", async (e) => {
+    state.params.join = (e.target as HTMLInputElement).checked ? null : [];
+    colorize.reset();
+    state.params.limbs = null;
+    reshape.reset();
+    state.params.figure_scale = null;
+    state.params.pockets = null;
+    $("exportOut").replaceChildren();
+    $("sliceOut").replaceChildren();
+    await refreshFigure();
+    void runAnalyse();
+  });
   $<HTMLSelectElement>("objectSelect").addEventListener("change", async (e) => {
     state.params.object_id = (e.target as HTMLSelectElement).value;
+    state.params.join = null;
     colorize.reset();                       // paint refers to triangles of the previous figure
     state.params.limbs = null;               // ... and so do reshaped limbs
     reshape.reset();
