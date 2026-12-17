@@ -459,6 +459,10 @@ exist only on the original Windows machine (ask the user for the files).
    is PETG), blue -> C1 light blue, black eyes -> C2 **PETG** (the only black; it bonds poorly to PLA, item 30 used
    brown instead), khaki belly -> C3 cream, yellow -> C4; the body's unpainted underside (the file's red default
    filament) printed cream. Sent 2026-12-17 (`Cyndaquil_X2D.gcode.3mf`, slots [3, 8, 9, 10, 11]).
+   **Failed 2026-12-17 02:22**: paused at layer 46/206 (23 %), HMS 0300-8003 (AI spaghetti detection); camera
+   (scratch `cy_pause.jpg`): the body is a multicolour tangle with strings, flame not started. Likely cause: prime
+   tower off for "by object" (each nozzle swap primes onto the part), small footprint, no brim. Printer left
+   PAUSED for the user. Next: two separate prints with the tower on (body 3 colours, flame 2), or by layer.
    Ask the user: do the eyes hold, does the peg fit (0.12 mm a side), flame orientation (rotation about the socket
    axis guessed: the peg is square). Idea: multi-piece support in pokefit (fit the assembly, print the pieces by
    object); the flame's own orientation and "by object" clearance are not checked by pokefit.
