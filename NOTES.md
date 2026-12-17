@@ -438,36 +438,30 @@ exist only on the original Windows machine (ask the user for the files).
    (constructor raises `ManifoldError` instead of status) and `test_strengthen::test_a_neck_between_two_thick_parts_
    thickens_to_the_target` (far-side vertices moved 0.25 mm). Pinned `manifold3d<4` in pyproject (TODO there);
    port: catch the error in `shell.to_manifold`, then find what the union changed.
-30. **Jigglypuff test figure** (2026-12-14; user: "make a multicolor jigglypuff that fits with 2x mag sockets from"
-   PP2.3mf, an A1-mini plate of 5 single-colour STLs: Gengar 2, Jigglypuff 4, Mew 6, Psyduck 8, Snorlax 10).
-   `printed/jigglypuff_2mag/` (git-ignored): object 4, 60 % ball, 31.0 mm tall (129 % of the file, limited by the
-   connector ring), 2 pockets 16.1 mm apart on the steel, 308 mm² flat base. Painted by script (scratch
-   `jiggly_paint.py`; the steps are in `params.json`): palette = loaded spools A1 pink #F95D73, C1 blue #46A8F9,
-   B4 white, A2 brown #7C4B00 (ear insides: the only black loaded is PETG C2, which does not bond to PLA); wand on
-   each eye recess and ear panel, a 1.5 x 1.9 mm stamp highlight per eye. X2D slice (`Jigglypuff_X2D.gcode.3mf`,
-   scratch `jiggly_slice.py`): 1 h 45 min, 37.4 g (waste 14.7 g: purge 6.1 + tower 8.7), 76 tool changes, 13 nozzle
-   swaps, pink left / the rest right (Auto For Flush), supports off (Bambu: not needed; pokefit's check flags 2
-   regions starting mid-air at z 7.4). beambam plan: slots [0, 8, 7, 1], no errors (profile GFL99 vs GFL03
-   warnings on pink and brown). User 2026-12-16: "print the jigglypuff no supports" and the Mew "shouldn't have had
-   a brim" -> re-sliced with supports off + no brim (`jiggly_slice.py ... "" "supports=off,brim=no_brim"`, same
-   time/grams), printed 2026-12-16, FINISH, error 0, 155 layers. Ask the
-   user about the hands' first layers (mid-air regions at 7.4 mm) and the ear/eye colours. Brim: both slices had taken
-   `auto_brim` from the user's X2D project (`pokeball60goodPrinted.3mf`); `Params.brim` now defaults to "no_brim"
-   (None = the project's).
-   Weight (user 2026-12-16 "why so heavy? print another as fast/light as possible"): the user's X2D project process
-   ("0.20mm Standard @BBL X2D") prints 100 % infill (26.6 g of pink) and 4 colours wasted 14.7 g. Same figure,
-   supports off, no brim, 2 walls (scratch `jplite_*`): 0.28 mm/10 %, 4 colours 20.8 g 1 h 06; 0.2 mm/10 % 24.3 g
-   1 h 26; 3 colours (no white highlights) 0.28/10 % **14.1 g, 45 min**, purge 0.3 g + tower 5.3 g; 2 colours 13.8 g
-   44 min. Printed the 3-colour one (`Jigglypuff_lite_X2D.gcode.3mf`, `params_lite.json`, slots [0, 8, 1]).
-   User: "yes and maybe extra shell / reinforce thin parts too" -> defaults now 15 % infill, 3 walls (FIGURE_INFILL /
-   FIGURE_WALLS), no brim, "Print weak parts solid" on (`reinforced` cached by geometry: ~8 s per figure natively).
-   Jigglypuff 3 colours with these defaults: 18.3 g / 1 h 05 at 0.20 mm, 16.2 g / 50 min at 0.28 (scratch `jpdef_*`).
-   Light print (3 colours) FINISHED 2026-12-16; user: "the white in the eyes is crucial and shouldn't have been cut".
-   Reprinted with all 4 colours and the new defaults (`Jigglypuff_white_X2D.gcode.3mf`, slots [0, 8, 7, 1]: 26.5 g,
-   1 h 32, waste 14.7 g; manual nozzles pink+white left / blue+brown right was worse, 28.3 g).
+30. **Jigglypuff test figure** (PP2.3mf object 4; `printed/jigglypuff_2mag/`, git-ignored; scratch `jiggly_paint.py`,
+   `jiggly_slice.py`). Printed 3 times by 2026-12-16 (history in `git log -- NOTES.md`); the last one with all 4
+   colours and the light defaults (`Jigglypuff_white_X2D.gcode.3mf`, slots [0, 8, 7, 1]: 26.5 g, 1 h 32, waste 14.7 g).
+   User rules from it: no brim by default, figures light (15 % infill, 3 walls, weak parts solid), and never drop a
+   painted detail (eye whites) to save weight without asking.
    Open: reinforce now grades weak points on every export (llms.txt: ~18 s in the browser engine) — not timed in the
    browser with the default on. The white highlights cost ~6.7 g and 20 min (a third colour on the right nozzle in
    the eye layers forces purges): pokefit could warn when a small detail colour shares a nozzle in the same layers.
+31. **Two-piece figures** (Cyndaquil, 2026-12-17; user: "print resized magneted colored cyndaquil"; file in
+   `printed/cyndaquil/`, git-ignored). The 3MF holds the body (object 4, painted 4 colours, a 11.40 mm square socket
+   on its back, axis (0, 0.856, 0.517)) and the flame (object 2, red/yellow, an 11.35 mm square peg 7.4 mm long;
+   socket 7.7 deep). pokefit fits ONE object: fitting the body alone gives 32.7 mm, but with the flame plugged in
+   the figure only fits at 74.8 % (21.5 mm tall). Done by scratch scripts: `cynda_assemble.py` (peg into socket by
+   their flat faces -> `asm/assembled.3mf`, fit with 2 magnets), `cynda_slice.py` (the assembled analysis' body +
+   pockets + flat base; the flame re-made from the file at the same scale, peg narrowed 0.12 mm a side, laid
+   peg-down), `two_objects.py` (a 2-object Bambu 3MF). Printed side by side in one object every layer mixed 5
+   colours: 79.6 g with 75 g purge/tower, 5.9 h. As two objects, `print_sequence` "by object", prime tower off:
+   **19.0 g, 1 h 44**, waste 14.4 g (eye layers), supports auto (Bambu: 0.2 g). Spools: red -> A4 orange PLA (B3 red
+   is PETG), blue -> C1 light blue, black eyes -> C2 **PETG** (the only black; it bonds poorly to PLA, item 30 used
+   brown instead), khaki belly -> C3 cream, yellow -> C4; the body's unpainted underside (the file's red default
+   filament) printed cream. Sent 2026-12-17 (`Cyndaquil_X2D.gcode.3mf`, slots [3, 8, 9, 10, 11]).
+   Ask the user: do the eyes hold, does the peg fit (0.12 mm a side), flame orientation (rotation about the socket
+   axis guessed: the peg is square). Idea: multi-piece support in pokefit (fit the assembly, print the pieces by
+   object); the flame's own orientation and "by object" clearance are not checked by pokefit.
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 
