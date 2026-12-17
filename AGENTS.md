@@ -290,6 +290,9 @@ OrbitControls, whose `setPointerCapture` then throws for the fake pointer id). T
 `Worker.prototype.postMessage` and matching reply ids. Long scripts: start them without awaiting and read results
 from `window` later (the JS tool times out at 45 s).
 
+Chrome splits Local Network Access: `local-network` can be granted while `loopback-network` (127.0.0.1) is still
+"prompt", and the site's fetch to the daemon then hangs ("not reachable … (no answer)"): the user clicks Allow
+(check with `navigator.permissions.query({name: "loopback-network"})`).
 The site's print flow against a beambam daemon (no browser tool needed): serve `web/dist` on 127.0.0.1:8770, start
 `beambam daemon --http 127.0.0.1:8765 --cors-origin http://127.0.0.1:8770`, open the page in Chrome on the phone and
 drive it over DevTools (`adb forward tcp:9222 localabstract:chrome_devtools_remote`, then `Runtime.evaluate` on the

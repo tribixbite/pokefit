@@ -457,9 +457,12 @@ exist only on the original Windows machine (ask the user for the files).
    fix: red on PETG B3): 94 g, 7.1 h, 287 tool changes, 64 g purge + 26 g tower — the price of 5 colours every
    layer. The user chose separate parts (2026-12-17): `Params.join_apart` ("print the pieces apart" in the Figure
    card): same fit, two objects by object, flame on its narrowed peg (Cyndaquil: 20.9 g, body + 2 pockets). Live
-   site: joins in ~85 s in Pyodide. The site could not reach beambam: Chrome's `loopback-network` permission was
-   "prompt" (local-network granted) — the user must click Allow. Then: map spools, slice, Start print (one print,
-   plate confirmed clear). Ask the user afterwards: eyes (C2 is the only black: PETG), peg fit (0.12 mm a side).
+   site: joins in ~85 s in Pyodide. **Printed from the live site 2026-12-17** (user's OK; no CLI): apart, 2
+   magnets, spools red A4 / blue C1 / eyes C2 PETG / khaki C3 cream / yellow C4; beambam slice 2 h 07, 19.9 g, 263
+   layers; gcode checked: PLA 220 °C, PETG (tool 2) 255, by object, tower off, self_index 1..5. Ask the user: peg fit
+   (0.12 mm a side), PETG eyes holding, flame supports. Open: the Send-to-printer panel overflows the card sideways
+   at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool
+   carries its own profile id (GFL95, GFL03: beambam warns).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an
    `http://` visit gets the page over HTTP and redirects itself with a script. Explained 2026-10-19; their account.
 
