@@ -254,3 +254,72 @@ def test_print_slots_give_a_filament_without_a_close_spool_the_nearest_one(tmp_p
     sess.ams_spools = lambda _p: [ext] + [None] * (len(spools) - 1)   # type: ignore[method-assign]
     slots2, guessed2 = _print_slots(sess, p)
     assert slots2 is not None and all(0 <= x <= 15 for x in slots2) and 1 in guessed2
+
+
+def test_ams_ht_tray_is_numbered_by_its_unit() -> None:
+    """An AMS HT (unit 128.., one tray) is slot 128.., as the firmware and beambam number it (u*4+t gave 512)."""
+    st = json.loads(json.dumps(STATE))
+    st["print"]["ams"]["ams"].append({"id": "128", "info": "10001003",
+                                      "tray": [{"id": "0", "tray_type": "ABS", "tray_color": "202020FF", "state": 11}]})
+    ht = [a for a in ams_slots(st) if a.type == "ABS"]
+    assert [(a.slot, a.label) for a in ht] == [(128, "HT1")]
+
+
+def _boxes(tmp_path: Path, colours: list[tuple[int, int, int]]) -> Path:
+    s = trimesh.Scene()
+    for i, c in enumerate(colours):
+        b = trimesh.creation.box((8.0, 8.0, 12.0))
+        b.apply_translation([i * 10.0 - 10.0, 0, 6.0])
+        b.visual.face_colors = (*c, 255)
+        s.add_geometry(b, node_name=f"b{i}")
+    path = tmp_path / "boxes.glb"
+    path.write_bytes(s.export(file_type="glb"))
+    return path
+
+
+def test_spool_plan_keeps_one_material(tmp_path: Path) -> None:
+    """A colour matched more closely by a spool of another material takes the figure's main material when one of
+    those is still "the same colour"; a filament with no close spool of the main material keeps the other one, and
+    the plan says the materials mix. The profile each filament is sliced with is its tray's."""
+    from pokefit.printer import AmsSlot
+    path = _boxes(tmp_path, [(230, 230, 230), (30, 30, 230), (12, 12, 12)])
+    sess = open_session(path, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    sess.ams = [AmsSlot(0, "A1", "#E6E6E6", "PLA", "", None, "GFL99"),
+                AmsSlot(1, "A2", "#1E1EE6", "PLA", "", None, "GFL99"),
+                AmsSlot(2, "A3", "#0C0C0C", "PETG", "", None, "GFG99"),        # black: only PETG is black
+                AmsSlot(3, "A4", "#282828", "PLA", "", None, "GFL99")]        # dark grey PLA, ΔE ~10 from black
+    p = Params(magnets=0, bend=0, flat_base=0, texture_colours=3)     # filaments: black, blue, white
+    plan = sess.spool_plan(p)
+    assert plan is not None
+    # The black detail prints from the dark grey PLA (still "the same colour"), not the closer black PETG.
+    assert [a.label for a in plan.spools] == ["A4", "A2", "A1"] and plan.guessed == []
+    assert any("rather than A3" in n for n in plan.notes)
+    assert _print_slots(sess, p)[0] == [3, 1, 0]
+    # Without the grey PLA the black PETG stays, and the plan says the materials mix.
+    sess.ams = sess.ams[:3]
+    plan = sess.spool_plan(p)
+    assert plan is not None and [a.label for a in plan.spools] == ["A3", "A2", "A1"]
+    assert any(n.startswith("Mixed materials (PETG + PLA)") for n in plan.notes)
+    ps = sess.print_settings(p, False)
+    assert ps is not None and ps[0]["filament_type"] == ["PETG", "PLA", "PLA"]
+    # The user's own choice is kept as it is, even another material than a close spool of the main one.
+    sess.ams.append(AmsSlot(3, "A4", "#282828", "PLA", "", None, "GFL99"))
+    p.filament_map = {"1": 3}
+    plan = sess.spool_plan(p)
+    assert plan is not None and plan.spools[0].label == "A3"
+
+
+def test_import_file_new_slots_come_after_its_own(tmp_path: Path) -> None:
+    """With the AMS read, the import file's filament i is the i-th loaded tray (`import_settings`), and a colour no
+    spool is close to gets a slot after ALL of the file's filaments: numbered after the trays alone it named one of
+    the project's own filaments, so nothing was added on import."""
+    path = _boxes(tmp_path, [(200, 20, 20), (20, 20, 200), (20, 200, 20)])
+    sess = open_session(path, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    sess.ams = ams_slots(STATE)                       # red PETG A1, blue PETG A2, white PLA B1, TPU Ext
+    p = Params(magnets=0, bend=0, flat_base=0, texture_colours=3)
+    st = sess.import_settings()
+    assert st is not None
+    n = len(st["filament_settings_id"])
+    assert st["filament_colour"][:3] == ["#C81414", "#1414C8", "#FFFFFF"]
+    green = [m for m in sess.slot_matches(p) if m.colour.upper().startswith("#14C8")]
+    assert len(green) == 1 and green[0].new and green[0].target == n + 1

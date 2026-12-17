@@ -7,7 +7,9 @@ import trimesh
 
 from conftest import write_inline_3mf
 from pokefit.model3mf import Part, read_project, write_project
-from pokefit.slicer import (adapt_settings, cli_kept_settings, default_slot, find_exe, grid_positions, read_result, reference_settings,
+from pokefit.filkeys import filament_keys
+from pokefit.pipeline import BUNDLED_REFERENCE
+from pokefit.slicer import (adapt_settings, resize_filaments, cli_kept_settings, default_slot, find_exe, grid_positions, read_result, reference_settings,
                             slice_3mf)
 
 REF = Path(__file__).resolve().parent.parent / "pokeball60goodPrinted.3mf"
@@ -57,6 +59,38 @@ def test_filament_self_index_renumbered() -> None:
     out = adapt_settings(ref, ["#111111", "#222222", "#333333"], 0, False, src=[2, 1, 2])
     assert out["filament_self_index"] == ["1", "1", "2", "2", "3", "3"]
     assert out["nozzle_temperature"] == ["221", "250", "221"]
+
+
+@pytest.mark.parametrize("n_ref", [1, 2, 3, 4, 6, 12])
+def test_small_projects_keep_printer_arrays(n_ref: int) -> None:
+    """A project with few filaments: arrays whose length the filament count divides (X2D `nozzle_diameter` 2,
+    `printable_area` 4, `outer_wall_speed` 6 nozzle variants, `machine_max_*` 12) are NOT per filament. Judged by
+    length they were re-ordered with the filaments: one nozzle printed with the other's speeds and retraction."""
+    big = reference_settings(BUNDLED_REFERENCE)
+    small = resize_filaments(big, [f"#{i:06X}" for i in range(n_ref)])       # an X2D project with n_ref filaments
+    keys = filament_keys()
+    out = adapt_settings(small, ["#FF0000", "#00FF00", "#0000FF"], 0, False,
+                         src=[n_ref - 1, 0, n_ref // 2])                     # re-ordered: any mixing would show
+    for key, val in small.items():
+        if key in keys or key in ("flush_volumes_matrix", "different_settings_to_system", "inherits_group",
+                                  "enable_support", "support_type"):
+            continue
+        assert out[key] == val, key
+    for key in keys & set(small) - {"filament_colour", "filament_self_index"}:      # those two are rewritten
+        k = len(small[key]) // n_ref
+        assert len(out[key]) == 3 * k, key
+        assert out[key][:k] == small[key][(n_ref - 1) * k:n_ref * k], key
+    assert out["filament_self_index"] == [str(i + 1) for i in range(3)
+                                          for _ in range(len(small["filament_self_index"]) // n_ref)]
+
+
+def test_filament_key_list_covers_the_reference() -> None:
+    """Every array of the 17-filament reference whose length 17 divides is a per-filament key (17 is prime: nothing
+    else has such a length) or one of the known exceptions; regenerate with scripts/filament_keys.py."""
+    ref = reference_settings(BUNDLED_REFERENCE)
+    n = len(ref["filament_settings_id"])
+    by_length = {k for k, v in ref.items() if isinstance(v, list) and len(v) >= n and len(v) % n == 0}
+    assert by_length - filament_keys() == {"filament_nozzle_map", "filament_volume_map", "flush_volumes_matrix"}
 
 
 @pytest.mark.skipif(not REF.exists(), reason="reference project not present")
@@ -163,3 +197,96 @@ def test_cli_keeps_the_projects_track_switch(tmp_path: Path) -> None:
     assert cli_kept_settings(f) == ["--has-filament-switcher=1"]
     assert cli_kept_settings(tmp_path / "missing.3mf") == []
 
+
+
+def _gcode_header(gcode: Path) -> dict[str, list[str]]:
+    """The settings Bambu Studio printed at the top of a G-code file (`; key = v1,v2,...`)."""
+    import re
+    out: dict[str, list[str]] = {}
+    for m in re.finditer(r"^; ([A-Za-z0-9_]+) = (.*)$", gcode.read_text(encoding="utf-8", errors="replace"), re.M):
+        v = m.group(2)
+        sep = ";" if (";" in v and '"' in v) or m.group(1) in ("filament_type", "filament_ids") else ","
+        out[m.group(1)] = v.split(sep)
+    return out
+
+
+def _tool_temperatures(gcode: Path) -> dict[int, set[int]]:
+    """The nozzle temperatures set after each tool change (`T<i> H..`, then `M104/M109 ... S<t>`)."""
+    import re
+    tool: int | None = None
+    temps: dict[int, set[int]] = {}
+    for line in gcode.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        m = re.match(r"T(\d+) H", line)
+        if m:
+            tool = int(m.group(1))
+            continue
+        m = re.match(r"M10[49] .*?S(\d+)", line)
+        if m and tool is not None and ("set nozzle temperature" in line or "Wipe tower reheat" in line):
+            temps.setdefault(tool, set()).add(int(m.group(1)))
+    return temps
+
+
+# Header keys that differ between a mixed slice and single-filament ones by design: colours, maps, indices, and what
+# depends on the nozzle grouping.
+E2E_SKIP = {"filament_colour", "filament_multi_colour", "filament_map", "filament_nozzle_map", "filament_volume_map",
+            "filament_self_index", "default_filament_colour", "filament_colour_type", "flush_volumes_vector",
+            "filament_notes", "filament_extruder_variant", "filament_map_2", "retraction_distances_when_ec"}
+
+
+@pytest.mark.skipif(find_exe() is None, reason="Bambu Studio not installed")
+def test_each_filament_slices_as_its_own_profile(tmp_path: Path) -> None:
+    """End to end through the real path (AMS spools -> presets -> adapt_settings -> write_project -> Bambu CLI): in a
+    slice mixing PLA, PETG and a preset the project lacks (Bambu PETG HF), every per-filament value the G-code reports
+    for filament i, and every nozzle temperature set after tool i, equals what filament i's own preset gives when it
+    is sliced alone. This is what failed when a stale `filament_self_index` printed PLA at a PETG's 255 °C."""
+    from pokefit.pipeline import Params, _slice_settings, open_session, slice_variants
+    from pokefit.presets import PresetLibrary, default_system_profiles
+    from pokefit.printer import AmsSlot
+    system = default_system_profiles()
+    if system is None:
+        pytest.skip("no Bambu Studio system profiles")
+    scene = trimesh.Scene()
+    for i, (c, x) in enumerate((((200, 20, 20, 255), -12.0), ((20, 20, 200, 255), 0.0), ((20, 200, 20, 255), 12.0))):
+        b = trimesh.creation.box((10.0, 10.0, 3.0))
+        b.apply_translation([x, 0, 1.5])
+        b.visual.face_colors = c
+        scene.add_geometry(b, node_name=f"b{i}")
+    glb = tmp_path / "three.glb"
+    glb.write_bytes(scene.export(file_type="glb"))
+    s = open_session(glb, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    s.presets = PresetLibrary(system=system)
+    s.ams = [AmsSlot(0, "A1", "#C81414", "PLA", "", None, "GFL99"), AmsSlot(1, "A2", "#1414C8", "PETG", "", None, "GFG99"),
+             AmsSlot(2, "A3", "#14C814", "PETG", "", None, "GFG02"), AmsSlot(3, "A4", "#FFFFFF", "PLA", "", None, "GFA00")]
+    p = Params(magnets=0, bend=0, flat_base=0, texture_colours=3, supports="off", nozzles=[1, 1, 1])
+    st = _slice_settings(s, p, False)
+    assert st is not None
+    names = list(st["filament_settings_id"])
+    plan = s.spool_plan(p)
+    assert plan is not None and len(set(a.type for a in plan.spools)) == 2          # really mixed
+    res = slice_variants(s, p, x10=False, work_root=tmp_path / "mixed")
+    assert res["auto"]["ok"], res["auto"]
+    mixed_g = tmp_path / "mixed" / "auto" / "plate_1.gcode"
+    mixed = _gcode_header(mixed_g)
+    box = trimesh.creation.box((10.0, 10.0, 3.0))
+    box.apply_translation([0, 0, 1.5])
+    single: dict[str, dict[str, list[str]]] = {}
+    for i, (name, spool) in enumerate(zip(names, plan.spools)):          # the oracle: each spool sliced alone
+        stl = tmp_path / f"one{i}.stl"
+        box.export(stl)
+        s1 = open_session(stl, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / f"w{i}")
+        s1.presets = s.presets
+        s1.ams = [spool]
+        p1 = Params(magnets=0, bend=0, flat_base=0, supports="off", colours=[spool.colour], nozzles=[1])
+        r1 = slice_variants(s1, p1, x10=False, work_root=tmp_path / f"one{i}")
+        assert r1["auto"]["ok"], r1["auto"]
+        single[name] = _gcode_header(tmp_path / f"one{i}" / "auto" / "plate_1.gcode")
+        assert single[name]["filament_settings_id"][0].strip('"') == name
+    n = len(names)
+    bad = [(key, i + 1, vals[i], single[name][key][0]) for key, vals in mixed.items()
+           if key not in E2E_SKIP and len(vals) == n
+           for i, name in enumerate(names) if len(single[name].get(key, [])) == 1 and single[name][key][0] != vals[i]]
+    assert not bad, bad[:20]
+    want = {i: int(single[name]["nozzle_temperature"][0]) for i, name in enumerate(names)}
+    temps = _tool_temperatures(mixed_g)
+    assert temps and all(v == {want[t]} for t, v in temps.items()), (temps, want)

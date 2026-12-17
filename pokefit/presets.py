@@ -35,6 +35,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .filkeys import per_filament
+
 PRESET_SUFFIXES = (".bbscfg", ".bbsflmt", ".zip", ".json")
 KINDS = ("filament", "process", "printer")
 BUNDLE_STRUCTURE = "bundle_structure.json"
@@ -325,13 +327,14 @@ def _fit(new: Any, old: list[Any], new_variants: list[Any] | None = None,
 
 
 def _per_filament(ref: dict[str, Any], key: str, n: int) -> bool:
-    val = ref[key]
-    return (isinstance(val, list) and len(val) >= n and len(val) % n == 0
-            and key not in ("flush_volumes_matrix", "different_settings_to_system", "inherits_group"))
+    """One block of values per filament (`filkeys`: by name, never by length)."""
+    return per_filament(ref, key, n)
 
 
-def add_filament(ref: dict[str, Any], values: dict[str, Any], name: str, base: int) -> dict[str, Any]:
-    """Settings with one more filament: a copy of slot `base` overlaid by `values`, named `name`."""
+def add_filament(ref: dict[str, Any], values: dict[str, Any], name: str, base: int,
+                 unfitted: list[str] | None = None) -> dict[str, Any]:
+    """Settings with one more filament: a copy of slot `base` overlaid by `values`, named `name`. Keys of `values`
+    whose shape does not fit the project's block keep the base slot's values and are appended to `unfitted`."""
     n = len(ref["filament_settings_id"])
     out = dict(ref)
     variants_new = values.get("filament_extruder_variant")
@@ -346,8 +349,16 @@ def add_filament(ref: dict[str, Any], values: dict[str, Any], name: str, base: i
             fitted = _fit(values[key], block, _as_list(variants_new) if variants_new else None, variants_old)
             if fitted is not None:
                 block = fitted
+            elif unfitted is not None:
+                # TODO: values of another shape (an ABS preset's 8 AMS-drying entries against the project's 4) are
+                # not mapped: the base slot's are kept. Listed so the caller can say so.
+                unfitted.append(key)
         if key == "filament_self_index":
             block = [str(n + 1)] * k
+        if key == "filament_ids" and isinstance(values.get("filament_id"), str) and values["filament_id"]:
+            # The preset's own Bambu filament id (GFG02 = Bambu PETG HF), not the base slot's: the printer and
+            # beambam compare it with the spool's (tray_info_idx).
+            block = [values["filament_id"]] * k
         out[key] = list(val) + block
     out["filament_settings_id"] = list(ref["filament_settings_id"]) + [name]
     colour = values.get("default_filament_colour")
@@ -446,9 +457,12 @@ class PresetLibrary:
             ok, why = compatible(values, p, ref)
             mat = material_of(values, p.inherits, p.name)
             base = _base_slot(ref, p.inherits, mat)
+            unfitted: list[str] = []
             out = add_filament(out, {**values, "filament_type": [mat] if mat else values.get("filament_type")},
-                               p.name, base)
+                               p.name, base, unfitted)
             note = f"{mat or 'unknown material'}, from slot {base + 1}"
+            if unfitted:
+                note += f"; kept slot {base + 1}'s {', '.join(sorted(unfitted))} (another shape)"
             if not ok:
                 note += f"; {why}"
             plate = plate_problem(out, len(out["filament_settings_id"]) - 1)
@@ -553,8 +567,10 @@ def ams_filaments(ref: dict[str, Any], system: SystemProfiles | None, spools: li
     figure's filaments map to), and for each the slot index to copy: (settings, src, preset names). The
     spool's own system preset for this printer, else the Generic preset of its material; one already a
     slot of the project is reused, others are added. With neither (no system profiles: the browser engine),
-    a project slot made for the spool's filament id, else of its material (`_project_slot`); else slot
-    `fallback` (the export's material)."""
+    a project slot made for the spool's filament id, else of its material (`_project_slot`). A spool whose
+    material the project has no slot for raises ValueError: slicing it as another material's profile (the
+    `fallback` slot, PETG in the bundled reference) printed PLA at 255 °C. `fallback` is only for a spool
+    whose material is unknown."""
     out = ref
     src: list[int] = []
     names: list[str] = []
@@ -562,6 +578,10 @@ def ams_filaments(ref: dict[str, Any], system: SystemProfiles | None, spools: li
         found = preset_for_filament_id(system, fid, out) or generic_preset(system, material, out)
         if found is None:
             k = _project_slot(out, fid, material)
+            if k is None and material:
+                raise ValueError(f"no {material} profile to slice a {material} spool with: this project has no "
+                                 f"{material} filament (add the spool's preset, or slice where Bambu Studio's "
+                                 f"profiles are installed)")
             src.append(fallback if k is None else k)
             names.append(str(out["filament_settings_id"][src[-1]]))
             continue

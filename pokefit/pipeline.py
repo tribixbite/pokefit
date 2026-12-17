@@ -15,6 +15,7 @@ import re
 import sys
 import time
 import uuid
+from collections import Counter
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,7 @@ from .gltf import MAX_DETAILS, MAX_PICK
 from .paint import attr_paint, distinct_attrs, encode_tree, leaves, parse_tree, remap_states
 from .presets import PresetLibrary, PresetNote, ams_filaments
 from .printer import AmsSlot
-from .remap import SlotMatch, delta_e, match_slots, remap_parts, used_filaments
+from .remap import NEW_SLOT_DELTA_E, SlotMatch, delta_e, match_slots, remap_parts, used_filaments
 from .report import Check, Status, worst
 from . import toolchange as tc
 from .shell import flat_spot, from_manifold, to_manifold
@@ -390,6 +391,14 @@ class Params:
 
 
 @dataclass
+class SpoolPlan:
+    """What each figure filament prints from (`Session.spool_plan`)."""
+    spools: list[AmsSlot]          # filament i+1 -> its AMS tray (0..15)
+    guessed: list[int]             # filaments (1-based) no loaded spool was close to: a guess
+    notes: list[str]               # material swaps and mixes the user should know of before printing
+
+
+@dataclass
 class Session:
     id: str
     project: Project
@@ -438,6 +447,7 @@ class Session:
     _selfint: dict[str, list[Check]] = field(default_factory=dict)          # object id -> self-intersection checks
     _shapes: dict[tuple, Shaped] = field(default_factory=dict)              # conform step before its fill
     _keepout: dict[tuple, Any] = field(default_factory=dict)                # figure frame -> `flexi.keep_out`
+    _import: dict[tuple, dict] = field(default_factory=dict)               # loaded spools -> `import_settings`
 
     def obj(self, params: Params) -> FigureObject:
         return self.project.object(params.object_id) if params.object_id else self.project.default_object()
@@ -919,6 +929,53 @@ class Session:
         ms = match_slots(list(range(1, len(colours) + 1)), colours, [a.colour for a in self.ams], manual)
         return [self.ams[m.target - 1] if not m.new and 1 <= m.target <= len(self.ams) else None for m in ms]
 
+    def spool_plan(self, params: Params) -> SpoolPlan | None:
+        """The AMS tray (0..15) every figure filament prints from, once the printer was read (None before, or with
+        no AMS tray loaded). ONE decision for both the slice and the send: the profile a filament is sliced with is
+        its tray's (`print_settings`), so a filament can never be sliced as one material and fed another.
+
+        - The user's choice (`filament_map`) is kept as it is.
+        - Otherwise the closest colour; but where that spool is another material than the figure's main one (the
+          material most filaments match), a spool of the main material that is still "the same colour"
+          (NEW_SLOT_DELTA_E) is taken instead: PETG and PLA bond poorly, and mixing them puts both temperatures
+          and both beds on one print. When none is close the other material stays, with a note.
+        - No spool close at all: the nearest of the main material (or any) is guessed and listed in `guessed`.
+        """
+        if not self.ams:
+            return None
+        trays = [a for a in self.ams if 0 <= a.slot <= 15]          # beambam's --slot takes 0..15 (not Ext 254)
+        if not trays:
+            return None
+        colours = self.colours(params)
+        matched = self.ams_spools(params)
+        manual = {int(k) for k in (params.filament_map or {})}
+        kinds = Counter(a.type for i, a in enumerate(matched) if a is not None and 0 <= a.slot <= 15)
+        main = kinds.most_common(1)[0][0] if kinds else Counter(t.type for t in trays).most_common(1)[0][0]
+        spools: list[AmsSlot] = []
+        guessed: list[int] = []
+        notes: list[str] = []
+        for i, a in enumerate(matched):
+            k = i + 1
+            col = colours[i] if i < len(colours) else "#808080"
+            same = [t for t in trays if t.type == main]
+            if a is None or not 0 <= a.slot <= 15:
+                a = min(same or trays, key=lambda t: delta_e(col, t.colour))
+                guessed.append(k)
+            elif a.type != main and k not in manual:
+                close = [t for t in same if delta_e(col, t.colour) <= NEW_SLOT_DELTA_E]
+                if close:
+                    alt = min(close, key=lambda t: delta_e(col, t.colour))
+                    notes.append(f"Filament {k} prints from {alt.label} ({alt.type}) rather than {a.label} "
+                                 f"({a.type}, a closer colour): one material for the whole figure.")
+                    a = alt
+            spools.append(a)
+        mixed = sorted({a.type for a in spools})
+        if len(mixed) > 1:
+            which = ", ".join(f"{k} ({a.type} {a.label})" for k, a in enumerate(spools, 1) if a.type != main)
+            notes.append(f"Mixed materials ({' + '.join(mixed)}): filament {which} differs from the rest ({main}). "
+                         "They bond poorly, and the bed heats for the hottest one.")
+        return SpoolPlan(spools, guessed, notes)
+
     def print_settings(self, params: Params, supports: bool) -> tuple[dict, list[str]] | None:
         """The reference settings cut to the figure's filaments (`adapt_settings`), and the preset each
         filament prints with. With the printer's AMS read, filament i takes the preset of its spool
@@ -927,19 +984,45 @@ class Session:
         if not ref:
             return None
         colours = self.colours(params)
-        spools = self.ams_spools(params)
-        if not spools:
+        plan = self.spool_plan(params)
+        if plan is None:
             st = adapt_settings(ref, colours, self.slot(params), supports)
             return st, list(st.get("filament_settings_id", []))
         system = self.presets.system if self.presets else None
-        ref2, src, names = ams_filaments(ref, system, [(a.filament_id, a.type) if a else ("", "") for a in spools],
+        # Every filament has a real tray here (a guessed one too): it is sliced with THAT tray's preset.
+        ref2, src, names = ams_filaments(ref, system, [(a.filament_id, a.type) for a in plan.spools],
                                          self.slot(params))
         return adapt_settings(ref2, colours, self.slot(params), supports, src), names
 
+    def import_settings(self) -> dict | None:
+        """The settings the import file is written with: the user's project, with filament i = the i-th loaded AMS
+        tray once the printer was read (`projectsync.adopt`), the numbering `slot_matches` uses. None without a
+        project. A tray whose material has no profile here leaves the project as it is (numbering by its slots)."""
+        if not self.reference:
+            return None
+        if not self.ams:
+            return self.reference
+        from .projectsync import adopt
+        key = (id(self.reference), id(self.presets), tuple((a.slot, a.filament_id, a.type, a.colour) for a in self.ams))
+        if key not in self._import:
+            _evict(self._import)
+            try:
+                self._import[key] = adopt(self.reference, self.ams, self.presets.system if self.presets else None)
+            except ValueError:
+                self._import[key] = self.reference
+        return self._import[key]
+
     def slot_matches(self, params: Params) -> list[SlotMatch]:
         """How the figure's filaments map onto the user's project slots (for the import file): the
-        printer's loaded AMS trays when they were read, else the reference project's filaments."""
-        targets = [a.colour for a in self.ams] if self.ams else list((self.reference or {}).get("filament_colour", []))
+        printer's loaded AMS trays when they were read (in `projectsync.ams_trays` order, as `import_settings` lays
+        them out), else the reference project's filaments. New slots come after all of the file's own."""
+        from .projectsync import ams_trays
+        st = self.import_settings()
+        if self.ams and st is not self.reference:
+            targets = [a.colour for a in ams_trays(self.ams)]
+        else:
+            targets = list((self.reference or {}).get("filament_colour", []))
+        n_slots = len((st or {}).get("filament_settings_id") or []) or len(targets)
         if not targets:
             return []
         obj = self.obj(params)
@@ -954,9 +1037,9 @@ class Session:
         # Every palette colour gets a row (a colour added but not painted yet can be given its slot first); the used
         # ones are matched first, so new slots the import file adds are numbered as before.
         spare = [k for k in range(1, len(colours) + 1) if k not in used]
-        out = match_slots(used, colours, targets, manual)
-        extra = max([len(targets)] + [m.target for m in out if m.new])
-        for m in match_slots(spare, colours, targets, manual):
+        out = match_slots(used, colours, targets, manual, n_slots)
+        extra = max([n_slots] + [m.target for m in out if m.new])
+        for m in match_slots(spare, colours, targets, manual, n_slots):
             if m.new and not m.manual:
                 extra += 1
                 m = replace(m, target=extra)
@@ -964,7 +1047,11 @@ class Session:
         return sorted(out, key=lambda m: m.source)
 
     def slot(self, params: Params) -> int:
+        """The project filament slot (0-based) whose material a filament without its own spool prints in."""
         if params.slot is not None:
+            n = len((self.settings(params) or {}).get("filament_settings_id") or []) or 1
+            if not 0 <= params.slot < n:
+                raise ValueError(f"filament slot {params.slot} is not one of the project's slots 0..{n - 1}")
             return params.slot
         return default_slot(self.reference) if self.reference else 0
 
@@ -2550,7 +2637,7 @@ def export(session: Session, params: Params, out_dir: str | Path, ball_model: Pa
     if matches and session.reference:
         parts, ext = remap_parts(written, ext, matches)
         imp = write_project(session.project, obj.name, ext, parts, out_dir / f"{stem}_pokefit_{pct}_import.3mf",
-                            settings=session.reference, made=made_with(params))
+                            settings=session.import_settings(), made=made_with(params))
     # The same figure as one STL with a colour per triangle, for tools that take STL (Bambu Studio ignores it).
     cstl, cnote = write_coloured_stl(out_dir / f"{stem}_pokefit_{pct}_colour.stl", final, session.extruder(params),
                                      session.colours(params))
@@ -2624,6 +2711,7 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     out["print_file"] = chosen.get("print_file") or None
     # The AMS slot each filament of the print file is sliced for (send-to-printer passes them on).
     out["ams_slots"], out["ams_guessed"] = _print_slots(session, params)
+    out["ams_notes"] = _spool_notes(session, params)
     if x10:
         v = np.vstack([p.vertices for p in final])
         size = np.ptp(v, axis=0)        # (was assigned to `ext`, the object's filament, and written as it)
@@ -2640,33 +2728,20 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
 
 def _print_slots(session: Session, params: Params) -> tuple[list[int] | None, list[int]]:
     """(the AMS slot each filament of the print file prints from, the filaments (1-based) whose slot is a guess),
-    once the printer's AMS was read; (None, []) before.
+    once the printer's AMS was read; (None, []) before. `Session.spool_plan` decides both this and the profile each
+    filament is sliced with, so they cannot disagree. A filament no loaded spool is close to (often one the figure
+    never prints: the Mew file lists red and gold it does not use) gets the nearest spool of the figure's main
+    material; the panel says which were guessed, and beambam's plan checks them."""
+    plan = session.spool_plan(params)
+    if plan is None:
+        return None, []
+    return [a.slot for a in plan.spools], plan.guessed
 
-    A filament no loaded AMS spool is close to (often one the figure never prints: the Mew file lists red and gold it
-    does not use), or matched to a spool beambam cannot send (the external spool, 254: `--slot` takes 0..15), gets the
-    nearest AMS spool in colour of the material it is sliced with (`Session.print_settings`: an unmatched filament
-    takes the project slot's material). The panel says which were guessed, and beambam's plan checks them; returning
-    None hid "Send to printer" altogether."""
-    spools = session.ams_spools(params)
-    if not spools or not session.ams:
-        return None, []
-    ams = [a for a in session.ams if 0 <= a.slot <= 15]     # AMS trays: beambam's --slot takes 0..15
-    if not ams:
-        return None, []
-    ps = session.print_settings(params, False)
-    sliced_as = list((ps[0] if ps else {}).get("filament_type") or [])
-    colours = session.colours(params)
-    out: list[int] = []
-    guessed: list[int] = []
-    for i, a in enumerate(spools):
-        if a is None or not 0 <= a.slot <= 15:
-            col = colours[i] if i < len(colours) else "#808080"
-            kind = sliced_as[i] if i < len(sliced_as) else None
-            pool = [t for t in ams if t.type == kind] or ams
-            a = min(pool, key=lambda t: delta_e(col, t.colour))
-            guessed.append(i + 1)
-        out.append(a.slot)
-    return out, guessed
+
+def _spool_notes(session: Session, params: Params) -> list[str]:
+    """`SpoolPlan.notes`: material swaps and mixes to show before Start print."""
+    plan = session.spool_plan(params)
+    return plan.notes if plan else []
 
 
 def print_ams_slots(session: Session, params: Params) -> list[int] | None:
@@ -2678,7 +2753,7 @@ def print_project(session: Session, params: Params, out_dir: str | Path) -> dict
     """The project a slicer elsewhere turns into the print file — the beambam daemon's `POST /slice` on the
     phone or computer beside the printer, for the site, which cannot slice. It is the local Slice's "auto
     supports" variant: Bambu adds supports only where the figure needs them, so when it needs none this is
-    the "no supports" print. {"file": path, "ams_slots", "ams_guessed": `_print_slots`}."""
+    the "no supports" print. {"file": path, "ams_slots", "ams_guessed": `_print_slots`, "ams_notes"}."""
     session.use_simplify(params.simplify)
     _, final = analyse(session, params)
     obj = session.obj(params)
@@ -2688,7 +2763,7 @@ def print_project(session: Session, params: Params, out_dir: str | Path) -> dict
     f = write_project(session.project, obj.name, ext, written, out / f"{export_stem(session, params)}.3mf",
                       settings=_slice_settings(session, params, True))
     slots, guessed = _print_slots(session, params)
-    return {"file": f, "ams_slots": slots, "ams_guessed": guessed}
+    return {"file": f, "ams_slots": slots, "ams_guessed": guessed, "ams_notes": _spool_notes(session, params)}
 
 
 def _print_parts(session: Session, params: Params, final: list[Part]) -> tuple[list[Part], int]:

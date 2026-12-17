@@ -629,6 +629,8 @@ export interface SliceVariants {
   ams_slots?: number[] | null;
   /** Filaments (1-based) whose AMS slot is a guess: no loaded spool was close to their colour. */
   ams_guessed?: number[];
+  /** Material swaps and mixes to know of before Start print. */
+  ams_notes?: string[];
 }
 
 export interface Job<T> {

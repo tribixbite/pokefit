@@ -1185,7 +1185,8 @@ async function doSlice(): Promise<void> {
       h("a", { href: pf.url, download: pf.name, textContent: `⬇ ${pf.name}`,
         title: "Sliced and ready to print: send it from Bambu Studio or Handy, copy it to the SD card, or beambam print" }),
       h("span", { cls: "muted", textContent: ` — ready to print (${needs ? "with" : "no"} supports)` })) : "";
-    const current = pf ? { file: pf.file, slots: res.ams_slots ?? [], guessed: res.ams_guessed ?? [] } : null;
+    const current = pf ? { file: pf.file, slots: res.ams_slots ?? [], guessed: res.ams_guessed ?? [],
+      notes: res.ams_notes ?? [] } : null;
     // Send to printer: only when the slice was made for the printer's AMS spools (ams_slots).
     const send = pf && res.ams_slots && state.config?.printer_link
       ? h("div", { cls: "row" }, h("button", { cls: "btn", textContent: "Send to printer…",
@@ -1378,7 +1379,8 @@ function openConfirm(src: ConfirmSource, initial: number[] | null, header: (stri
 function showDaemonPlan(session: string, current: { res: api.DaemonSliceResult }): void {
   const head = (): string[] => [`${current.res.name}: ${formatDuration(current.res.seconds)}, ` +
     `${current.res.grams.toFixed(1)} g. Each filament prints from:`,
-    ...(guessedText(current.res.ams_guessed) ? [guessedText(current.res.ams_guessed)] : [])];
+    ...(guessedText(current.res.ams_guessed) ? [guessedText(current.res.ams_guessed)] : []),
+    ...current.res.ams_notes];
   const src: ConfirmSource = {
     pollMs: 4000,                   // the daemon answers from its cache in milliseconds
     plan: (slots) => api.daemonPlan(current.res.file, slots),
@@ -1442,7 +1444,14 @@ function guessedText(guessed: number[]): string {
     `${guessed.length > 1 ? "them" : "it"} below (or load a closer spool and slice again) before Start print.`;
 }
 
-async function showPrintPlan(current: { file: string; slots: number[]; guessed?: number[] }): Promise<void> {
+/** The bed temperature the print heats to: Bambu heats for the hottest filament (`bed_temperature_formula`
+ *  by_highest_temp), so a PLA print with PETG eyes runs at the PETG's bed, not filament 1's. */
+function bedTemp(plan: PrintPlan): string {
+  const t = plan.filaments.map((f) => Number(f.bed_temp)).filter((x) => Number.isFinite(x) && x > 0);
+  return t.length ? String(Math.max(...t)) : "?";
+}
+
+async function showPrintPlan(current: { file: string; slots: number[]; guessed?: number[]; notes?: string[] }): Promise<void> {
   if (confirmPanel && confirmPanel.busy > 0) {
     toast("Wait for the panel below: it is slicing again or sending the print.");
     return;
@@ -1480,7 +1489,7 @@ async function showPrintPlan(current: { file: string; slots: number[]; guessed?:
       }
       last = plan;
       fresh = true;
-      return [`${plan.name} on the ${plan.plate} (bed ${plan.filaments[0]?.bed_temp ?? "?"} °C). Each filament prints from:`,
+      return [`${plan.name} on the ${plan.plate} (bed ${bedTemp(plan)} °C). Each filament prints from:`,
         printCheckView(plan)];
     },
     async plan(s) {
@@ -1503,8 +1512,9 @@ async function showPrintPlan(current: { file: string; slots: number[]; guessed?:
     },
   };
   openConfirm(src, slots, [
-    `${plan.name} on the ${plan.plate} (bed ${plan.filaments[0]?.bed_temp ?? "?"} °C). Each filament prints from:`,
+    `${plan.name} on the ${plan.plate} (bed ${bedTemp(plan)} °C). Each filament prints from:`,
     ...(guessedText(current.guessed ?? []) ? [guessedText(current.guessed ?? [])] : []),
+    ...(current.notes ?? []),
     printCheckView(plan)],
   // Shown when the plan's nozzles do not match the file's (`nozzlesKnown`): an older beambam.
   ["Update beambam to choose each filament's nozzle here."]);

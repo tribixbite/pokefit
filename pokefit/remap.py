@@ -61,15 +61,16 @@ def used_filaments(parts: list[Part], object_extruder: int) -> list[int]:
 
 
 def match_slots(used: list[int], colours: list[str], targets: list[str],
-                manual: dict[int, int] | None = None) -> list[SlotMatch]:
+                manual: dict[int, int] | None = None, slots: int | None = None) -> list[SlotMatch]:
     """Closest target slot per used filament; colours beyond NEW_SLOT_DELTA_E get new slots after the last.
 
     `manual` (figure filament -> project filament, 1-based) overrides the choice;
-    a number beyond the project's slots is a new slot.
+    a number beyond the project's slots is a new slot. `slots`: how many filaments the project has (default
+    len(targets)); new slots are numbered after them, so one is never an existing filament the targets do not list.
     """
     manual = manual or {}
     out: list[SlotMatch] = []
-    extra = len(targets)
+    extra = max(len(targets), slots or 0)
     for k in used:
         col = colours[(k - 1) % len(colours)] if colours else "#808080"
         if k in manual:

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from pokefit.filkeys import filament_keys
 from pokefit.pipeline import BUNDLED_REFERENCE, Params, app_config, export_settings, open_session
 from pokefit.presets import (PresetLibrary, SystemProfiles, add_filament, ams_filaments, classify,
                              load_settings_file, material_of, preset_for_filament_id, printer_code, read_presets,
@@ -90,10 +91,11 @@ def test_filament_preset_becomes_a_slot() -> None:
     assert out["nozzle_temperature"][-k:] == ["250", "250", base_temps[2], "250", "250", base_temps[5]]
     assert out["filament_density"][-1] == "1.29" and out["filament_vendor"][-1] == "eSUN"
     assert out["filament_type"][-1] == REF["filament_type"][base]
-    for key, val in REF.items():          # every per-filament array grew by exactly one block
-        if isinstance(val, list) and len(val) % n == 0 and len(val) >= n and key not in (
-                "flush_volumes_matrix", "different_settings_to_system", "inherits_group"):
+    for key, val in REF.items():          # every per-filament array grew by exactly one block, nothing else changed
+        if key in filament_keys():
             assert len(out[key]) == len(val) // n * (n + 1), key
+        elif key not in ("flush_volumes_matrix", "different_settings_to_system", "inherits_group", "filament_colour"):
+            assert out[key] == val, key
     e = len(REF["flush_volumes_matrix"]) // (n * n)
     assert len(out["flush_volumes_matrix"]) == e * (n + 1) ** 2
     m = [out["flush_volumes_matrix"][r * (n + 1):(r + 1) * (n + 1)] for r in range(n + 1)]
@@ -226,18 +228,24 @@ def test_export_slices_each_filament_as_its_spool(tmp_path: Path) -> None:
     st = export_settings(s, p)
     assert st["filament_type"] == ["ABS", "PLA"] and st["filament_colour"] == ["#E02020", "#2020E0"]
     assert st["filament_settings_id"] == ["Generic ABS @BBL X2D 0.4 nozzle", "Generic PLA @BBL X2D 0.4 nozzle"]
-    # A colour no loaded spool is close to: that filament keeps the project's material.
+    # A colour no loaded spool is close to: that filament prints from the nearest loaded spool (here the only one)
+    # and is sliced as that spool's material, never as the project slot's (sliced PETG, fed ABS).
     s.ams = s.ams[:1]
-    assert s.ams_spools(p)[1] is None and export_settings(s, p)["filament_type"] == ["ABS", "PETG"]
+    assert s.ams_spools(p)[1] is None and export_settings(s, p)["filament_type"] == ["ABS", "ABS"]
+    plan = s.spool_plan(p)
+    assert plan is not None and [a.label for a in plan.spools] == ["A1", "A1"] and plan.guessed == [2]
 
 
 def test_ams_spools_without_system_profiles_use_the_projects_slots() -> None:
     # The browser engine has no system profiles: a spool prints with the project's slot made for its filament
-    # id, else one of its material, else the fallback (the bundled reference: PETG slots 0-3, PLA from 4,
-    # PLA Silk GFL96 at 8).
+    # id, else one of its material (the bundled reference: PETG slots 0-3, PLA from 4, PLA Silk GFL96 at 8); a spool
+    # of unknown material with the fallback.
     ref = json.loads(BUNDLED_REFERENCE.read_text(encoding="utf-8"))
     out, src, names = ams_filaments(ref, None, [("GFL99", "PLA"), ("GFL96", "PLA"), ("GFL03", "PLA"),
-                                                ("", "TPU"), ("", "")], fallback=0)
-    assert out is ref and src == [4, 8, 4, 0, 0]
+                                                ("", "")], fallback=0)
+    assert out is ref and src == [4, 8, 4, 0]
+    # A material the project has no slot for is refused: sliced as the fallback's PETG it printed at 255 °C.
+    with pytest.raises(ValueError, match="no TPU profile"):
+        ams_filaments(ref, None, [("", "TPU")], fallback=0)
     assert names[:3] == ["Generic PLA @BBL X2D 0.4 nozzle", "Generic PLA Silk @BBL X2D 0.4 nozzle",
                          "Generic PLA @BBL X2D 0.4 nozzle"]

@@ -50,6 +50,9 @@ TIMEOUT_S = 30.0
 POLL_S = 1.0                # daemon print-job poll interval
 
 
+HT_UNIT = 128      # the first AMS HT unit's id (one tray each; its tray's slot number is the unit id)
+
+
 @dataclass
 class AmsSlot:
     slot: int          # global AMS slot index (unit × 4 + tray), the firmware's ams_mapping number; 254 = external
@@ -257,7 +260,11 @@ def ams_slots(state: dict[str, Any]) -> list[AmsSlot]:
             if not colour or not tray.get("tray_type") or int(tray.get("state", 11) or 0) == 0:
                 continue                      # empty slot
             t = int(tray.get("id", 0))
-            out.append(AmsSlot(u * 4 + t, f"{chr(ord('A') + u)}{t + 1}", colour, str(tray.get("tray_type")),
+            # AMS units 0..3 hold 4 trays (slots u*4+t, "A1".."D4"); an AMS HT is unit 128.. with one tray, and the
+            # firmware (and beambam) number it by its unit id: u*4+t gave 512 and a label past "Z".
+            ht = u >= HT_UNIT
+            slot, label = (u, f"HT{u - HT_UNIT + 1}") if ht else (u * 4 + t, f"{chr(ord('A') + u)}{t + 1}")
+            out.append(AmsSlot(slot, label, colour, str(tray.get("tray_type")),
                                str(tray.get("tray_sub_brands") or tray.get("tray_id_name") or ""), ext,
                                str(tray.get("tray_info_idx") or "")))
     ext = pr.get("vt_tray")

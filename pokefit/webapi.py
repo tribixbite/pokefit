@@ -238,4 +238,5 @@ def print_project(sid: str, params_json: str) -> tuple[str, list[tuple[str, byte
     s = _session(sid)
     res = _print_project(s, Params.from_dict(json.loads(params_json)), WORK / "print" / uuid.uuid4().hex[:8])
     f = Path(res["file"])
-    return _dump({"name": f.name, "ams_slots": res["ams_slots"], "ams_guessed": res["ams_guessed"]}), [(f.name, f.read_bytes())]
+    return _dump({"name": f.name, "ams_slots": res["ams_slots"], "ams_guessed": res["ams_guessed"],
+                  "ams_notes": res["ams_notes"]}), [(f.name, f.read_bytes())]

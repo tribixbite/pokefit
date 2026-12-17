@@ -199,6 +199,8 @@ export interface DaemonSliceResult extends bb.DaemonSlice {
   ams_slots: number[] | null;
   /** Filaments (1-based) whose slot is pokefit's guess: no loaded spool was close to their colour. */
   ams_guessed: number[];
+  /** Material swaps and mixes to know of before Start print (`SpoolPlan.notes`). */
+  ams_notes: string[];
 }
 
 /** Build the print project in the engine and have the daemon slice it. */
@@ -206,12 +208,13 @@ export async function sliceOnPrinter(session: string, params: Params,
   onTick?: (seconds: number, what: string) => void): Promise<DaemonSliceResult> {
   if (!viaDaemon()) throw new Error("Connect to beambam first.");
   const [resJson, files] = await call<[string, [string, Uint8Array][]]>("printProject", [session, JSON.stringify(params)]);
-  const res = JSON.parse(resJson) as { name: string; ams_slots: number[] | null; ams_guessed?: number[] };
+  const res = JSON.parse(resJson) as { name: string; ams_slots: number[] | null; ams_guessed?: number[];
+    ams_notes?: string[] };
   const [name, bytes] = files[0];
   onTick?.(0, "sending to beambam");
   const sliced = await bb.slice(link, name, bytes, onTick);
   return { ...sliced, name: sliced.file.split("/").pop() ?? name, ams_slots: res.ams_slots,
-    ams_guessed: res.ams_guessed ?? [] };
+    ams_guessed: res.ams_guessed ?? [], ams_notes: res.ams_notes ?? [] };
 }
 
 /** beambam's filament -> tray plan of a daemon-side print file (`slots` null: beambam chooses). */
