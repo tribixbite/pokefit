@@ -2043,7 +2043,10 @@ function bind(): void {
     }
   };
   $("amsBtn").addEventListener("click", () => void printer(false));
-  printerCard = new PrinterCard($<HTMLButtonElement>("watchBtn"), $("printerStatus"), $<HTMLImageElement>("camView"));
+  printerCard = new PrinterCard($<HTMLButtonElement>("watchBtn"), $("printerStatus"), $<HTMLImageElement>("camView"), {
+    row: $("printControls"), pause: $<HTMLButtonElement>("pauseBtn"), stop: $<HTMLButtonElement>("stopBtn"),
+    confirm: $<HTMLButtonElement>("stopYes"), keep: $<HTMLButtonElement>("stopKeep"),
+  });
   $("amsClear").addEventListener("click", () => void printer(true));
   // The same switch beside the slot map: read the AMS, or go back to the project's slots.
   $("slotSourceBtn").addEventListener("click", () => void printer(Boolean(state.config?.ams.length)));

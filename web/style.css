@@ -43,6 +43,9 @@ button, select, input { font: inherit; color: inherit; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .btn.primary:hover { background: var(--accent2); }
 .btn:disabled { opacity: .5; cursor: progress; }
+.btn.danger { border-color: #8a2c31; color: #ffb4b8; }
+.btn.danger:hover { background: #3a1c20; border-color: #b8393f; }
+.print-controls { flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 :focus-visible { outline: 2px solid #6aa8ff; outline-offset: 2px; }
 
 .layout { flex: 1; display: grid; grid-template-columns: 1fr var(--panel-w); min-height: 0; }

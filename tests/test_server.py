@@ -173,3 +173,12 @@ def test_start_print_refuses_a_plan_that_changed_since_it_was_shown(base_url: st
     finally:
         import shutil
         shutil.rmtree(d, ignore_errors=True)
+
+
+def test_print_controls_take_only_pause_resume_stop(base_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The card's Pause / Resume / Stop reach beambam through this route; anything else is refused. beambam is faked.
+    sent: list[str] = []
+    monkeypatch.setattr(server, "control_print", lambda verb: sent.append(verb) or f"{verb}: SUCCESS")
+    assert _post(base_url, "/api/printer/control", {"action": "stop"}) == (200, {"message": "stop: SUCCESS"})
+    code, _ = _post(base_url, "/api/printer/control", {"action": "gcode"})
+    assert code == 400 and sent == ["stop"]

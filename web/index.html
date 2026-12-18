@@ -544,9 +544,15 @@
 
       <section class="card" id="printerCard" hidden>
         <h2>Printer</h2>
-        <p class="hint">Live camera and progress from your printer, through beambam. Watching only reads: nothing is sent to the printer.</p>
+        <p class="hint">Live camera and progress from your printer, through beambam. Watching only reads; while a print runs you can pause, resume or stop it here.</p>
         <div class="row">
           <button id="watchBtn" class="btn">Watch the printer</button>
+        </div>
+        <div id="printControls" class="row print-controls" hidden>
+          <button id="pauseBtn" class="btn">Pause</button>
+          <button id="stopBtn" class="btn danger">Stop print</button>
+          <button id="stopYes" class="btn danger" hidden>Yes, stop the print</button>
+          <button id="stopKeep" class="btn" hidden>Keep printing</button>
         </div>
         <p id="printerStatus" class="muted printer-status" aria-live="polite"></p>
         <img id="camView" class="cam-view" alt="Live view inside the printer" hidden />

@@ -610,3 +610,36 @@ def send_print(path: Path, slots: list[int], timeout: float = PRINT_TIMEOUT_S, *
     if out.returncode != 0:
         raise PrinterError(f"beambam print refused or failed ({out.returncode}): {text[-600:]}")
     return text[-1500:]
+
+
+# What the printer card may do to a running print (beambam's print-control verbs).
+CONTROL_VERBS = ("pause", "resume", "stop")
+
+
+def control_print(verb: str, timeout: float = TIMEOUT_S) -> str:
+    """Pause, resume or stop the running print (the daemon's `POST /control/<verb>`, else `beambam <verb>`).
+    CHANGES THE PRINTER: call only on the user's explicit action (the card's Stop asks once more first).
+    Returns beambam's words once the printer acknowledged; raises PrinterError when it refused."""
+    if verb not in CONTROL_VERBS:
+        raise PrinterError(f"unknown print control {verb!r}: use one of {', '.join(CONTROL_VERBS)}")
+    if beambam_url():
+        reply = _daemon("POST", f"/control/{verb}", {}, timeout=timeout)
+        raw = reply.get("reply")
+        answer: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        if reply.get("ok") is False or (answer and answer.get("result") == "failed"):
+            why = reply.get("error") or answer.get("reason") or answer.get("err_code") or reply
+            raise PrinterError(f"the printer refused {verb}: {why}")
+        return f"{verb}: {answer.get('reason') or 'sent'}"
+    cmd = beambam_command()
+    if cmd is None:
+        raise PrinterError("beambam not found: install it (pip install -e <beambam>) or set POKEFIT_BEAMBAM")
+    try:
+        out = subprocess.run([*cmd, verb], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PrinterError(f"beambam {verb} failed: {exc}") from exc
+    text = (out.stdout + "\n" + out.stderr).strip()
+    if out.returncode != 0:
+        raise PrinterError(f"beambam {verb} refused or failed ({out.returncode}): {text[-400:]}")
+    return text[-400:] or f"{verb}: sent"

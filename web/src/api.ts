@@ -435,6 +435,14 @@ export async function printerStatus(): Promise<PrintProgress> {
   return (await postJson<{ progress: PrintProgress }>("/api/printer/status", {})).progress;
 }
 
+/** Pause, resume or stop the running print (beambam daemon, else the local server's beambam). CHANGES THE PRINTER:
+ * only from the printer card's buttons. */
+export async function printerControl(action: bb.ControlVerb): Promise<string> {
+  if (viaDaemon()) return await bb.control(link, action);
+  if (mode !== "local") throw new Error("Controlling the printer needs beambam: connect to it under Print.");
+  return (await postJson<{ message: string }>("/api/printer/control", { action })).message;
+}
+
 /**
  * Local version: start (`on`) or stop the `beambam camera` child; returns its MJPEG URL when on. Through the
  * beambam daemon (the site) the card reads the daemon's relay with `daemonCamera` instead; nothing to start here.

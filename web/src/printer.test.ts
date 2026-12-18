@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { progressText } from "./printer";
+import { controlsFor, progressText } from "./printer";
 import type { PrintProgress } from "./types";
 
 const base: PrintProgress = {
@@ -18,5 +18,16 @@ describe("printer card text", () => {
     expect(progressText(done)).toBe("Finished: squirtle · nozzle 27 °C · bed 25 °C");
     expect(progressText({ ...done, job: "", state: "IDLE", error: 0x0500_4038 })).toBe(
       "Idle · nozzle 27 °C · bed 25 °C · error 5004038");
+  });
+});
+
+describe("controlsFor", () => {
+  test("pause while printing, resume while paused, stop for both; nothing when idle or done", () => {
+    expect(controlsFor("RUNNING")).toEqual({ pause: true, resume: false, stop: true });
+    expect(controlsFor("PREPARE")).toEqual({ pause: true, resume: false, stop: true });
+    expect(controlsFor("PAUSE")).toEqual({ pause: false, resume: true, stop: true });
+    for (const s of ["IDLE", "FINISH", "FAILED", ""]) {
+      expect(controlsFor(s)).toEqual({ pause: false, resume: false, stop: false });
+    }
   });
 });

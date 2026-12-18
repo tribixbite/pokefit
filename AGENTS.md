@@ -131,7 +131,7 @@ seeds for "fill" steps; a fill also takes the slivers of its colour in split tri
 | `src/api.ts`, `src/worker.ts`, `src/engine/boot.ts` | Local-server vs. Pyodide worker transport; boot fetches the wheels alongside Pyodide and unpacks them into site-packages (no micropip). |
 | `build.ts`, `pack.ts`, `src/version.ts` | Bundles, `pokefit.zip`, build-hash `?v=` stamps on every asset URL. |
 | `src/handoff.ts` | Models from other apps (craftmatic): `pokefit:load` postMessage from trusted origins, `?url=`. |
-| `src/printer.ts` | Printer card: "Watch the printer" = camera (local) + status every 15 s while visible. |
+| `src/printer.ts` | Printer card: "Watch the printer" = camera + status every 15 s while visible; Pause/Resume and Stop (two-step, on-page confirm) while a print runs (`controlsFor`) -> `api.printerControl` -> daemon `POST /control/<verb>` or server `/api/printer/control` -> `printer.control_print`. |
 | `src/printconfirm.ts` | Send to printer: filament -> spool rows (slot pickers of the live spools), beambam's verdict, spools re-read while open and re-planned on change, "Start print". Local server or daemon (`ConfirmSource`). |
 | `src/beambam.ts` | The site's link to a beambam daemon on the user's device: `/state`, `/slice`, `/print/plan`, `/print`; opt-in, remembered. |
 | `public/` | Static files: CNAME, og.gif, icons, `llms.txt` (keep it in sync with features). |

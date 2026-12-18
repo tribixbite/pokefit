@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from pokefit import printer
-from pokefit.printer import PrinterError, print_plan, read_state, send_print
+from pokefit.printer import PrinterError, control_print, print_plan, read_state, send_print
 
 STATE = {"print": {"gcode_state": "IDLE", "ams": {"ams": []}}}
 PLAN_WARN = {"filaments": [{"filament": 1, "type": "PLA", "colour": "#00AE42", "nozzle": "left",
@@ -26,6 +26,7 @@ PLAN_WARN = {"filaments": [{"filament": 1, "type": "PLA", "colour": "#00AE42", "
 
 class _Daemon(BaseHTTPRequestHandler):
     seen: list[tuple[str, str, object]] = []
+    refuse = False
     job_state = "accepted"
 
     def log_message(self, *_: object) -> None:
@@ -60,6 +61,11 @@ class _Daemon(BaseHTTPRequestHandler):
         self.seen.append(("POST", self.path, body))
         if self.path == "/print/plan":
             self._send(200, getattr(self, "plan", PLAN_WARN))
+        elif self.path.startswith("/control/"):
+            if self.path == "/control/pause" and getattr(self, "refuse", False):
+                self._send(200, {"ok": True, "reply": {"result": "failed", "reason": "no print running"}})
+            else:
+                self._send(200, {"ok": True, "verified": True, "reply": {"err_code": 0, "reason": "SUCCESS"}})
         elif self.path == "/print":
             if not body.get("accept_warnings"):
                 self._send(409, {"ok": False, "needs_confirmation": True,
@@ -76,6 +82,7 @@ def daemon(monkeypatch: pytest.MonkeyPatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     _Daemon.seen = []
     _Daemon.job_state = "accepted"
+
     monkeypatch.setenv("POKEFIT_BEAMBAM_URL", f"http://127.0.0.1:{srv.server_address[1]}/")
     monkeypatch.setenv("POKEFIT_BEAMBAM_TOKEN", "t0k")
     monkeypatch.setattr(printer, "POLL_S", 0.01)
@@ -306,3 +313,23 @@ def test_serve_near_the_last_port_stops_there() -> None:
             srv.server_close()
     with pytest.raises(OSError):
         bind_free("127.0.0.1", MAX_PORT + 1)
+
+
+def test_print_controls_go_to_the_daemon(daemon) -> None:
+    assert control_print("stop") == "stop: SUCCESS"
+    assert ("POST", "/control/stop", {}) in daemon.seen
+    daemon.refuse = True
+    with pytest.raises(PrinterError, match="refused pause: no print running"):
+        control_print("pause")
+    with pytest.raises(PrinterError, match="unknown print control"):
+        control_print("home")                       # only pause / resume / stop
+
+
+def test_print_controls_run_the_cli_without_a_daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POKEFIT_BEAMBAM_URL", raising=False)
+    monkeypatch.setenv("POKEFIT_BEAMBAM", _fake_cli(tmp_path, "stop: printer acknowledged", 0))
+    assert "acknowledged" in control_print("stop")
+    assert _argvs(tmp_path) == [["stop"]]
+    monkeypatch.setenv("POKEFIT_BEAMBAM", _fake_cli(tmp_path, "pause refused: nothing printing", 1))
+    with pytest.raises(PrinterError, match="nothing printing"):
+        control_print("pause")

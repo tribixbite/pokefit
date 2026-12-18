@@ -373,6 +373,20 @@ export async function plan(link: Link, file: string, slots: number[] | null): Pr
   return await postJson(link, "/print/plan", slots ? { file, slot: slots } : { file }) as unknown as PrintMapping;
 }
 
+/** Print-control verbs the printer card sends (beambam's `POST /control/<verb>`). */
+export type ControlVerb = "pause" | "resume" | "stop";
+
+/** Pause, resume or stop the running print (the user pressed the card's button; Stop was confirmed on the page).
+ * Resolves with the printer's acknowledgement; a refusal throws. CHANGES THE PRINTER. */
+export async function control(link: Link, verb: ControlVerb): Promise<string> {
+  const reply = await postJson(link, `/control/${verb}`, {});
+  const answer = (reply.reply && typeof reply.reply === "object" ? reply.reply : {}) as Json;
+  if (reply.ok === false || answer.result === "failed") {
+    throw new DaemonError(`The printer refused ${verb}: ${String(reply.error ?? answer.reason ?? "no reason given")}`);
+  }
+  return String(answer.reason ?? "sent");
+}
+
 /** Start the print (the user pressed Start print, having seen the plan); resolves once the printer accepted it. */
 export async function print(link: Link, file: string, slots: number[], acceptWarnings: boolean,
   onTick?: (seconds: number, what: string) => void, digest?: string): Promise<string> {

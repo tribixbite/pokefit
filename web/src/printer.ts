@@ -1,6 +1,7 @@
 /**
- * The "Printer" card: the printer's live camera and what it is doing, through beambam. Read-only — nothing here
- * sends a command to the printer. Local version: pokefit/printer.py `print_progress` / `CameraProxy`, served at
+ * The "Printer" card: the printer's live camera and what it is doing, through beambam. Watching only reads; the
+ * Pause / Resume / Stop buttons (shown while a print runs) are the only commands, each on the user's press, and
+ * Stop asks once more on the page (no browser dialog). Local version: pokefit/printer.py `print_progress` / `CameraProxy`, served at
  * POST /api/printer/status and /api/printer/camera. On the site (browser engine linked to the beambam daemon): the
  * daemon's /state through the engine's `print_progress`, and its camera relay (GET /camera.mjpeg), read with fetch
  * (`readMjpeg`) so it carries beambam's access token and Local Network Access like every other call.
@@ -40,6 +41,24 @@ export function progressText(p: PrintProgress): string {
   return parts.join(" · ");
 }
 
+/** Which print controls make sense in a printer state (Bambu `gcode_state`). */
+export function controlsFor(state: string): { pause: boolean; resume: boolean; stop: boolean } {
+  const active = state === "RUNNING" || state === "PREPARE" || state === "PAUSE";
+  return { pause: state === "RUNNING" || state === "PREPARE", resume: state === "PAUSE", stop: active };
+}
+
+/** How long Stop's "Yes, stop it" stays up before the card goes back to the plain Stop button. */
+export const STOP_CONFIRM_MS = 8_000;
+
+/** The card's print-control buttons. */
+export interface ControlButtons {
+  row: HTMLElement;
+  pause: HTMLButtonElement;
+  stop: HTMLButtonElement;
+  confirm: HTMLButtonElement;
+  keep: HTMLButtonElement;
+}
+
 /** Watch / stop watching: camera on, status polled while the page is visible. */
 export class PrinterCard {
   private timer: number | null = null;
@@ -51,12 +70,21 @@ export class PrinterCard {
   /** Through beambam: the running camera fetch (aborting it closes beambam's relay at once). */
   private stream: AbortController | null = null;
 
+  /** The printer state last read (drives which controls show). */
+  private state = "";
+  private confirmTimer: number | null = null;
+
   constructor(
     private readonly button: HTMLButtonElement,
     private readonly status: HTMLElement,
     private readonly img: HTMLImageElement,
+    private readonly controls: ControlButtons,
   ) {
     button.addEventListener("click", () => void (this.watching ? this.stop() : this.start()));
+    controls.pause.addEventListener("click", () => void this.send(this.state === "PAUSE" ? "resume" : "pause"));
+    controls.stop.addEventListener("click", () => this.askStop(true));
+    controls.keep.addEventListener("click", () => this.askStop(false));
+    controls.confirm.addEventListener("click", () => void this.send("stop"));
     // Local version only: there the <img> streams from pokefit's own camera proxy (same origin).
     img.addEventListener("error", () => { if (!api.viaDaemon()) void this.cameraFailed(); });
     document.addEventListener("visibilitychange", () => {
@@ -95,10 +123,51 @@ export class PrinterCard {
     this.timer = null;
   }
 
+  /** Show the controls that fit `state` (hidden when not watching or nothing is printing). */
+  private showControls(state: string): void {
+    this.state = state;
+    const can = controlsFor(state);
+    const c = this.controls;
+    c.row.hidden = !this.watching || !can.stop;
+    c.pause.hidden = !(can.pause || can.resume);
+    c.pause.textContent = can.resume ? "Resume" : "Pause";
+    if (!can.stop) this.askStop(false);
+  }
+
+  /** Stop's two steps: the first press shows "Yes, stop the print" / "Keep printing"; it reverts on its own. */
+  private askStop(asking: boolean): void {
+    const c = this.controls;
+    c.stop.hidden = asking;
+    c.confirm.hidden = c.keep.hidden = !asking;
+    if (this.confirmTimer !== null) clearTimeout(this.confirmTimer);
+    this.confirmTimer = asking ? window.setTimeout(() => this.askStop(false), STOP_CONFIRM_MS) : null;
+  }
+
+  /** Send a print control (the user pressed it), say what the printer answered, then read the state again. */
+  private async send(action: "pause" | "resume" | "stop"): Promise<void> {
+    const c = this.controls;
+    const buttons = [c.pause, c.stop, c.confirm, c.keep];
+    for (const b of buttons) b.disabled = true;
+    this.askStop(false);
+    this.status.textContent = `Sending ${action} to the printer…`;
+    try {
+      await api.printerControl(action);
+      this.status.textContent = `The printer took ${action}; reading its state…`;
+    } catch (err) {
+      this.status.textContent = `${action}: ${(err as Error).message}`;
+    } finally {
+      for (const b of buttons) b.disabled = false;
+    }
+    // The printer needs a moment to change state; read it after that rather than at once.
+    window.setTimeout(() => void this.poll(), 3_000);
+  }
+
   private async poll(): Promise<void> {
     this.clearTimer();
     try {
-      this.status.textContent = progressText(await api.printerStatus());
+      const p = await api.printerStatus();
+      this.status.textContent = progressText(p);
+      this.showControls(p.state);
     } catch (err) {
       this.status.textContent = (err as Error).message;
     }
@@ -182,6 +251,7 @@ export class PrinterCard {
     this.watching = false;
     this.clearTimer();
     this.button.textContent = "Watch the printer";
+    this.showControls("");
     this.dropStream();
     try {
       await api.printerCamera(false);

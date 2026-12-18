@@ -25,6 +25,7 @@ API (all JSON unless noted):
   POST /api/printer     {clear?}                                   -> config (AMS read through beambam)
   POST /api/printer/status {}                                      -> {progress} (read-only)
   POST /api/printer/camera {on}                                    -> {url | null} (beambam camera child)
+  POST /api/printer/control {action: pause|resume|stop}            -> {message} (changes the running print)
   POST /api/printer/print {file, slots, confirm?, accept_warnings?} -> preview (+ beambam mapping), or with confirm {job} (starts a print)
 """
 from __future__ import annotations
@@ -49,7 +50,7 @@ from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, anal
                        slice_variants, steel_table)
 from .gltf import GLTF_SUFFIXES
 from .presets import PresetLibrary, default_system_profiles, load_settings_file
-from .printer import (CAMERA_PORT, DAEMON_PORTS, AmsSlot, CameraProxy, PrinterError, ams_slots, beambam_command, beambam_url,
+from .printer import (CAMERA_PORT, CONTROL_VERBS, control_print, DAEMON_PORTS, AmsSlot, CameraProxy, PrinterError, ams_slots, beambam_command, beambam_url,
                       PlanChanged, confirm_plan, print_file_check, print_plan,
                       find_local_daemon, print_file_summary,
                       PLATE_MARKERS, plate_id, print_progress, read_state, send_print, track_switch)
@@ -409,6 +410,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self._json({"url": _camera.start()})
+        except PrinterError as exc:
+            raise ApiError(502, str(exc)) from exc
+
+    def post_printer_control(self, q: dict[str, str]) -> None:
+        """Pause, resume or stop the running print: the card's buttons (Stop asks once more on the page)."""
+        action = str(self._json_body().get("action") or "")
+        if action not in CONTROL_VERBS:
+            raise ApiError(400, f"action must be one of {', '.join(CONTROL_VERBS)}")
+        try:
+            self._json({"message": control_print(action)})
         except PrinterError as exc:
             raise ApiError(502, str(exc)) from exc
 
