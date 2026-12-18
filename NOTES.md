@@ -502,7 +502,10 @@ exist only on the original Windows machine (ask the user for the files).
    for a choice; Colours estimate line warns before slicing (`toolchange.inlets`). Live site checked 2026-12-18
    (flame, red -> A4, sliced on the daemon, not printed): estimate line "1 (A4) and 5 (C4) ... about 26 reloads
    (+16 min)"; send panel box with "Print as it is" and "Use other loaded spools: filament 5 from B1 rather than
-   C4 (ΔE 17)", Start print held until a choice. Open: check `fila_switch.in` holds both
+   C4 (ΔE 17)", Start print held until a choice; after the time fix "Print as it is ≈ 44 min (the slicer's 28 min
+   leaves the reloads out)" / "≈ 28 min (−16 min)"; "Use this" -> filament 5 row B1, box gone, Start enabled
+   (beambam warns profile GFA00 vs loaded: C4's PLA Basic profile, B1 generic PLA; same material); panel cancelled,
+   nothing sent. Open: check `fila_switch.in` holds both
    during such a print; the reload time model (one measurement); the Colours card's "Prints from" is not redrawn
    when the panel changes `filament_map` (it is on the next analysis).
    **Print orientation for colours (user, 2026-12-18, with a photo of the figure tipped forward: back and flame up)**:
