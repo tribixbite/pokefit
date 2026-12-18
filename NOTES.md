@@ -461,12 +461,14 @@ exist only on the original Windows machine (ask the user for the files).
    magnets, spools red A4 / blue C1 / eyes C2 PETG / khaki C3 cream / yellow C4; beambam slice 2 h 07, 19.9 g, 263
    layers; gcode checked: PLA 220 °C, PETG (tool 2) 255, by object, tower off, self_index 1..5. **It failed
    (spaghetti) at layer 68 / z 10.9 mm of the body; cancelled with the user's OK** (daemon `/control/stop`: the
-   site has no stop button). Evidence from the print file (`scripts`-style per-layer summary, scratchpad
-   `gcode_layers.py`): Bambu "Auto For Flush" put blue (T1) and khaki (T3), the body's two colours on almost every
-   layer, on the SAME nozzle (`filament_maps` 1 2 1 1 2), so each layer cut + flushed 1-2 times with no prime tower
-   (186 swaps on a 16 x 21 mm body); tree supports (2 mm branches) and "Floating vertical shell" start at z ~10 mm,
-   where it failed. Root cause not proven (one photo). Next, the user's call: body colours on different nozzles
-   (nozzle switch, no cut/flush) and/or both pieces by layer with a tower; then reprint. Ask also: peg fit,
+   site had no stop button: added, Printer card Pause/Resume/Stop). NOT a flush per layer (first guess, wrong): the
+   body's tool changes are nozzle switches (`M620.10 ... L0`, idle nozzle pre-cooled), filament_maps 1 2 1 1 2. Root
+   cause under investigation (Fable agent: temps/extrusion per nozzle, PETG + mapping, per-variant arrays). Colour
+   mixing measured with `toolchange` on `printed/cyndaquil/joined1/auto.3mf` (scratchpad `orient_sweep.py`):
+   joined 115/135 layers with 3+ colours, 242 changes (458 min est.); body alone 0 changes (switches only, 26 min);
+   flame alone 30 changes (88 min). Rotating the joined figure helps little (best: on its side, 367 -> 284 min,
+   still 76/166 layers 3+ colours, taller, more support): for this figure the lever is printing pieces apart. Apart
+   needs refinement (user): how the pieces attach (peg friction fit only now). Ask also: peg fit,
    PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
    at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool
    carries its own profile id (GFL95, GFL03: beambam warns).
