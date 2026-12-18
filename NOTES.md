@@ -473,8 +473,17 @@ exist only on the original Windows machine (ask the user for the files).
    (TODO in `spool_plan`); a better attachment than the friction peg (user). **Print 3 (2026-12-18, live site,
    user's OK "you can start a new print")**: piece 1 of 2 (the body, `Cyndaquil 4.obj_2`), 0.20mm Standard X2D,
    inner wall first, by layer + tower, 3 walls / 15 % (remembered prefs), blue D1 (other inlet) / eyes C2 PETG /
-   khaki C3; 2 h 00, 27.0 g, 112 layers; file checked: 0 unprimed changes, PLA 220 / PETG 255, self_index 1..5. The
-   flame (piece 2) is a separate print: needs the user's OK. Ask: how the body came out (walls, eyes).
+   khaki C3; 2 h 00, 27.0 g, 112 layers; file checked: 0 unprimed changes, PLA 220 / PETG 255, self_index 1..5.
+   **Result (user): "came out looking good"** even with the blue a PLA silk; fine stringing/hairs, easily removed
+   (open: if it recurs, try more retraction or a lower nozzle temperature for silk). **Print 4 = the flame (piece 2,
+   user's OK 2026-12-18)**, same fit, auto pose kept it upright (peg vertical), live site. First slice put the red
+   on red PETG B3 (no red PLA loaded: `spool_plan` keeps another material when no main-material spool is within
+   NEW_SLOT_DELTA_E) sharing layers 35-58 with yellow PLA; not sent. User chose orange PLA A4 ("Prints from" 1 -> A4,
+   sliced again): 98 layers, 19.6 mm, 28 min, 4.9 g, PLA 220 only, red right nozzle / yellow C4 left, tower, 0
+   unprimed; plate checked clear on the camera (`/camera.mjpeg` frame) before Start. Fixed then: the send panel's
+   spool notes / guessed list named filaments the piece never prints (body's PETG eyes, unmatched blue):
+   `printed_filaments` scopes them. Open: a PETG spool chosen for a colour that shares layers with PLA could be a
+   stronger warning (or a question) before slicing, not only a note in the send panel.
    **Print orientation for colours (user, 2026-12-18, with a photo of the figure tipped forward: back and flame up)**:
    measured on the joined export (`toolchange.layer_use` + `plan`, 2 nozzles, scratch `orient_bands.py`), WITHOUT the
    flat base: upright 186 changes / 353 min; tipped forward (about X, flame up) 90 deg 90 / 200, 75 deg 64 / 151,
@@ -487,8 +496,8 @@ exist only on the original Windows machine (ask the user for the files).
    triangles (cached); live site (Pyodide) the "Checking printability" pass with it took 20 s; beambam's slice of the
    turned joined figure: 147 layers, 29.4 mm, 0 unprimed, 3 h 40, 52.8 g. A turn must leave no empty height
    (`GAP_STEP`) and lift no piece off the bed (`_pieces`: touching shells grouped). Untested in a real print: magnet pockets
-   print as horizontal holes when tipped (round may come out slightly oval at the top). Ask also: peg fit,
-   PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
+   print as horizontal holes when tipped (round may come out slightly oval at the top). Ask also: peg fit (after
+   print 4), PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
    at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool
    carries its own profile id (GFL95, GFL03: beambam warns).
 20. User's call: Cloudflare "Always Use HTTPS" (dashboard → pokefit.party → SSL/TLS → Edge Certificates). Off now: an

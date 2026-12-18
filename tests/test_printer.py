@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 import trimesh
 
-from pokefit.pipeline import BUNDLED_REFERENCE, Params, _print_slots, analyse, open_session, print_ams_slots
+from pokefit.pipeline import (BUNDLED_REFERENCE, Params, _print_slots, analyse, open_session, print_ams_slots,
+                              printed_filaments)
 from pokefit.printer import (CameraProxy, PrinterError, ams_slots, beambam_command, print_file_check,
                              print_file_summary,
                              print_progress, read_state, send_print, track_switch)
@@ -302,6 +303,19 @@ def test_spool_plan_keeps_one_material(tmp_path: Path) -> None:
     assert any(n.startswith("Mixed materials (PETG + PLA)") for n in plan.notes)
     ps = sess.print_settings(p, False)
     assert ps is not None and ps[0]["filament_type"] == ["PETG", "PLA", "PLA"]
+    # A print that uses only the PLA filaments (a piece printed apart) is not warned about the PETG one, and a
+    # guessed slot it never prints is not listed; the spools are the same.
+    scoped = sess.spool_plan(p, used={2, 3})
+    assert scoped is not None and [a.label for a in scoped.spools] == ["A3", "A2", "A1"]
+    assert not any(n.startswith("Mixed materials") for n in scoped.notes)
+    black = sess.ams[2]
+    sess.ams = sess.ams[:2]                                  # no black spool at all: filament 1 is guessed
+    full, part = sess.spool_plan(p), sess.spool_plan(p, used={2, 3})
+    assert full is not None and full.guessed == [1] and part is not None and part.guessed == []
+    sess.ams = [*sess.ams, black]
+    # The figure's own print uses all three.
+    rep, final = analyse(sess, p)
+    assert printed_filaments(sess, p, final, float(rep.fit["scale"])) == {1, 2, 3}
     # The user's own choice is kept as it is, even another material than a close spool of the main one.
     sess.ams.append(AmsSlot(3, "A4", "#282828", "PLA", "", None, "GFL99"))
     p.filament_map = {"1": 3}

@@ -305,7 +305,9 @@ The site's print flow against a beambam daemon (no browser tool needed): serve `
 `beambam daemon --http 127.0.0.1:8765 --cors-origin http://127.0.0.1:8770`, open the page in Chrome on the phone and
 drive it over DevTools (`adb forward tcp:9222 localabstract:chrome_devtools_remote`, then `Runtime.evaluate` on the
 page's websocket). Android freezes a backgrounded browser's renderer: `cmd activity unfreeze --sticky <pid>`. Never
-press Start print without the user's OK.
+press Start print without the user's OK. Before Start print, check the plate is clear: one JPEG from the daemon's
+`GET /camera.mjpeg` (read until the first `FFD8`..`FFD9`), and the print file itself (per-filament type and
+`M104` temperatures, `slicer.unprimed_changes` = 0): the send panel's spool rows show what the slice assumed.
 
 ## Where things stand
 

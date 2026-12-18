@@ -17,6 +17,7 @@ import sys
 import time
 import uuid
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -1019,7 +1020,7 @@ class Session:
     # A/C 10001E03, B/D 11001E03 on the user's X2D). Two filaments on one inlet cannot both stay loaded: every
     # nozzle switch between them was a full unload + reload (~55 s, the failed Cyndaquil, NOTES 31) where D1 held
     # the same blue on the other inlet. Needs `AmsSlot` to carry the inlet, and a print to confirm both stay loaded.
-    def spool_plan(self, params: Params) -> SpoolPlan | None:
+    def spool_plan(self, params: Params, used: Collection[int] | None = None) -> SpoolPlan | None:
         """The AMS tray (0..15) every figure filament prints from, once the printer was read (None before, or with
         no AMS tray loaded). ONE decision for both the slice and the send: the profile a filament is sliced with is
         its tray's (`print_settings`), so a filament can never be sliced as one material and fed another.
@@ -1030,6 +1031,10 @@ class Session:
           (NEW_SLOT_DELTA_E) is taken instead: PETG and PLA bond poorly, and mixing them puts both temperatures
           and both beds on one print. When none is close the other material stays, with a note.
         - No spool close at all: the nearest of the main material (or any) is guessed and listed in `guessed`.
+
+        `used`: the filaments (1-based) the print file prints (`printed_filaments`; a piece printed apart uses only
+        some). Notes and `guessed` then name only those: the flame of a Cyndaquil printed apart was warned about the
+        body's PETG eyes and its unmatched blue. Every filament still gets a spool (the file lists them all).
         """
         if not self.ams:
             return None
@@ -1044,6 +1049,7 @@ class Session:
         loaded = Counter(t.type for t in trays)
         kinds = Counter(a.type for a in matched if a is not None and 0 <= a.slot <= 15)
         main = max(loaded, key=lambda m: (loaded[m], kinds.get(m, 0)))
+        prints = set(range(1, len(matched) + 1)) if used is None else set(used)
         spools: list[AmsSlot] = []
         guessed: list[int] = []
         notes: list[str] = []
@@ -1053,18 +1059,21 @@ class Session:
             same = [t for t in trays if t.type == main]
             if a is None or not 0 <= a.slot <= 15:
                 a = min(same or trays, key=lambda t: delta_e(col, t.colour))
-                guessed.append(k)
+                if k in prints:
+                    guessed.append(k)
             elif a.type != main and k not in manual:
                 close = [t for t in same if delta_e(col, t.colour) <= NEW_SLOT_DELTA_E]
                 if close:
                     alt = min(close, key=lambda t: delta_e(col, t.colour))
-                    notes.append(f"Filament {k} prints from {alt.label} ({alt.type}) rather than {a.label} "
-                                 f"({a.type}, a closer colour): one material for the whole figure.")
+                    if k in prints:
+                        notes.append(f"Filament {k} prints from {alt.label} ({alt.type}) rather than {a.label} "
+                                     f"({a.type}, a closer colour): one material for the whole figure.")
                     a = alt
             spools.append(a)
-        mixed = sorted({a.type for a in spools})
+        mixed = sorted({a.type for k, a in enumerate(spools, 1) if k in prints})
         if len(mixed) > 1:
-            which = ", ".join(f"{k} ({a.type} {a.label})" for k, a in enumerate(spools, 1) if a.type != main)
+            which = ", ".join(f"{k} ({a.type} {a.label})" for k, a in enumerate(spools, 1)
+                              if a.type != main and k in prints)
             notes.append(f"Mixed materials ({' + '.join(mixed)}): filament {which} differs from the rest ({main}). "
                          "They bond poorly, and the bed heats for the hottest one.")
         return SpoolPlan(spools, guessed, notes)
@@ -3084,8 +3093,9 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     chosen = out["auto"] if needs else out["off"]
     out["print_file"] = chosen.get("print_file") or None
     # The AMS slot each filament of the print file is sliced for (send-to-printer passes them on).
-    out["ams_slots"], out["ams_guessed"] = _print_slots(session, params)
-    out["ams_notes"] = _spool_notes(session, params)
+    used = printed_filaments(session, params, final, scale)
+    out["ams_slots"], out["ams_guessed"] = _print_slots(session, params, used)
+    out["ams_notes"] = _spool_notes(session, params, used)
     if apart:
         out["x10"] = SliceResult(False, error="a figure printed apart is sliced one piece at a time (no plate of 10)",
                                  copies=10).to_dict()
@@ -3102,22 +3112,33 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     return out
 
 
-def _print_slots(session: Session, params: Params) -> tuple[list[int] | None, list[int]]:
+def _print_slots(session: Session, params: Params, used: Collection[int] | None = None
+                 ) -> tuple[list[int] | None, list[int]]:
     """(the AMS slot each filament of the print file prints from, the filaments (1-based) whose slot is a guess),
     once the printer's AMS was read; (None, []) before. `Session.spool_plan` decides both this and the profile each
     filament is sliced with, so they cannot disagree. A filament no loaded spool is close to (often one the figure
     never prints: the Mew file lists red and gold it does not use) gets the nearest spool of the figure's main
-    material; the panel says which were guessed, and beambam's plan checks them."""
-    plan = session.spool_plan(params)
+    material; the panel says which were guessed (of those `used`: `printed_filaments`), and beambam's plan checks
+    them."""
+    plan = session.spool_plan(params, used)
     if plan is None:
         return None, []
     return [a.slot for a in plan.spools], plan.guessed
 
 
-def _spool_notes(session: Session, params: Params) -> list[str]:
-    """`SpoolPlan.notes`: material swaps and mixes to show before Start print."""
-    plan = session.spool_plan(params)
+def _spool_notes(session: Session, params: Params, used: Collection[int] | None = None) -> list[str]:
+    """`SpoolPlan.notes`: material swaps and mixes to show before Start print, for the filaments `used`."""
+    plan = session.spool_plan(params, used)
     return plan.notes if plan else []
+
+
+def printed_filaments(session: Session, params: Params, final: list[Part], scale: float) -> set[int]:
+    """The filaments (1-based) the print file prints: the figure's, or the piece's printed apart (`apart_piece`),
+    as `_write_print` writes them (cored: `_print_parts`)."""
+    piece = apart_piece(session, params, final, scale)
+    written, ext = _print_parts(session, params, piece[1] if piece is not None else final)
+    _, states = tc.colour_soup(written, ext)
+    return {int(s) for s in np.unique(states)}
 
 
 def print_ams_slots(session: Session, params: Params) -> list[int] | None:
@@ -3136,8 +3157,9 @@ def print_project(session: Session, params: Params, out_dir: str | Path) -> dict
     out.mkdir(parents=True, exist_ok=True)
     f = _write_print(session, params, final, float(rep.fit["scale"]), out / f"{export_stem(session, params)}.3mf",
                      _slice_settings(session, params, True))
-    slots, guessed = _print_slots(session, params)
-    return {"file": f, "ams_slots": slots, "ams_guessed": guessed, "ams_notes": _spool_notes(session, params)}
+    used = printed_filaments(session, params, final, float(rep.fit["scale"]))
+    slots, guessed = _print_slots(session, params, used)
+    return {"file": f, "ams_slots": slots, "ams_guessed": guessed, "ams_notes": _spool_notes(session, params, used)}
 
 
 def _print_parts(session: Session, params: Params, final: list[Part]) -> tuple[list[Part], int]:
