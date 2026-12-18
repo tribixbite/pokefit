@@ -483,8 +483,10 @@ exist only on the original Windows machine (ask the user for the files).
    every layer. Fixed: the base takes the filament of the feet it lies under (`conform.footing_filament`). Built
    (user: "Yes", automatic with a manual override): `printpose.py`, Print settings "Lies on the bed". Bambu slice of
    the joined Cyndaquil, 2 magnets, supports where needed: upright 108 layers 6 h 45, 93.8 g, 284 tool-change blocks;
-   auto (forward 60) 147 layers 4 h 27, 63.0 g, 203; both 0 unprimed. Auto scoring ~5 s natively on 470k
-   triangles (cached; slower in Pyodide: TODO measure on the live site). Untested in a real print: magnet pockets
+   auto (forward 60) 147 layers 4 h 27, 63.0 g, 203; both 0 unprimed. Auto scoring ~8 s natively on 470k
+   triangles (cached); live site (Pyodide) the "Checking printability" pass with it took 20 s; beambam's slice of the
+   turned joined figure: 147 layers, 29.4 mm, 0 unprimed, 3 h 40, 52.8 g. A turn must leave no empty height
+   (`GAP_STEP`) and lift no piece off the bed (`_pieces`: touching shells grouped). Untested in a real print: magnet pockets
    print as horizontal holes when tipped (round may come out slightly oval at the top). Ask also: peg fit,
    PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
    at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool

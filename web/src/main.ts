@@ -754,8 +754,9 @@ function poseLine(pose: PrintPose | undefined): string {
   if (!pose) return "";
   const turned = pose.turn[0] !== 0 || pose.turn[1] !== 0;
   if (!turned) return pose.auto ? " Printed upright: turning it would not save time." : "";
+  // Changes only: the pose's minutes also count the taller print's extra layers, so they are not the "+…" above.
   return ` Printed ${poseText(pose.turn)}${pose.auto ? " (automatic)" : ""}: upright it would be ` +
-    `${pose.upright_changes} changes (+${formatDuration(pose.upright_minutes * 60)}), ` +
+    `${pose.upright_changes} filament changes, ` +
     `${Math.round(pose.upright_support_mm2)} vs ${Math.round(pose.support_mm2)} mm² over the support angle, ` +
     `${pose.upright_height_mm.toFixed(0)} vs ${pose.height_mm.toFixed(0)} mm tall. The figure still stands upright in the ball.`;
 }
