@@ -261,6 +261,7 @@ def test_figures_print_with_the_figure_process_by_default(tmp_path: Path) -> Non
     st = export_settings(s, Params())
     assert st is not None and st["print_settings_id"] == "0.20mm Standard @BBL X2D"
     assert st["layer_height"] == "0.2" and st["outer_wall_line_width"] == "0.42"
+    assert st["wall_sequence"] == "inner wall/outer wall"          # not the shell project's outer wall first
     own = export_settings(s, Params(process="project"))
     assert own is not None and own["layer_height"] == "0.16" and own["print_settings_id"] == "printed_ball_shells"
     cfg = app_config(None, REF, "ref.json")

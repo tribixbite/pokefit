@@ -872,7 +872,8 @@ function renderObjects(rep: Report): void {
   $("pieceRow").hidden = pieces.length < 2;
   const ps = $<HTMLSelectElement>("pieceSelect");
   ps.replaceChildren(...pieces.map((name, i) =>
-    h("option", { value: String(i), textContent: `${i + 1} of ${pieces.length}: ${name}` })));
+    h("option", { value: String(i),
+      textContent: `${i + 1} of ${pieces.length}: ${name} (${i === 0 ? "has the socket" : "stands on its peg"})` })));
   ps.value = String(Math.min(rep.params.print_piece ?? 0, Math.max(pieces.length - 1, 0)));
   $("joinText").textContent = joins.length
     ? `Join ${joins.map((j) => j.name).join(", ")} (peg into its ${j0Size(joins[0].size)} socket): one piece to print`

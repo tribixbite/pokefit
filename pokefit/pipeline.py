@@ -1849,6 +1849,9 @@ def toolchange_info(session: Session, params: Params, final: list[Part], scale: 
     if len(colours) < 2 or scale <= 0:
         return {}
     obj = session.obj(params)
+    piece = apart_piece(session, params, final, scale)
+    if piece is not None:               # printed apart: what THIS print's layers mix (`print_piece`)
+        final = piece[1]
     info = _tc_estimate(final, session.extruder(params), colours, st, params.nozzles)
     rows = colour_rows(session, params, scale)
     if rows:

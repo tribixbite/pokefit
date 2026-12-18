@@ -23,6 +23,7 @@
    "200"
   ],
   "brim_object_gap": "0.1",
+  "brim_type": "auto_brim",
   "brim_width": "5",
   "circle_compensation_manual_offset": "0",
   "compatible_printers_condition": "",
@@ -494,6 +495,7 @@
   "wall_generator": "classic",
   "wall_infill_order": "inner wall/outer wall/infill",
   "wall_loops": "2",
+  "wall_sequence": "inner wall/outer wall",
   "wipe_tower_no_sparse_layers": "0",
   "xy_contour_compensation": "0",
   "xy_hole_compensation": "0",

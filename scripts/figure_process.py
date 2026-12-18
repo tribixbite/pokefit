@@ -18,6 +18,9 @@ from pokefit.presets import Preset, default_system_profiles, resolve  # noqa: E4
 
 NAME = "0.20mm Standard @BBL X2D"
 OUT = Path(__file__).resolve().parents[1] / "pokefit" / "profiles" / "x2d_figure_process.json"
+# Bambu Studio's built-in defaults (PrintConfig.cpp) for keys the system chain leaves unset: without them a
+# reference project's own value stays (the ball-shell project prints the outer wall first, no brim).
+BAMBU_DEFAULTS = {"wall_sequence": "inner wall/outer wall", "brim_type": "auto_brim"}
 # Keys that describe the preset file, not a print setting.
 DROP = {"name", "inherits", "from", "setting_id", "instantiation", "type", "filament_id", "version", "is_custom_defined",
         "print_settings_id"}
@@ -33,6 +36,7 @@ def main() -> None:
     values, exact = resolve(Preset("process", NAME, data, "system"), system)
     if not exact:
         raise SystemExit(f"{NAME}: part of its inherits chain is missing")
+    values = {**BAMBU_DEFAULTS, **values}
     printers = values.get("compatible_printers") or []
     out = {"name": NAME, "printer_model": "Bambu Lab X2D", "compatible_printers": printers,
            "values": {k: v for k, v in sorted(values.items()) if k not in DROP and k != "compatible_printers"}}
