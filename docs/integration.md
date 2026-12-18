@@ -57,6 +57,9 @@ Measured with the Bambu CLI on the user's X2D project (PETG, 0.16 mm, prime towe
   (TODO: re-measure). Exports leave the project's value alone; a print project made after reading the
   printer records the printer's switch (`pipeline._slice_settings`), and beambam's slicer passes it on. Without a switch each unit feeds one nozzle; pokefit shows (R)/(L) per spool
   but does not yet constrain the planner (`printer.py` TODO).
+- The switch has two inlets (units A/C on one, B/D on the other here; `AmsSlot.inlet`) and only one filament per
+  inlet stays loaded: a two-colour print needs its spools on different inlets or every nozzle switch is an
+  unload + reload. The send panel asks how to print such a file, with a time for each way (`pipeline.inlet_advice`).
 
 ## Control path: CLI or daemon (2026-11-25)
 

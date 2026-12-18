@@ -62,6 +62,7 @@ class AmsSlot:
     name: str          # brand / sub-brand if the printer knows it
     extruder: int | None = None   # nozzle the unit feeds (firmware id: 0 right, 1 left); None = either / unknown
     filament_id: str = ""         # Bambu filament id of the spool (tray_info_idx, e.g. GFL99 = Generic PLA)
+    inlet: int | None = None      # Filament Track Switch inlet the unit feeds (0/1); None without a switch
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -222,6 +223,20 @@ def _unit_extruder(info: Any) -> int | None:
     return nib if nib in (0, 1) else None
 
 
+def _unit_inlet(info: Any) -> int | None:
+    """The Filament Track Switch inlet an AMS unit feeds, from its `info` hex word (bits 24-27), for a unit routed by
+    the switch (bits 8-11 = 0xE); None otherwise. On the user's X2D units A and C read 10001E03 (inlet 0), B and D
+    11001E03 (inlet 1); the switch's report agreed (`device.fila_switch.in` = [515, -1]: C4 parked on inlet 0)."""
+    try:
+        word = int(str(info), 16)
+    except ValueError:
+        return None
+    if (word >> 8) & 0xF != 0xE:
+        return None
+    nib = (word >> 24) & 0xF
+    return nib if nib in (0, 1) else None
+
+
 # TODO: without a switch, pass each colour's allowed nozzle (its matched slot's `extruder`) to
 # `toolchange.plan(allowed=...)`; needs the firmware-id -> Bambu `filament_map` (1-based) side mapping verified.
 # Build plate markers confirmed against a known plate -> Bambu Studio's `curr_bed_type`. No public table exists, so
@@ -254,7 +269,7 @@ def ams_slots(state: dict[str, Any]) -> list[AmsSlot]:
     out: list[AmsSlot] = []
     for unit in sorted(((pr.get("ams") or {}).get("ams") or []), key=lambda u: int(u.get("id", 0))):
         u = int(unit.get("id", 0))
-        ext = _unit_extruder(unit.get("info"))
+        ext, inlet = _unit_extruder(unit.get("info")), _unit_inlet(unit.get("info"))
         for tray in sorted(unit.get("tray") or [], key=lambda t: int(t.get("id", 0))):
             colour = _colour(tray.get("tray_color"))
             if not colour or not tray.get("tray_type") or int(tray.get("state", 11) or 0) == 0:
@@ -266,7 +281,7 @@ def ams_slots(state: dict[str, Any]) -> list[AmsSlot]:
             slot, label = (u, f"HT{u - HT_UNIT + 1}") if ht else (u * 4 + t, f"{chr(ord('A') + u)}{t + 1}")
             out.append(AmsSlot(slot, label, colour, str(tray.get("tray_type")),
                                str(tray.get("tray_sub_brands") or tray.get("tray_id_name") or ""), ext,
-                               str(tray.get("tray_info_idx") or "")))
+                               str(tray.get("tray_info_idx") or ""), inlet))
     ext = pr.get("vt_tray")
     for tray in ext if isinstance(ext, list) else [ext] if isinstance(ext, dict) else []:
         colour = _colour(tray.get("tray_color"))

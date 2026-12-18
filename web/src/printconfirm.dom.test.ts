@@ -351,3 +351,87 @@ describe("poll loop and orphaned panels in a DOM", () => {
     p.stop();
   });
 });
+
+describe("track-switch inlets in a DOM", () => {
+  const advice = {
+    reloads: 29, seconds: 1100, shared: ["A4", "C4"],
+    options: [
+      { kind: "keep", title: "Print as it is", detail: "29 reloads", seconds: 1100, reloads: 29, slots: null, nozzles: null, moves: [] },
+      { kind: "spools", title: "Use other loaded spools", detail: "filament 2 from B1 rather than C4", seconds: 540,
+        reloads: 0, slots: [4, 7], nozzles: null, moves: [] },
+      { kind: "move", title: "Move a spool to the other inlet", detail: "move C4", seconds: 540, reloads: 0,
+        slots: [4, 13], nozzles: [1, 2], moves: [{ filament: 2, spool: "C4", colour: "#F4EE2A", to: "D2", swap_with: null }] },
+    ],
+  };
+  const button = (box: HTMLElement, text: string) =>
+    [...box.querySelectorAll(".pc-inlets button")].find((b) => b.textContent === text) as HTMLButtonElement;
+
+  test("Start print waits for an answer; each way shows its print time; Print as it is lets it start", async () => {
+    const asked: [number[], number[]][] = [];
+    const p = await open({ inlets: async (s: number[], n: number[]) => { asked.push([s, n]); return advice; },
+      seconds: () => 3600 });
+    await tick(5);
+    expect(asked).toEqual([[[4, 7], [1, 2]]]);
+    expect(panelText(p.box)).toContain("A4 and C4 come in through the same track-switch inlet");
+    expect(panelText(p.box)).toContain("≈ 1h 00m (same time)");
+    expect(panelText(p.box)).toContain("≈ 51 min (−9 min)");
+    expect(startButton(p.box).disabled).toBe(true);
+    button(p.box, "Print as it is").click();
+    await tick(5);
+    expect(startButton(p.box).disabled).toBe(false);
+    expect(asked.length).toBe(1);                              // asked once per trays + nozzles
+  });
+
+  test("Use other loaded spools: the panel prints from them and tells the page, without slicing again", async () => {
+    const used: number[][] = [];
+    const planned: (number[] | null)[] = [];
+    let reslices = 0;
+    const current = plan("left", "right");
+    const p = await open({
+      inlets: async (s: number[]) => (s[0] === 4 && s[1] === 7 && planned.length > 1 ? { reloads: 0 } : advice),
+      useSpools: (s: number[]) => used.push(s),
+      plan: async (s: number[] | null) => { planned.push(s); return current; },
+      renozzle: async () => { reslices++; return ["x"]; },
+    });
+    await tick(5);
+    button(p.box, "Use this").click();
+    await tick(5);
+    expect(used).toEqual([[4, 7]]);
+    expect(planned.at(-1)).toEqual([4, 7]);
+    expect(reslices).toBe(0);
+  });
+
+  test("Move a spool: steps, then Done checks the spools before using them and slicing for the nozzles", async () => {
+    let now: AmsSlot[] = [...trays];
+    const reslices: (number[] | null)[] = [];
+    const planned: (number[] | null)[] = [];
+    const p = await open({
+      inlets: async () => advice,
+      trays: async () => now,
+      plan: async (s: number[] | null) => { planned.push(s); return plan("left", "right"); },
+      renozzle: async (n: number[] | null) => { reslices.push(n); return ["file C"]; },
+    });
+    await tick(5);
+    button(p.box, "Show me what to move").click();
+    await tick(5);
+    expect(panelText(p.box)).toContain("Take the spool out of C4 and put it in D2");
+    button(p.box, "Done: check the spools").click();
+    await tick(5);
+    expect(panelText(p.box)).toContain("Not there yet");
+    expect(reslices).toEqual([]);
+    now = [...trays, { slot: 13, label: "D2", type: "PLA", colour: "#F4EE2A", name: "" }];
+    button(p.box, "Done: check the spools").click();
+    await tick(5);
+    // The nozzles the move suits (1 left, 2 right) are the sliced ones: no new slice, the moved spool's tray is used.
+    expect(reslices).toEqual([]);
+    expect(planned.at(-1)).toEqual([4, 13]);
+    expect(panelText(p.box)).not.toContain("Not there yet");
+  });
+
+  test("an inlet check that fails says so and does not block Start print", async () => {
+    const p = await open({ inlets: async () => { throw new Error("engine busy"); } });
+    await tick(5);
+    expect(panelText(p.box)).toContain("Could not check the track-switch inlets: engine busy");
+    expect(startButton(p.box).disabled).toBe(false);
+  });
+});

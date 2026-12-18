@@ -13,12 +13,19 @@
  * (`renozzle`) and the header, time and spool check follow the new print file. With a Filament Track Switch any
  * spool reaches either nozzle; without one beambam's check refuses a spool that cannot reach its filament's nozzle.
  *
+ * Filament Track Switch inlets: the X2D keeps ONE filament per inlet (units A/C on one, B/D on the other), so two
+ * filaments on one inlet but different nozzles unload and reload at every nozzle switch. When the print as planned
+ * does that, the panel says so and asks how to print it (`inletPanel`): as it is, other loaded spools, other nozzles,
+ * or a spool moved by hand, each with its estimated print time (`ConfirmSource.inlets`). Start print waits for the
+ * answer; nothing is changed without it.
+ *
  * Back-end neutral: `ConfirmSource` is the local server (`/api/printer/*`) or the beambam daemon the site
  * is connected to (main.ts builds both).
  */
 import { textOn } from "./colour";
+import { formatDuration } from "./geometry";
 import { closeSlotPicker, slotPicker, type SlotChoice } from "./slotpicker";
-import type { AmsSlot, PrintMapping } from "./types";
+import type { AmsSlot, InletAdvice, InletOption, PrintMapping } from "./types";
 
 export interface ConfirmSource {
   /** beambam's plan with `slots` (one tray per filament, file order), or its own choice for null. */
@@ -50,6 +57,39 @@ export interface ConfirmSource {
   /** Why this beambam cannot sign a print start itself (so Bambu Connect is the way): a short reason, shown as a
    *  note above the Bambu Connect button. Absent when it can sign, or does not say. */
   signingNote?: string;
+  /** Track-switch inlets shared across the nozzles for these trays (file order) and sliced nozzles (1 left, 2 right),
+   *  with the ways round them (`pipeline.inlet_advice`). Absent: not checked here. */
+  inlets?(slots: number[], nozzles: number[]): Promise<InletAdvice>;
+  /** The current print file's time (s), for the time of each way; null when unknown. */
+  seconds?(): number | null;
+  /** The user chose these trays (file order) in the panel: later slices of this figure should print from them. */
+  useSpools?(slots: number[]): void;
+}
+
+/** Every filament's sliced nozzle (index 0 = filament 1) as plan `m` names it; unlisted and "both" = 1. */
+export function slicedNozzles(m: PrintMapping, n: number): number[] {
+  const out = new Array<number>(Math.max(n, ...m.filaments.map((f) => f.filament))).fill(1);
+  for (const f of m.filaments) out[f.filament - 1] = nozzleNumber(f.nozzle) ?? 1;
+  return out;
+}
+
+/** "≈ 1 h 05 min (−12 min)": an inlet option's print time from the sliced time, or only its difference. */
+export function inletTime(opt: InletOption, advice: InletAdvice, sliced: number | null,
+  fmt: (s: number) => string): string {
+  const diff = opt.seconds - (advice.seconds ?? opt.seconds);
+  const delta = Math.round(diff / 60);
+  const d = delta === 0 ? "same time" : `${delta < 0 ? "−" : "+"}${fmt(Math.abs(delta) * 60)}`;
+  return sliced != null && sliced > 0 ? `≈ ${fmt(Math.max(60, sliced + diff))} (${d})` : d;
+}
+
+/** A move option is done when every destination tray holds the moved spool's colour (and material reading). */
+export function movesDone(opt: InletOption, trays: AmsSlot[]): string[] {
+  const missing: string[] = [];
+  for (const m of opt.moves) {
+    const t = trays.find((x) => x.label === m.to);
+    if (!t || t.colour.toUpperCase().slice(0, 7) !== m.colour.toUpperCase().slice(0, 7)) missing.push(`${m.spool} → ${m.to}`);
+  }
+  return missing;
 }
 
 /** The nozzle number (1 = left, 2 = right) beambam's plan names, or null ("-": one nozzle; "both": either). */
@@ -229,6 +269,15 @@ export function openPrintConfirm(box: HTMLElement, src: ConfirmSource, initial: 
   const head = el("div", "pc-head");
   head.append(...header.map((x) => (typeof x === "string" ? el("div", "", x) : x)));
   const nozzleInfo = el("div", "pc-nozzles");
+  const inletBox = el("div", "pc-inlets");
+  inletBox.setAttribute("aria-live", "polite");
+  /** The inlet question: its key (trays + nozzles asked about), the answer, and the user's choice for that key. */
+  let inletKey = "";
+  let inletAdvice: InletAdvice | null = null;
+  let inletAsking = false;
+  let inletKept = "";                    // the key the user chose "Print as it is" for
+  let inletMove: InletOption | null = null;   // a move the user is doing by hand
+  let inletMsg = "";
   const sync = el("div", "muted pc-sync");
   sync.setAttribute("aria-live", "polite");
   const rows = el("div", "pc-rows");
@@ -240,7 +289,7 @@ export function openPrintConfirm(box: HTMLElement, src: ConfirmSource, initial: 
   status.setAttribute("aria-live", "polite");
   const buttons = el("div", "row");
   buttons.append(startBtn, cancelBtn);
-  panel.append(head, nozzleInfo, sync, rows, check,
+  panel.append(head, nozzleInfo, inletBox, sync, rows, check,
     el("div", "muted", "Check the plate is clean and the spools are right: this starts the printer."), buttons, status);
   appendConnect(panel, src);
   box.replaceChildren(panel);
@@ -306,8 +355,158 @@ export function openPrintConfirm(box: HTMLElement, src: ConfirmSource, initial: 
         : "Spool check (beambam): every spool matches.";
     check.replaceChildren(el("div", "", verdict), ...printWarnings(m).map((w) => el("div", "warn-text", `⚠ ${w}`)),
       ...m.notes.map((n) => el("div", "muted", n)));
-    startBtn.disabled = starting || reslicing || pending > 0 || m.errors.length > 0 || !slotsFromPlan(m, slots);
+    startBtn.disabled = starting || reslicing || pending > 0 || m.errors.length > 0 || !slotsFromPlan(m, slots) ||
+      inletBlocks();
+    if (inletBlocks() && !m.errors.length) {
+      check.append(el("div", "warn-text", inletAsking ? "Checking the track-switch inlets…"
+        : "⚠ Choose how to print it in the track-switch box above, then Start print."));
+    }
     showNozzleInfo();
+    showInlets();
+    void askInlets(m);
+  };
+
+  /** Start print waits while the inlet question is open: asked and not answered, or reloads the user did not accept. */
+  const inletBlocks = (): boolean => {
+    if (!src.inlets) return false;
+    if (inletAsking) return true;
+    return !!inletAdvice?.reloads && inletKept !== inletKey;
+  };
+
+  /** Ask the engine about plan `m`'s trays and sliced nozzles, once per (trays, nozzles). */
+  const askInlets = async (m: PrintMapping): Promise<void> => {
+    const ask = src.inlets;
+    const s = slotsFromPlan(m, slots ?? initial);
+    if (!ask || !s || reslicing || starting) return;
+    const nz = slicedNozzles(m, s.length);
+    const key = `${s.join(",")}|${nz.join(",")}`;
+    if (key === inletKey) return;
+    inletKey = key;
+    inletAdvice = null;
+    inletAsking = true;
+    inletMsg = "";
+    render();
+    try {
+      const adv = await ask(s, nz);
+      if (inert() || key !== inletKey) return;
+      inletAdvice = adv;
+    } catch (e) {
+      if (inert() || key !== inletKey) return;
+      inletAdvice = null;
+      inletMsg = `Could not check the track-switch inlets: ${(e as Error).message}`;
+    }
+    inletAsking = false;
+    render();
+  };
+
+  /** The track-switch box: what happens, and the ways to print it, each with its time and a button. */
+  const showInlets = (): void => {
+    const adv = inletAdvice;
+    if (inletMsg && !adv) {
+      inletBox.replaceChildren(el("div", "muted", inletMsg));
+      return;
+    }
+    if (!adv?.reloads || !adv.options?.length) {
+      inletBox.replaceChildren();
+      return;
+    }
+    const sliced = src.seconds?.() ?? null;
+    const shared = adv.shared ?? [];
+    const intro = el("div", "warn-text", `⚠ ${shared.join(" and ")} come in through the same track-switch inlet. The ` +
+      `printer keeps one filament per inlet, so each switch between the nozzles unloads one and feeds the other: ` +
+      `about ${adv.reloads} reloads. How do you want to print it?`);
+    const list = el("div", "pc-inlet-options");
+    list.setAttribute("role", "list");
+    for (const opt of adv.options) {
+      const card = el("div", `pc-inlet-option${opt.kind === "keep" && inletKept === inletKey ? " chosen" : ""}`);
+      card.setAttribute("role", "listitem");
+      const top = el("div", "pc-inlet-top");
+      top.append(el("strong", "", opt.title), el("span", "pc-inlet-time", inletTime(opt, adv, sliced, formatDuration)));
+      card.append(top, el("div", "muted", opt.detail));
+      if (opt.kind === "move" && inletMove) {
+        const steps = el("ol", "pc-inlet-steps");
+        for (const mv of opt.moves) {
+          const li = el("li");
+          li.append(swatch(mv.colour), el("span", "", ` Take the spool out of ${mv.spool} and put it in ${mv.to}` +
+            (mv.swap_with ? `; put the spool from ${mv.to} into ${mv.spool}.` : ".")));
+          steps.append(li);
+        }
+        const done = el("button", "btn small primary", "Done: check the spools");
+        done.type = "button";
+        done.disabled = reslicing || starting;
+        done.addEventListener("click", () => void finishMove(opt));
+        const back = el("button", "btn small", "Back");
+        back.type = "button";
+        back.addEventListener("click", () => { inletMove = null; inletMsg = ""; render(); });
+        const row = el("div", "row");
+        row.append(done, back);
+        card.append(steps, row);
+        if (inletMsg) card.append(el("div", "warn-text", inletMsg));
+      } else {
+        const btn = el("button", `btn small${opt.kind === "keep" ? "" : " primary"}`,
+          opt.kind === "keep" ? (inletKept === inletKey ? "Chosen" : "Print as it is")
+            : opt.kind === "move" ? "Show me what to move" : opt.nozzles ? "Use this (slices again)" : "Use this");
+        btn.type = "button";
+        btn.disabled = reslicing || starting || (opt.kind === "keep" && inletKept === inletKey);
+        btn.addEventListener("click", () => void chooseInlet(opt));
+        card.append(btn);
+      }
+      list.append(card);
+    }
+    inletBox.replaceChildren(intro, list);
+  };
+
+  /** Apply the way the user picked: nothing changes on the printer until Start print. */
+  const chooseInlet = async (opt: InletOption): Promise<void> => {
+    if (reslicing || starting) return;
+    inletMsg = "";
+    if (opt.kind === "keep") {
+      inletKept = inletKey;
+      render();
+      return;
+    }
+    if (opt.kind === "move") {
+      inletMove = opt;
+      render();
+      return;
+    }
+    await applyInlet(opt, opt.kind === "spools" ? "the other spools" : "the nozzles that suit the inlets");
+  };
+
+  /** Trays and/or nozzles of an option: new trays are checked with beambam; new nozzles slice again. */
+  const applyInlet = async (opt: InletOption, what: string): Promise<void> => {
+    if (opt.slots) {
+      slots = [...opt.slots];
+      src.useSpools?.(slots);
+    }
+    const nowNozzles = mapping ? slicedNozzles(mapping, opt.nozzles?.length ?? 0) : null;
+    if (opt.nozzles && (!nowNozzles || opt.nozzles.some((n, i) => n !== (nowNozzles[i] ?? 1)))) {
+      await renozzle(opt.nozzles, what);
+    } else {
+      await replan(`Printing from ${what}: checked with beambam.`);
+    }
+  };
+
+  /** After moving spools by hand: read the spools; when each moved spool is where it should be, use it. */
+  const finishMove = async (opt: InletOption): Promise<void> => {
+    try {
+      trays = await src.trays();
+      traySig = readSig(trays);
+    } catch (e) {
+      inletMsg = `Could not read the printer's spools: ${(e as Error).message}`;
+      render();
+      return;
+    }
+    const missing = movesDone(opt, trays);
+    if (missing.length) {
+      inletMsg = `Not there yet (read at ${clock(new Date())}): ${missing.join(", ")}. The AMS reads a spool a few ` +
+        "seconds after it is loaded.";
+      render();
+      return;
+    }
+    inletMove = null;
+    // The advice was asked for the trays before the move: its option names where the spool is now.
+    await applyInlet(opt, "the moved spool");
   };
 
   /** "Left | Right" for one filament: picking the other nozzle slices the print again. */

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import functools
+import itertools
 import json
 import re
 import sys
@@ -1016,10 +1017,6 @@ class Session:
         ms = match_slots(list(range(1, len(colours) + 1)), colours, [a.colour for a in self.ams], manual)
         return [self.ams[m.target - 1] if not m.new and 1 <= m.target <= len(self.ams) else None for m in ms]
 
-    # TODO: prefer spools on different track-switch inlets for filaments on different nozzles (AMS `info` bits 24-27:
-    # A/C 10001E03, B/D 11001E03 on the user's X2D). Two filaments on one inlet cannot both stay loaded: every
-    # nozzle switch between them was a full unload + reload (~55 s, the failed Cyndaquil, NOTES 31) where D1 held
-    # the same blue on the other inlet. Needs `AmsSlot` to carry the inlet, and a print to confirm both stay loaded.
     def spool_plan(self, params: Params, used: Collection[int] | None = None) -> SpoolPlan | None:
         """The AMS tray (0..15) every figure filament prints from, once the printer was read (None before, or with
         no AMS tray loaded). ONE decision for both the slice and the send: the profile a filament is sliced with is
@@ -1031,6 +1028,9 @@ class Session:
           (NEW_SLOT_DELTA_E) is taken instead: PETG and PLA bond poorly, and mixing them puts both temperatures
           and both beds on one print. When none is close the other material stays, with a note.
         - No spool close at all: the nearest of the main material (or any) is guessed and listed in `guessed`.
+        - Track-switch inlets are NOT considered here: spools sharing an inlet across the nozzles reload at every
+          nozzle switch, and what to do about it (other spools, other nozzles, moving a spool) is asked in the
+          send panel with a time for each way (`inlet_advice`).
 
         `used`: the filaments (1-based) the print file prints (`printed_filaments`; a piece printed apart uses only
         some). Notes and `guessed` then name only those: the flame of a Cyndaquil printed apart was warned about the
@@ -1838,16 +1838,20 @@ def analyse(session: Session, params: Params, recommend: bool = False,
     return rep, final
 
 
-def _tc_estimate(parts: list[Part], object_extruder: int, colours: list[str], settings: dict,
+def _layer_use(parts: list[Part], object_extruder: int, n: int, settings: dict) -> np.ndarray:
+    """Which of the n filaments each layer of these (final-mm, as laid on the bed) parts prints."""
+    lh = float(settings.get("layer_height", 0.2) or 0.2)
+    first = float(settings.get("initial_layer_print_height", lh) or lh)
+    return tc.layer_use(parts, object_extruder, max(1, n), lh, first)
+
+
+def _tc_estimate(use: np.ndarray, colours: list[str], settings: dict,
                  pinned: list[int] | None = None) -> dict[str, Any]:
-    """Colour changes for these (final-mm) parts: the best nozzle split (what Bambu's Auto For Flush
+    """Colour changes for a print's layer use (`_layer_use`): the best nozzle split (what Bambu's Auto For Flush
     finds, within the model's error) and, on a two-nozzle printer, everything on one nozzle. `pinned`: the
     nozzle the user gave each filament (`Params.nozzles`), which the estimate then keeps; filaments past the list
     print on the left, as `print_overrides` writes them for the slice."""
     n = max(1, len(colours))
-    lh = float(settings.get("layer_height", 0.2) or 0.2)
-    first = float(settings.get("initial_layer_print_height", lh) or lh)
-    use = tc.layer_use(parts, object_extruder, n, lh, first)
     nozzles = tc.nozzle_count(settings)
     allowed = None
     if pinned and nozzles >= 2:
@@ -1875,13 +1879,221 @@ def toolchange_info(session: Session, params: Params, final: list[Part], scale: 
     if piece is not None:               # printed apart: what THIS print's layers mix (`print_piece`)
         final = piece[1]
     pose = print_pose(session, params, final)
-    info = _tc_estimate(turned(final, pose.turn), session.extruder(params), colours, st, params.nozzles)
+    use = _layer_use(turned(final, pose.turn), session.extruder(params), len(colours), st)
+    info = _tc_estimate(use, colours, st, params.nozzles)
     info["pose"] = pose.to_dict()
+    inlets = _inlet_summary(session, params, use, st, info["nozzle_of"])
+    if inlets:
+        info["inlets"] = inlets
     rows = colour_rows(session, params, scale)
     if rows:
         info["by_count"] = rows
         info["best_count"] = tc.best_value_count(rows)
     return info
+
+
+INLET_SAVE_S = 60.0     # inlet_advice: another way must save at least this much time to be offered
+
+
+def _inlet_summary(session: Session, params: Params, use: np.ndarray, settings: dict,
+                   nozzle_of: list[int]) -> dict[str, Any] | None:
+    """Before slicing: the reloads the spools pokefit would print from (`spool_plan`) cost on the estimated nozzle
+    split, when a track switch feeds both nozzles and some printed filaments share an inlet across them. None when
+    there are none. The send panel asks what to do (`inlet_advice`); this only says it is coming."""
+    if not session.track_switch or tc.nozzle_count(settings) < 2:
+        return None
+    printed = {int(f) + 1 for f in np.flatnonzero(use.any(axis=0))}
+    plan = session.spool_plan(params, printed)
+    if plan is None or len(plan.spools) < use.shape[1]:
+        return None
+    inlet = [a.inlet for a in plan.spools[:use.shape[1]]]
+    est = tc.simulate(use, nozzle_of, tc.flush_matrix(settings, use.shape[1]), 2, None, inlet)
+    if est.reloads == 0:
+        return None
+    shared = [f"{k} ({plan.spools[k - 1].label})" for k in sorted(printed)
+              if any(j != k and nozzle_of[j - 1] != nozzle_of[k - 1] and inlet[j - 1] == inlet[k - 1]
+                     for j in printed)]
+    return {"reloads": est.reloads, "minutes": round(est.reloads * tc.RELOAD_S / 60), "shared": shared}
+
+
+def inlet_advice(session: Session, params: Params, slots: list[int], nozzles: list[int] | None) -> dict[str, Any]:
+    """What to do when printed filaments share a track-switch inlet across the two nozzles (the X2D keeps one filament
+    per inlet: each nozzle switch between them unloads one and loads the other, `toolchange.simulate`).
+
+    `slots`: the AMS tray (0..15) each filament prints from now (file order, -1 none); `nozzles`: the nozzle the print
+    file put each filament on (1 left, 2 right; None: estimate Bambu's split). Returns {} without a track switch or
+    a printed filament without a loaded spool, {"reloads": 0} when nothing shares an inlet, else
+    {"reloads", "seconds" (colour-change time now), "shared": [labels], "options": [...]}, each option
+    {"kind", "title", "detail", "seconds" (its colour-change time: the print takes the sliced time - seconds + this),
+    "reloads", "slots" (new trays per filament, or None), "nozzles" (pin these, or None = as sliced), "moves"}:
+      - keep: print as it is;
+      - spools: other loaded spools of the same material and still "the same colour" (NEW_SLOT_DELTA_E), on the
+        other inlet, with the sliced nozzles if that clears the reloads, else with the best nozzles for them;
+      - nozzles: the same spools, the nozzle split that suits their inlets (a new slice);
+      - move: when neither reaches the best split's time, the spool(s) to move to a unit on the other inlet (into an
+        empty slot, or swapped with a spool this print does not use), then sliced for that split.
+    Nothing is chosen here: the user picks in the send panel."""
+    if not session.track_switch or not session.ams:
+        return {}
+    st = export_settings(session, params) or {}
+    if tc.nozzle_count(st) < 2:
+        return {}
+    rep_, final = analyse(session, params)
+    scale = float(rep_.fit["scale"])
+    colours = session.colours(params)
+    piece = apart_piece(session, params, final, scale)
+    if piece is not None:
+        final = piece[1]
+    use = _layer_use(turned(final, print_pose(session, params, final).turn), session.extruder(params),
+                     len(colours), st)
+    n = use.shape[1]
+    printed = [f for f in range(n) if use[:, f].any()]
+    trays = {a.slot: a for a in session.ams if 0 <= a.slot <= 15}
+    cur = [trays.get(slots[f]) if f < len(slots) else None for f in range(n)]
+    if len(printed) < 2 or any(cur[f] is None or cur[f].inlet is None for f in printed):   # type: ignore[union-attr]
+        return {}
+    flush = tc.flush_matrix(st, n)
+    layers = tc.layer_lists(use)
+
+    def inlets_of(spools: list[AmsSlot | None]) -> list[int | None]:
+        return [a.inlet if a is not None and f in printed else None for f, a in enumerate(spools)]
+
+    sliced = ([int(nozzles[f]) if f < len(nozzles) and nozzles[f] in (1, 2) else 1 for f in range(n)]
+              if nozzles else tc.plan(use, flush)[0].nozzle_of)
+    now = tc.simulate(use, sliced, flush, 2, layers, inlets_of(cur))
+    if now.reloads == 0:
+        return {"reloads": 0}
+    shared = sorted({cur[f].label for f in printed                                       # type: ignore[union-attr]
+                     for g in printed if g != f and sliced[g] != sliced[f] and cur[g].inlet == cur[f].inlet})  # type: ignore[union-attr]
+    col = [colours[f] if f < len(colours) else "#808080" for f in range(n)]
+    lab = {f: f"filament {f + 1}" for f in range(n)}
+
+    def opt(kind: str, title: str, detail: str, est: tc.Estimate, new_slots: list[int] | None,
+            pin: list[int] | None, moves: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return {"kind": kind, "title": title, "detail": detail, "seconds": round(est.seconds),
+                "reloads": est.reloads, "slots": new_slots, "nozzles": pin, "moves": moves or []}
+
+    options = [opt("keep", "Print as it is",
+                   f"{now.reloads} reloads: {', '.join(shared)} share a track-switch inlet, so each nozzle switch "
+                   "between them unloads one and feeds the other.", now, None, None)]
+    best_s = now.seconds
+
+    # Other loaded spools: per printed filament the closest same-material spool on each other inlet.
+    used_slots = {cur[f].slot for f in printed}                                          # type: ignore[union-attr]
+    alts: dict[int, AmsSlot] = {}
+    for f in printed:
+        here = cur[f]
+        assert here is not None
+        near = [t for t in trays.values() if t.type == here.type and t.inlet is not None and t.inlet != here.inlet
+                and t.slot not in used_slots and delta_e(col[f], t.colour) <= NEW_SLOT_DELTA_E]
+        if near:
+            alts[f] = min(near, key=lambda t: delta_e(col[f], t.colour))
+    flips = sorted(alts, key=lambda f: delta_e(col[f], alts[f].colour) - delta_e(col[f], cur[f].colour))[:6]  # type: ignore[union-attr]
+    found: tuple[float, float, list[int], tc.Estimate, list[int] | None] | None = None
+    for r in range(1, len(flips) + 1):
+        for combo in itertools.combinations(flips, r):
+            if len({alts[f].slot for f in combo}) < len(combo):
+                continue
+            spools = [alts[f] if f in combo else cur[f] for f in range(n)]
+            inl = inlets_of(spools)
+            cost = sum(delta_e(col[f], alts[f].colour) for f in combo)
+            est = tc.simulate(use, sliced, flush, 2, layers, inl)
+            pin: list[int] | None = None
+            if est.reloads:
+                est = tc.plan(use, flush, inlet_of=inl)[0]
+                pin = est.nozzle_of
+            # Fastest by the minute, a new slice counting one minute against it; then the least colour drift.
+            key = (round(est.seconds / INLET_SAVE_S) + (0 if pin is None else 1), cost)
+            if found is None or key < (found[0], found[1]):
+                found = (key[0], cost, list(combo), est, pin)
+    if found is not None and found[3].seconds <= now.seconds - INLET_SAVE_S:
+        _, _, picked, est, pin = found
+        new_slots = [alts[f].slot if f in picked else (slots[f] if f < len(slots) else -1) for f in range(n)]
+        what = "; ".join(f"{lab[f]} from {alts[f].label} rather than {cur[f].label} "              # type: ignore[union-attr]
+                         f"(ΔE {delta_e(col[f], alts[f].colour):.0f})" for f in picked)
+        options.append(opt("spools", "Use other loaded spools",
+                           what + (": then sliced again for the nozzles that suit them." if pin else "."), est,
+                           new_slots, pin))
+        best_s = min(best_s, est.seconds)
+
+    # The same spools on the nozzles that suit their inlets.
+    renoz = tc.plan(use, flush, inlet_of=inlets_of(cur))[0]
+    if renoz.seconds <= now.seconds - INLET_SAVE_S and renoz.nozzle_of != sliced:
+        side = {1: "left", 2: "right"}
+        what = ", ".join(f"{f + 1} {side[renoz.nozzle_of[f]]}" for f in printed)
+        options.append(opt("nozzles", "Change which nozzle prints each colour",
+                           f"Same spools, sliced again with filaments {what}: more filament changes on one nozzle, "
+                           "fewer reloads.", renoz, None, renoz.nozzle_of))
+        best_s = min(best_s, renoz.seconds)
+
+    # Move spools between AMS units: what the best split costs once each nozzle's filaments have an inlet of their own.
+    ideal = tc.plan(use, flush)[0]
+    if best_s > ideal.seconds + INLET_SAVE_S:
+        move = _inlet_moves(cur, printed, ideal.nozzle_of, session.ams, slots)
+        if move is not None:
+            moves, new_slots = move
+            steps = "; ".join(f"move {m['spool']} ({lab[m['filament'] - 1]}) to {m['to']}"
+                              + (f", and {m['swap_with']} into {m['spool']}" if m["swap_with"] else "")
+                              for m in moves)
+            options.append(opt("move", "Move a spool to the other inlet",
+                               f"{steps[0].upper()}{steps[1:]}: units {_inlet_units(session.ams)} share the track-switch "
+                               "inlets. Then each nozzle keeps its colours loaded (sliced again for that split).",
+                               ideal, [new_slots[f] if f < len(new_slots) else -1 for f in range(n)],
+                               ideal.nozzle_of, moves))
+    return {"reloads": now.reloads, "seconds": round(now.seconds), "shared": shared, "options": options}
+
+
+def _inlet_units(ams: list[AmsSlot]) -> str:
+    """'A and C / B and D': the AMS units on each track-switch inlet."""
+    by: dict[int, list[str]] = {}
+    for a in ams:
+        if a.inlet is not None and 0 <= a.slot <= 15 and a.label[0] not in by.setdefault(a.inlet, []):
+            by[a.inlet].append(a.label[0])
+    return " / ".join(" and ".join(sorted(v)) for _, v in sorted(by.items()))
+
+
+def _inlet_moves(cur: list[AmsSlot | None], printed: list[int], nozzle_of: list[int],
+                 ams: list[AmsSlot], slots: list[int]) -> tuple[list[dict[str, Any]], list[int]] | None:
+    """The fewest spools to move so each nozzle's filaments (`nozzle_of`) come in through one inlet of their own:
+    each into an empty slot of a unit on the other inlet, else swapped with a spool this print does not use (the
+    first by label). Of the two ways round (left nozzle on inlet 0 or 1), the one with fewer moves. Returns (moves, trays per filament after) or
+    None when there is nowhere to put one."""
+    unit_inlet: dict[int, int] = {}
+    for a in ams:
+        if a.inlet is not None and 0 <= a.slot <= 15:
+            unit_inlet[a.slot // 4] = a.inlet
+    taken = {a.slot for a in ams if 0 <= a.slot <= 15}
+    used = {cur[f].slot for f in printed}                                                 # type: ignore[union-attr]
+    best: tuple[list[dict[str, Any]], list[int]] | None = None
+    for left_inlet in (0, 1):
+        want = {f: left_inlet if nozzle_of[f] == 1 else 1 - left_inlet for f in printed}
+        go = [f for f in printed if cur[f].inlet != want[f]]                              # type: ignore[union-attr]
+        free = {i: [u * 4 + k for u, ui in sorted(unit_inlet.items()) if ui == i for k in range(4)
+                    if u * 4 + k not in taken] for i in (0, 1)}
+        spare = {i: [a for a in sorted(ams, key=lambda a: a.slot) if 0 <= a.slot <= 15 and a.inlet == i
+                     and a.slot not in used] for i in (0, 1)}
+        moves: list[dict[str, Any]] = []
+        # Filaments that do not move keep the tray the panel had (an unprinted one too: the local server wants one
+        # tray per project filament).
+        new = [slots[f] if f < len(slots) else -1 for f in range(len(cur))]
+        for f in go:
+            src = cur[f]
+            assert src is not None
+            if free[want[f]]:
+                to, partner = free[want[f]].pop(0), None
+            elif spare[want[f]]:
+                other = spare[want[f]].pop(0)
+                to, partner = other.slot, other.label
+            else:
+                break
+            label = f"{chr(ord('A') + to // 4)}{to % 4 + 1}"
+            moves.append({"filament": f + 1, "spool": src.label, "colour": src.colour, "to": label,
+                          "swap_with": partner})
+            new[f] = to
+        else:
+            if best is None or len(moves) < len(best[0]):
+                best = (moves, new)
+    return best
 
 
 def colour_rows(session: Session, params: Params, scale: float) -> list[dict[str, Any]]:

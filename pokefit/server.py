@@ -15,6 +15,7 @@ API (all JSON unless noted):
   POST /api/pick        {session, params, point, normal, mode, angle, radius, stroke?} -> {part, face, path, faces, ...}
   POST /api/paint_prepare {session, params, mode, angle} -> builds tap structures before the first tap
   POST /api/colour_pieces {session, params, filament} -> {pieces: [{part, face, area_mm2, faces}]}
+  POST /api/inlets {session, params, slots, nozzles} -> pipeline.inlet_advice (spools sharing a track-switch inlet)
   POST /api/weak_points {session, params} -> {scale, height_mm, points: [{grade, force_n, width_mm, ... part, face,
                           view_faces}], grades, probe_mm, seconds}
   POST /api/limb        {session, params, point, normal | part, face; angle?} -> {part, face, faces, share, length_mm, joined}
@@ -45,7 +46,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, analyse, app_config, auto_simplify, export, reopened,
-                       input_checks, limb_region, weak_points,
+                       inlet_advice, input_checks, limb_region, weak_points,
                        open_session, pick, pieces_of_colour, prepare_paint, preview_faces, preview_glb, safe_stem,
                        slice_variants, steel_table)
 from .gltf import GLTF_SUFFIXES
@@ -581,6 +582,19 @@ class Handler(BaseHTTPRequestHandler):
         params = _params(body)
         with lock:
             res = weak_points(s, params)
+        self._json(res)
+
+    def post_inlets(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        params = _params(body)
+        try:
+            slots = [int(x) for x in body.get("slots") or []]
+            nozzles = [int(x) for x in body["nozzles"]] if body.get("nozzles") else None
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, f"bad request: {exc}") from exc
+        with lock:
+            res = inlet_advice(s, params, slots, nozzles)
         self._json(res)
 
     def post_colour_pieces(self, q: dict[str, str]) -> None:

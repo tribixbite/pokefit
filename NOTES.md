@@ -469,8 +469,7 @@ exist only on the original Windows machine (ask the user for the files).
    Print #1 had the same defect (144 unprimed changes). Also the site sliced figures with the bundled shell process
    (0.16 mm, 0.2 mm outer wall first). Fixed: apart = one print per piece (`print_piece`), every figure print by
    layer with the tower (`with_tower`), figures default to Bambu 0.20mm Standard X2D (`figure_process`), slice
-   warning `slicer.unprimed_changes` (failed files 184/144, every good print 0). Open: inlet-aware spool choice
-   (TODO in `spool_plan`); a better attachment than the friction peg (user). **Print 3 (2026-12-18, live site,
+   warning `slicer.unprimed_changes` (failed files 184/144, every good print 0). Open: a better attachment than the friction peg (user). **Print 3 (2026-12-18, live site,
    user's OK "you can start a new print")**: piece 1 of 2 (the body, `Cyndaquil 4.obj_2`), 0.20mm Standard X2D,
    inner wall first, by layer + tower, 3 walls / 15 % (remembered prefs), blue D1 (other inlet) / eyes C2 PETG /
    khaki C3; 2 h 00, 27.0 g, 112 layers; file checked: 0 unprimed changes, PLA 220 / PETG 255, self_index 1..5.
@@ -484,10 +483,23 @@ exist only on the original Windows machine (ask the user for the files).
    spool notes / guessed list named filaments the piece never prints (body's PETG eyes, unmatched blue):
    `printed_filaments` scopes them. Open: a PETG spool chosen for a colour that shares layers with PLA could be a
    stronger warning (or a question) before slicing, not only a note in the send panel.
-   Print 4 PAUSED at layer 36/98 (32 %), the first layer using orange A4 (right nozzle): print_error 0x07008007, new HMS
-   0700_2000_0002_0004 (beambam's table does not know it; 07FF_2000_0002_0004 is "pull the external spool's
-   filament back out of the toolhead", so likely an AMS A feed/retract fault); ams tray_now 0, tray_tar 3 (A4). The
-   yellow base + tower were fine (camera). Waiting on the user at the printer; not resumed remotely.
+   Print 4 paused at layer 36/98, the first orange layer (print_error 0x07008007, HMS 0700_2000_0002_0004, unknown
+   to beambam; 07FF_2000_0002_0004 = pull filament back out of the toolhead); the user resumed it at the printer.
+   **Cause of the reloads (user: "why is it fully unloading a filament each layer")**: orange A4 and yellow C4 both
+   feed track-switch inlet 0 (unit `info` bits 24-27: A/C 10001E03 = 0, B/D 11001E03 = 1; `device.fila_switch.in`
+   read [515, -1] = C4 parked on inlet 0, inlet 1 empty), so only one stays loaded and every nozzle switch pulled
+   one back to feed the other; B1 (yellow FFF144, inlet 1) would have kept both loaded. The pause came during such
+   a swap. **Built (user 2026-12-18: "the most important piece"; warn and ask, never pick silently, time per
+   choice, suggest moving a spool between AMS units)**: `AmsSlot.inlet`; `toolchange.simulate(inlet_of=)` walks both
+   nozzles together and counts reloads (RELOAD_S = 55 - 18 s, from print 2's median; untested on more prints);
+   `pipeline.inlet_advice` (any number of filaments): keep / other loaded spools (same material, ΔE <= 25, other
+   inlet; sliced nozzles kept when that clears the reloads) / other nozzles (inlet-aware `tc.plan`, re-slice) /
+   move a spool (when neither reaches the best split: fewest moves into a free slot or swapped with an unused spool,
+   then sliced for that split); send panel box with a time each (sliced time - estimate now + option), Start waits
+   for a choice; Colours estimate line warns before slicing (`toolchange.inlets`). Open: verify on the live site
+   with the printer (flame again: expect the yellow B1 option, no reslice); check `fila_switch.in` holds both
+   during such a print; the reload time model (one measurement); the Colours card's "Prints from" is not redrawn
+   when the panel changes `filament_map` (it is on the next analysis).
    **Print orientation for colours (user, 2026-12-18, with a photo of the figure tipped forward: back and flame up)**:
    measured on the joined export (`toolchange.layer_use` + `plan`, 2 nozzles, scratch `orient_bands.py`), WITHOUT the
    flat base: upright 186 changes / 353 min; tipped forward (about X, flame up) 90 deg 90 / 200, 75 deg 64 / 151,

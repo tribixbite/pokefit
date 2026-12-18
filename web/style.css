@@ -439,6 +439,17 @@ details.adv summary { cursor: pointer; color: var(--muted); font-size: 13px; pad
 .pc-nozzle { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; }
 .pc-nozzle .seg button { min-height: 40px; min-width: 64px; }
 .pc-nozzles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+/* Track-switch inlets shared across the nozzles: the question and its ways, each with a time (printconfirm.ts). */
+.pc-inlets:empty { display: none; }
+.pc-inlets { display: grid; gap: 8px; margin: 8px 0; padding: 10px; border: 1px solid var(--warn, #e5a50a); border-radius: 10px; font-size: 13px; }
+.pc-inlet-options { display: grid; gap: 8px; }
+.pc-inlet-option { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, 0.02); }
+.pc-inlet-option.chosen { border-color: var(--ok); }
+.pc-inlet-option .btn { justify-self: start; min-height: 40px; }
+.pc-inlet-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.pc-inlet-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pc-inlet-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.pc-inlet-steps .fig-sw { display: inline-block; width: 14px; height: 14px; vertical-align: middle; }
 .print-settings { margin: 6px 0 10px; }
 .project-sync { display: grid; gap: 6px; margin: 6px 0 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
 .project-sync .sync-rows > summary { cursor: pointer; min-height: 32px; padding: 4px 0; }

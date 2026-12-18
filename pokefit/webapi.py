@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .pipeline import (Params, Session, analyse, app_config, auto_simplify, export, limb_region, open_session, pick, pieces_of_colour, weak_points,
+from .pipeline import (Params, Session, analyse, app_config, auto_simplify, export, inlet_advice, limb_region, open_session, pick, pieces_of_colour, weak_points,
                        print_project as _print_project, reopened,
                        prepare_paint, preview_faces, preview_glb, safe_stem, steel_table)
 from .presets import PresetLibrary, load_settings_file
@@ -210,6 +210,15 @@ def limb(sid: str, params_json: str, req_json: str) -> str:
 def weak(sid: str, params_json: str) -> str:
     """Thin features graded by how hard a push snaps them (`pipeline.weak_points`)."""
     return _dump(weak_points(_session(sid), Params.from_dict(json.loads(params_json))))
+
+
+def inlets(sid: str, params_json: str, req_json: str) -> str:
+    """Spools sharing a track-switch inlet across the nozzles, and the ways round it (`pipeline.inlet_advice`):
+    req = {slots, nozzles}."""
+    req = json.loads(req_json)
+    return _dump(inlet_advice(_session(sid), Params.from_dict(json.loads(params_json)),
+                              [int(x) for x in req.get("slots") or []],
+                              [int(x) for x in req["nozzles"]] if req.get("nozzles") else None))
 
 
 def colour_pieces(sid: str, params_json: str, req_json: str) -> str:

@@ -22,7 +22,7 @@ import { renderProjectSync } from "./projectsync";
 import { engineWaitText, isLoopback, normaliseUrl, startCommand } from "./beambam";
 import type {
   AmsSlot, Check, Config, FillArea, Params, PrintPlan, RegionView, Report, SliceResult, SliceVariants, SteelRow,
-  PrintPose,
+  PrintPose, ToolchangeInfo,
 } from "./types";
 import { browserStore, clearPrefs, readPrefs, REMEMBERED_KEYS, writePrefs } from "./prefs";
 import { UndersideEditor } from "./underside";
@@ -749,6 +749,14 @@ async function completeChecks(rep: Report, seq: number): Promise<void> {
   if (seq === state.seq) show(full);
 }
 
+/** The estimate's warning when the spools it would print from share a track-switch inlet across the nozzles: each
+ *  nozzle switch between them unloads one and feeds the other. The send panel asks what to do (`inletPanel`). */
+function inletLine(inl: ToolchangeInfo["inlets"]): string {
+  if (!inl?.reloads) return "";
+  return ` ⚠ Filaments ${inl.shared.join(" and ")} feed one track-switch inlet: about ${inl.reloads} reloads ` +
+    `(+${formatDuration(inl.minutes * 60)}). Send to printer shows other ways, with their times.`;
+}
+
 /** The estimate's note on how the print lies on the bed (Print settings → Lies on the bed). */
 function poseLine(pose: PrintPose | undefined): string {
   if (!pose) return "";
@@ -779,7 +787,7 @@ function show(rep: Report): void {
     `${tcv.switches ? ` and ${tcv.switches} nozzle switches` : ""}, ≈ +${formatDuration((tcv.minutes ?? 0) * 60)} and ` +
     `${tcv.purge_g} g of purge.` + (tcv.nozzles === 2 && tcv.one_nozzle && tcv.one_nozzle.changes > (tcv.changes ?? 0)
       ? ` On one nozzle it would be ${tcv.one_nozzle.changes} changes (+${formatDuration(tcv.one_nozzle.minutes * 60)}).` : "") +
-    " Fewer colours cut this most." + poseLine(tcv.pose);
+    " Fewer colours cut this most." + poseLine(tcv.pose) + inletLine(tcv.inlets);
   $("tcInfo").textContent = tcText;
   $("tcInfo").hidden = !tcText;
   // What the conform step did (bend / flat base), or why it left the figure alone.
@@ -1418,6 +1426,26 @@ function openConfirm(src: ConfirmSource, initial: number[] | null, header: (stri
   return true;
 }
 
+/** The confirm panel's track-switch hooks for the open figure (`ConfirmSource.inlets` / `useSpools`). */
+function inletHooks(session: string | null): Pick<ConfirmSource, "inlets" | "useSpools"> {
+  if (!session) return {};
+  const p = state.params;            // the figure this panel is for, even if another opens meanwhile
+  return {
+    inlets: (slots, nozzles) => api.inletAdvice(session, p, slots, nozzles),
+    // Trays the user chose in the panel become their colour -> spool choices (positions in the AMS list), so a
+    // slice again (other nozzles) prints from the same spools and with their profiles.
+    useSpools: (slots) => {
+      const ams = state.config?.ams ?? [];
+      const map = { ...(p.filament_map ?? {}) };
+      slots.forEach((slot, i) => {
+        const at = ams.findIndex((a) => a.slot === slot);
+        if (slot >= 0 && at >= 0) map[String(i + 1)] = at + 1;
+      });
+      p.filament_map = Object.keys(map).length ? map : null;
+    },
+  };
+}
+
 /** The site: confirm and print a file the beambam daemon sliced. Choosing other nozzles slices it again there. */
 function showDaemonPlan(session: string, current: { res: api.DaemonSliceResult }): void {
   const head = (): string[] => [`${current.res.name}: ${formatDuration(current.res.seconds)}, ` +
@@ -1425,6 +1453,8 @@ function showDaemonPlan(session: string, current: { res: api.DaemonSliceResult }
     ...(guessedText(current.res.ams_guessed) ? [guessedText(current.res.ams_guessed)] : []),
     ...current.res.ams_notes];
   const src: ConfirmSource = {
+    ...inletHooks(session),
+    seconds: () => current.res.seconds,
     pollMs: 4000,                   // the daemon answers from its cache in milliseconds
     plan: (slots) => api.daemonPlan(current.res.file, slots),
     trays: liveTrays,
@@ -1513,6 +1543,8 @@ async function showPrintPlan(current: { file: string; slots: number[]; guessed?:
   let fresh = true;                       // the panel's first plan is the one just read
   const session = state.session;
   const src: ConfirmSource = {
+    ...inletHooks(session),
+    seconds: () => last?.check?.seconds ?? null,
     pollMs: 6000,                         // `beambam status` alone takes ~2.6 s without its daemon
     nozzles: () => state.params.nozzles ?? null,
     async renozzle(nozzles, onTick) {

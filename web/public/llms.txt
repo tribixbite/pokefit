@@ -234,6 +234,10 @@
 - Local version with beambam: reads the printer's AMS spools and matches the figure's colours to them; the
   Printer card shows the printer's live camera and progress, with Pause/Resume and Stop (Stop asks once more) while a print runs. "Send to printer" on a sliced file shows
   which spool feeds each filament plus beambam's check of the G-code (time, grams, tool changes, purge, nozzle
-  swaps, warnings; it reads the file only) before an explicit "Start print".
+  swaps, warnings; it reads the file only) before an explicit "Start print". With a Filament Track Switch (X2D), when
+  filaments on different nozzles come in through the same switch inlet (each switch would unload one and reload the
+  other), the panel says so and asks how to print it — as it is, from other loaded spools, on other nozzles, or after
+  moving a spool to an AMS unit on the other inlet — with an estimated print time for each; Start print waits for
+  the choice.
 - Not affiliated with Nintendo, Game Freak, Creatures or The Pokémon Company.
 - Contact / issues: https://github.com/tribixbite/pokefit/issues

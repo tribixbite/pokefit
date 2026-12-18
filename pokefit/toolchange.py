@@ -15,7 +15,11 @@ figure's paint:
    on a filament the next layer also needs when there is one. Each change costs the flush volume between
    the two colours (the project's flush matrix). A layer that uses both nozzles costs a nozzle switch.
 3. `plan`: every assignment (exhaustive up to 12 filaments, else greedy + single moves), lowest
-   estimated time = changes × CHANGE_S + switches × SWITCH_S, then lowest flush volume.
+   estimated time = changes × CHANGE_S + switches × SWITCH_S + reloads × RELOAD_S, then lowest flush volume.
+4. Track-switch inlets (`inlet_of`): the X2D's switch has two inlets (AMS units A/C on one, B/D on the other on
+   the user's printer) and each holds ONE filament at a time. When a nozzle loads a filament whose inlet carries the
+   filament parked in the other nozzle, that one is pulled back out of the switch; going back to it is a reload
+   (unload + load, no colour flush). Two colours on one inlet, one per nozzle, reload at every nozzle switch.
 
 Bambu Studio's own "Auto For Flush" assignment is as good or better than this plan (measured: equal on
 a 5-colour figure, 9 min better on 7 colours, within this model's error), so exports keep it; the plan
@@ -39,6 +43,9 @@ CHANGE_S = 104.6            # one AMS filament change on a nozzle, flush include
 SWITCH_S = 18.0             # one nozzle switch (incl. its prime-tower share)
 PURGE_G_PER_MM3 = 0.00133   # grams per mm³ of flush volume (1.217 x the matrix volume at 1.09 g/cm³)
 SWITCH_G = 0.092            # grams per nozzle switch (prime tower)
+# A nozzle switch whose filament was pulled out of the shared inlet: the failed Cyndaquil (NOTES 31: blue and khaki
+# on one inlet, one per nozzle) took a median 55 s per such switch against SWITCH_S for a plain one.
+RELOAD_S = 55.0 - SWITCH_S  # what a reload adds to its nozzle switch
 EXHAUSTIVE = 12
 BEST_JUMP = 50              # best_value_count: an added colour costing this many more changes is a jump
 AUTO_MAX_MIN = 120          # best_value_count: auto never adds more than this many minutes of colour changes
@@ -148,6 +155,7 @@ class Estimate:
     purge_mm3: float
     seconds: float                    # estimated time those cost
     per_nozzle: list[int] = field(default_factory=list)   # changes per nozzle
+    reloads: int = 0                  # filaments fed again after the other nozzle took their inlet (`inlet_of`)
 
     def to_dict(self) -> dict[str, object]:
         d = asdict(self)
@@ -163,33 +171,54 @@ def layer_lists(use: np.ndarray) -> list[tuple[int, ...]]:
 
 
 def simulate(use: np.ndarray, nozzle_of: list[int], flush: np.ndarray, n_nozzles: int = 2,
-             layers: list[tuple[int, ...]] | None = None) -> Estimate:
-    """Changes, nozzle switches and purge for one assignment (module doc, step 2).
+             layers: list[tuple[int, ...]] | None = None, inlet_of: list[int | None] | None = None) -> Estimate:
+    """Changes, nozzle switches, reloads and purge for one assignment (module doc, steps 2 and 4).
 
     `flush[a, b]` is the purge volume (mm³) going from filament a to b (0-based); `layers` = `layer_lists(use)`
-    when the caller has it."""
+    when the caller has it; `inlet_of[f]`: the track-switch inlet filament f's spool feeds (None: its own path).
+
+    The nozzles are walked together, layer by layer: the nozzle that ended the last layer prints first (no switch
+    for it), then the others. On each nozzle the loaded filament prints first and one the next layer also needs
+    last. Without `inlet_of` this counts exactly what walking each nozzle on its own did."""
     layers = layer_lists(use) if layers is None else layers
     per = [0] * n_nozzles
     purge = 0.0
-    for n in range(n_nozzles):
-        mine = [[f for f in layer if nozzle_of[f] == n + 1] for layer in layers]
-        loaded = -1
-        for li, here in enumerate(mine):
-            if not here:
-                continue
-            nxt = mine[li + 1] if li + 1 < len(mine) else []
-            order = sorted(here, key=lambda f: (f != loaded, f in nxt))   # loaded first, a carry-over last
-            for f in order:
-                if f != loaded:
-                    if loaded >= 0:
+    reloads = 0
+    switches = 0
+    colour = [-1] * n_nozzles          # the filament each nozzle last printed (what its melt zone holds)
+    loaded = [-1] * n_nozzles          # the filament in each nozzle now (-1: pulled back out of its inlet)
+    active = -1
+    mine = [[[f for f in layer if nozzle_of[f] == n + 1] for layer in layers] for n in range(n_nozzles)]
+
+    def take(n: int, f: int) -> None:
+        loaded[n] = f
+        if inlet_of is None or inlet_of[f] is None:
+            return
+        for m in range(n_nozzles):     # the other nozzle's filament on this inlet goes back out of the switch
+            if m != n and loaded[m] >= 0 and inlet_of[loaded[m]] == inlet_of[f]:
+                loaded[m] = -1
+
+    for li in range(len(layers)):
+        here = [n for n in range(n_nozzles) if mine[n][li]]
+        if len(here) > 1:
+            switches += 1              # a nozzle switch on every layer that prints from more than one nozzle
+        here.sort(key=lambda n: n != active)
+        for n in here:
+            nxt = mine[n][li + 1] if li + 1 < len(layers) else []
+            for f in sorted(mine[n][li], key=lambda f: (f != colour[n], f in nxt)):   # loaded first, carry-over last
+                if f != colour[n]:
+                    if colour[n] >= 0:
                         per[n] += 1
-                        purge += float(flush[loaded, f])
-                    loaded = f
-    # A nozzle switch on every layer that prints from more than one nozzle.
-    switches = sum(1 for layer in layers if len({nozzle_of[f] for f in layer}) > 1)
+                        purge += float(flush[colour[n], f])
+                    colour[n] = f
+                    take(n, f)
+                elif loaded[n] != f:   # the same colour, but its inlet was taken meanwhile: fed again
+                    reloads += 1
+                    take(n, f)
+            active = n
     changes = sum(per)
-    secs = changes * CHANGE_S + switches * SWITCH_S
-    return Estimate(list(nozzle_of), changes, switches, purge, secs, per)
+    secs = changes * CHANGE_S + switches * SWITCH_S + reloads * RELOAD_S
+    return Estimate(list(nozzle_of), changes, switches, purge, secs, per, reloads)
 
 
 def _better(a: Estimate, b: Estimate) -> bool:
@@ -203,18 +232,19 @@ def grams(est: Estimate) -> float:
 
 
 def plan(use: np.ndarray, flush: np.ndarray, n_nozzles: int = 2,
-         allowed: list[set[int]] | None = None) -> tuple[Estimate, Estimate]:
-    """(best assignment, everything on nozzle 1) — `allowed[f]` limits filament f to some nozzles."""
+         allowed: list[set[int]] | None = None, inlet_of: list[int | None] | None = None) -> tuple[Estimate, Estimate]:
+    """(best assignment, everything on nozzle 1) — `allowed[f]` limits filament f to some nozzles; `inlet_of`: the
+    spools' track-switch inlets (`simulate`), so the best split also avoids reloads."""
     n = use.shape[1]
     allowed = allowed or [set(range(1, n_nozzles + 1)) for _ in range(n)]
     layers = layer_lists(use)
-    single = simulate(use, [min(a) for a in allowed], flush, n_nozzles, layers)
+    single = simulate(use, [min(a) for a in allowed], flush, n_nozzles, layers, inlet_of)
     best = single
     if n <= EXHAUSTIVE:
         for combo in itertools.product(*[sorted(a) for a in allowed]):
             if combo[0] != 1 and all(1 in a for a in allowed):
                 continue                       # mirror images of an assignment cost the same
-            est = simulate(use, list(combo), flush, n_nozzles, layers)
+            est = simulate(use, list(combo), flush, n_nozzles, layers, inlet_of)
             if _better(est, best):
                 best = est
     else:
@@ -227,7 +257,7 @@ def plan(use: np.ndarray, flush: np.ndarray, n_nozzles: int = 2,
                     if nz == cur[f]:
                         continue
                     trial = cur[:f] + [nz] + cur[f + 1:]
-                    est = simulate(use, trial, flush, n_nozzles, layers)
+                    est = simulate(use, trial, flush, n_nozzles, layers, inlet_of)
                     if _better(est, best):
                         best, cur, improved = est, trial, True
     return best, single

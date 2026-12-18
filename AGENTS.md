@@ -133,7 +133,7 @@ seeds for "fill" steps; a fill also takes the slivers of its colour in split tri
 | `build.ts`, `pack.ts`, `src/version.ts` | Bundles, `pokefit.zip`, build-hash `?v=` stamps on every asset URL. |
 | `src/handoff.ts` | Models from other apps (craftmatic): `pokefit:load` postMessage from trusted origins, `?url=`. |
 | `src/printer.ts` | Printer card: "Watch the printer" = camera + status every 15 s while visible; Pause/Resume and Stop (two-step, on-page confirm) while a print runs (`controlsFor`) -> `api.printerControl` -> daemon `POST /control/<verb>` or server `/api/printer/control` -> `printer.control_print`. |
-| `src/printconfirm.ts` | Send to printer: filament -> spool rows (slot pickers of the live spools), beambam's verdict, spools re-read while open and re-planned on change, "Start print". Local server or daemon (`ConfirmSource`). |
+| `src/printconfirm.ts` | Send to printer: filament -> spool rows (slot pickers of the live spools), beambam's verdict, spools re-read while open and re-planned on change, the track-switch inlet question (`ConfirmSource.inlets` -> `pipeline.inlet_advice`: ways with print times, Start waits for a choice), "Start print". Local server or daemon (`ConfirmSource`). |
 | `src/beambam.ts` | The site's link to a beambam daemon on the user's device: `/state`, `/slice`, `/print/plan`, `/print`; opt-in, remembered. |
 | `public/` | Static files: CNAME, og.gif, icons, `llms.txt` (keep it in sync with features). |
 
@@ -159,6 +159,13 @@ seeds for "fill" steps; a fill also takes the slivers of its colour in split tri
   is a full unload + reload (~55 s), then only a 2 mm prime before the part; a 22 mm Cyndaquil turned to spaghetti
   twice. Every figure print is written by layer with the tower (`pipeline.with_tower`); `slicer.unprimed_changes`
   counts tool changes that go straight onto the part (a slice warning; 0 on every print that worked).
+- **X2D track switch has two inlets** (AMS unit `info` bits 24-27: A/C inlet 0, B/D inlet 1 on the user's printer;
+  `AmsSlot.inlet`). Only one filament per inlet stays loaded: two colours on one inlet unload and reload at every
+  nozzle switch even with one colour per nozzle (the flame, NOTES 31). `toolchange.simulate(inlet_of=)` counts
+  those reloads (`RELOAD_S`); `pipeline.inlet_advice` gives the ways round them (keep / other loaded spools / other
+  nozzles / move a spool by hand) with a time each, and the send panel ASKS (Start print waits): the user said
+  never pick spools for them silently. Read `device.fila_switch.in` to see what sits in each inlet (slot number =
+  unit x 256 + tray, -1 empty).
 - **The bundled reference is a ball-shell process** (0.16 mm, 0.2 mm outer wall first): figures use the bundled
   "0.20mm Standard @BBL X2D" (`pipeline.figure_process`, `profiles/x2d_figure_process.json` from
   `scripts/figure_process.py`) unless `Params.process` is "project" or an imported preset.

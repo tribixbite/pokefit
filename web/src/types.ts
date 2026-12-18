@@ -448,6 +448,9 @@ export interface ToolchangeInfo extends ToolchangeCost {
   best_count?: number | null;
   /** How the print lies on the bed and what that saves (pokefit/printpose.PrintPose). */
   pose?: PrintPose;
+  /** Track switch: the spools pokefit would print from share an inlet across the nozzles (`_inlet_summary`):
+   *  reloads on the estimated split, the minutes they add, and the filaments ("2 (C4)"). The send panel asks. */
+  inlets?: { reloads: number; minutes: number; shared: string[] };
 }
 
 /** pokefit/printpose.PrintPose: the print's turn, and its cost against printing upright. */
@@ -506,6 +509,35 @@ export interface AmsSlot {
   extruder?: number | null;
   /** Bambu filament id of the spool (tray_info_idx, e.g. GFL99 = Generic PLA); "" when unknown. */
   filament_id?: string;
+  /** The Filament Track Switch inlet the unit feeds (0 / 1; units A and C share one, B and D the other on the
+   *  user's X2D); null without a switch. One filament per inlet stays loaded. */
+  inlet?: number | null;
+}
+
+/** One way to print when spools share a track-switch inlet (`pipeline.inlet_advice`). */
+export interface InletOption {
+  kind: "keep" | "spools" | "nozzles" | "move";
+  title: string;
+  detail: string;
+  /** Estimated colour-change time of this way (s): the print takes the sliced time - advice.seconds + this. */
+  seconds: number;
+  reloads: number;
+  /** The tray each filament prints from this way (file order), or null: as now. */
+  slots: number[] | null;
+  /** Pin these nozzles (1 left, 2 right; a new slice), or null: as sliced. */
+  nozzles: number[] | null;
+  /** Spools to move by hand first (kind "move"). */
+  moves: { filament: number; spool: string; colour: string; to: string; swap_with: string | null }[];
+}
+
+/** `pipeline.inlet_advice`: {} (no switch / not known), {reloads: 0}, or the reloads now with the ways round them. */
+export interface InletAdvice {
+  reloads?: number;
+  /** Estimated colour-change time of the print as it is (s). */
+  seconds?: number;
+  /** The spools sharing an inlet across the nozzles. */
+  shared?: string[];
+  options?: InletOption[];
 }
 
 /** What the printer is doing (pokefit/printer.py PrintProgress). */

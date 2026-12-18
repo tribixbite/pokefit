@@ -42,6 +42,7 @@ export interface WebApi {
   colour_pieces(sid: string, params: string, req: string): string;
   limb(sid: string, params: string, req: string): string;
   weak(sid: string, params: string): string;
+  inlets(sid: string, params: string, req: string): string;
   run_export(sid: string, params: string): { toJs(o?: object): [string, [string, Uint8Array][]]; destroy(): void };
   /** The printer's state report from the beambam daemon ("" forgets it) -> the config with its `ams`. */
   set_printer(state: string): string;

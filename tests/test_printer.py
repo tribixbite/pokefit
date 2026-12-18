@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,11 @@ def test_nozzle_routing_from_the_unit_info() -> None:
     fts["print"]["device"] = {"fila_switch": {"in": [-1, -1], "info": 0, "out": [1, 0], "stat": 0}}
     assert [a.extruder for a in ams_slots(fts)] == [None] * 4
     assert track_switch(fts)
+    # The switch's inlet is bits 24-27 (the user's X2D: A/C 10001E03 = inlet 0, B/D 11001E03 = inlet 1).
+    assert [a.inlet for a in ams_slots(fts)] == [0, 0, 0, None]
+    fts["print"]["ams"]["ams"][0]["info"] = "11001E03"           # the unit holding B1
+    assert [a.inlet for a in ams_slots(fts)] == [0, 0, 1, None]
+    assert [a.inlet for a in ams_slots(STATE)] == [None, None, None, None]     # no switch: no inlet
 
 
 def _fake(tmp_path: Path, body: str, code: int = 0) -> str:
@@ -321,6 +327,67 @@ def test_spool_plan_keeps_one_material(tmp_path: Path) -> None:
     p.filament_map = {"1": 3}
     plan = sess.spool_plan(p)
     assert plan is not None and plan.spools[0].label == "A3"
+
+
+def test_inlet_advice_asks_with_a_time_for_each_way(tmp_path: Path) -> None:
+    """Two colours, one per nozzle, both on track-switch inlet 0 (the flame's orange A4 + yellow C4): nothing is
+    swapped behind the user's back (the spool plan keeps the closest colours), and the advice offers keeping it (with
+    its reloads), the same yellow on the other inlet (B1, no new slice), and, with no such spool, moving one."""
+    from pokefit.pipeline import inlet_advice
+    from pokefit.printer import AmsSlot
+    path = _boxes(tmp_path, [(249, 140, 54), (244, 238, 42)])
+    sess = open_session(path, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    sess.track_switch = True
+    a4 = AmsSlot(3, "A4", "#F98C36", "PLA", "", None, "GFL99", 0)
+    b1 = AmsSlot(4, "B1", "#FFF144", "PLA", "", None, "GFL99", 1)
+    b2 = AmsSlot(5, "B2", "#FCECD6", "PETG", "", None, "GFG99", 1)
+    c4 = AmsSlot(11, "C4", "#F4EE2A", "PLA", "", None, "GFA00", 0)
+    sess.ams = [a4, b1, b2, c4]
+    p = Params(magnets=0, bend=0, flat_base=0, texture_colours=2)
+    cols = sess.colours(p)
+    yellow = 1 + max(range(2), key=lambda i: int(cols[i][3:5], 16))      # the greener one
+    orange = 3 - yellow
+    slots = [0, 0]
+    slots[orange - 1], slots[yellow - 1] = 3, 11
+    nozzles = [0, 0]
+    nozzles[orange - 1], nozzles[yellow - 1] = 2, 1
+    p.filament_map = {str(orange): 1, str(yellow): 4}                # A4 and C4, as the flame was sliced
+    plan = sess.spool_plan(p)
+    assert plan is not None and [a.label for a in plan.spools][yellow - 1] == "C4"     # not swapped silently
+    adv = inlet_advice(sess, p, slots, nozzles)
+    assert adv["reloads"] > 0 and set(adv["shared"]) == {"A4", "C4"}
+    kinds = {o["kind"]: o for o in adv["options"]}
+    assert kinds["keep"]["seconds"] == adv["seconds"] and kinds["keep"]["reloads"] == adv["reloads"]
+    sp = kinds["spools"]
+    assert sp["reloads"] == 0 and sp["nozzles"] is None and sp["seconds"] < adv["seconds"]
+    assert sp["slots"][yellow - 1] == 4 and sp["slots"][orange - 1] == 3 and "B1 rather than C4" in sp["detail"]
+    assert "move" not in kinds                                       # a loaded spool already reaches the best time
+    # No yellow on the other inlet: move one of the two spools into a free slot of a unit on inlet 1 (B1, B3, B4).
+    sess.ams = [a4, b2, c4]
+    adv = inlet_advice(sess, p, slots, nozzles)
+    kinds = {o["kind"]: o for o in adv["options"]}
+    assert "spools" not in kinds
+    mv = kinds["move"]
+    assert mv["reloads"] == 0 and len(mv["moves"]) == 1 and mv["moves"][0]["to"] == "B1"
+    assert mv["moves"][0]["swap_with"] is None and mv["seconds"] < adv["seconds"]
+    moved = mv["moves"][0]["filament"]
+    assert mv["slots"][moved - 1] == 4 and sorted(mv["nozzles"]) == [1, 2]
+    # Unit B full of spools this print does not use: swap with the first of them.
+    sess.ams = [a4, AmsSlot(4, "B1", "#000000", "PETG", "", None, "GFG99", 1), b2,
+                AmsSlot(6, "B3", "#FFFFFF", "PLA", "", None, "GFL99", 1),
+                AmsSlot(7, "B4", "#FF0000", "PLA", "", None, "GFL99", 1), c4]
+    mv = {o["kind"]: o for o in inlet_advice(sess, p, slots, nozzles)["options"]}["move"]
+    assert mv["moves"][0]["to"] == "B1" and mv["moves"][0]["swap_with"] == "B1"
+    # Different inlets already, or no track switch: nothing to ask.
+    sess.ams = [a4, b1, b2, c4]
+    slots[yellow - 1] = 4
+    assert inlet_advice(sess, p, slots, nozzles) == {"reloads": 0}
+    sess.track_switch = False
+    assert inlet_advice(sess, p, slots, nozzles) == {}
+    # Before slicing, the report says it is coming (the closest colours share inlet 0).
+    sess.track_switch = True
+    rep, _ = analyse(sess, p)
+    assert rep.toolchange.get("inlets", {}).get("reloads", 0) > 0
 
 
 def test_import_file_new_slots_come_after_its_own(tmp_path: Path) -> None:

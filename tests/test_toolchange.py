@@ -9,7 +9,8 @@ import trimesh
 from pokefit.model3mf import Part
 from pokefit.pipeline import BUNDLED_REFERENCE, Params, analyse, open_session
 from pokefit.slicer import reference_settings
-from pokefit.toolchange import best_value_count, flush_matrix, grams, layer_use, nozzle_count, plan, simulate
+from pokefit.toolchange import (CHANGE_S, RELOAD_S, SWITCH_S, best_value_count, flush_matrix, grams, layer_use,
+                                nozzle_count, plan, simulate)
 
 
 def _box(lo: tuple[float, float, float], hi: tuple[float, float, float], ext: int, name: str) -> Part:
@@ -115,3 +116,62 @@ def test_settings_without_nozzles_mean_one() -> None:
     use = np.ones((5, 2), bool)
     best, single = plan(use, flush_matrix({}, 2), n_nozzles=nozzle_count({}))
     assert best.nozzle_of == single.nozzle_of == [1, 1] and best.changes == 5
+
+
+def _per_nozzle_reference(use: np.ndarray, nozzle_of: list[int], flush: np.ndarray, n_nozzles: int = 2
+                          ) -> tuple[list[int], int, float]:
+    """The walk `simulate` did before inlets: each nozzle on its own (changes per nozzle, switches, purge)."""
+    layers = [tuple(int(f) for f in np.flatnonzero(r)) for r in use]
+    per, purge = [0] * n_nozzles, 0.0
+    for n in range(n_nozzles):
+        mine = [[f for f in layer if nozzle_of[f] == n + 1] for layer in layers]
+        loaded = -1
+        for li, here in enumerate(mine):
+            nxt = mine[li + 1] if li + 1 < len(mine) else []
+            for f in sorted(here, key=lambda f: (f != loaded, f in nxt)):
+                if f != loaded:
+                    if loaded >= 0:
+                        per[n] += 1
+                        purge += float(flush[loaded, f])
+                    loaded = f
+    switches = sum(1 for layer in layers if len({nozzle_of[f] for f in layer}) > 1)
+    return per, switches, purge
+
+
+def test_joint_walk_counts_what_each_nozzle_alone_did() -> None:
+    """Walking the nozzles together (needed for inlets) changes nothing without inlets: random prints, random splits."""
+    rng = np.random.default_rng(7)
+    for _ in range(40):
+        n = int(rng.integers(2, 6))
+        use = rng.random((60, n)) < 0.4
+        flush = rng.uniform(50, 400, (n, n))
+        np.fill_diagonal(flush, 0)
+        split = [int(x) for x in rng.integers(1, 3, n)]
+        est = simulate(use, split, flush)
+        per, switches, purge = _per_nozzle_reference(use, split, flush)
+        assert (est.per_nozzle, est.switches, est.reloads) == (per, switches, 0)
+        assert abs(est.purge_mm3 - purge) < 1e-6
+
+
+def test_two_colours_on_one_inlet_reload_at_every_switch() -> None:
+    """The flame (NOTES 31): yellow left, orange right, both through track-switch inlet 0. Every layer after the first
+    switches nozzles onto a filament the other one pulled out of the shared inlet: L - 1 reloads for L mixed layers.
+    On different inlets both stay loaded; the best split with the shared inlet still keeps one colour per nozzle
+    (a filament change per layer costs more than a reload)."""
+    use = np.ones((30, 2), dtype=bool)
+    flush = np.full((2, 2), 200.0)
+    np.fill_diagonal(flush, 0)
+    shared = simulate(use, [1, 2], flush, inlet_of=[0, 0])
+    apart = simulate(use, [1, 2], flush, inlet_of=[0, 1])
+    assert shared.reloads == 29 and apart.reloads == 0 and shared.changes == apart.changes == 0
+    assert shared.seconds - apart.seconds == 29 * RELOAD_S
+    assert apart.seconds == 30 * SWITCH_S
+    best = plan(use, flush, inlet_of=[0, 0])[0]
+    assert sorted(best.nozzle_of) == [1, 2] and best.reloads == 29
+    # Three filaments, two of them on the left: the right one's inlet only matters to the left pair.
+    use3 = np.ones((10, 3), dtype=bool)
+    flush3 = np.full((3, 3), 200.0)
+    np.fill_diagonal(flush3, 0)
+    assert simulate(use3, [1, 1, 2], flush3, inlet_of=[0, 0, 1]).reloads == 0
+    assert simulate(use3, [1, 1, 2], flush3, inlet_of=[0, 1, 1]).reloads > 0
+    assert CHANGE_S > RELOAD_S

@@ -9,6 +9,7 @@
  */
 import type {
   WeakReport,
+  InletAdvice,
   ColourPiece, Config, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintMapping, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
 } from "./types";
 import { versioned } from "./version";
@@ -362,6 +363,15 @@ export async function limb(session: string, params: Params,
 export async function weakPoints(session: string, params: Params): Promise<WeakReport> {
   if (mode === "local") return postJson<WeakReport>("/api/weak_points", { session, params });
   return json<WeakReport>(await call("weak", [session, JSON.stringify(params)]));
+}
+
+/** Printed filaments sharing a track-switch inlet across the two nozzles, and the ways round it with a time for
+ *  each (pokefit/pipeline.py `inlet_advice`). `slots`: the tray each filament prints from (file order); `nozzles`:
+ *  the nozzle the print file put it on (1 left, 2 right), or null to estimate Bambu's split. */
+export async function inletAdvice(session: string, params: Params, slots: number[],
+  nozzles: number[] | null): Promise<InletAdvice> {
+  if (mode === "local") return postJson<InletAdvice>("/api/inlets", { session, params, slots, nozzles });
+  return json<InletAdvice>(await call("inlets", [session, JSON.stringify(params), JSON.stringify({ slots, nozzles })]));
 }
 
 export async function colourPieces(session: string, params: Params, filament: number): Promise<ColourPiece[]> {
