@@ -512,7 +512,8 @@ exist only on the original Windows machine (ask the user for the files).
    two-colour layers ~30 s each (37-40) against 70-84 s with the reloads; layer 36 (first red load) 2 min.
    PAUSED at layer 58/98 13:36 (last two-colour layer, after ~25 two-colour layers without a pause): HMS
    0703_2000_0002_0025 "AMS D Slot 1 feed resistance is too high", print_error 0x07038010 = AMS D assist motor
-   overloaded (spool stuck / tangled): D1 unloaded, red spool to check at the printer. Not an inlet reload.
+   overloaded (spool stuck / tangled): D1 unloaded. Not an inlet reload. Resumed at the printer 13:42, FINISH
+   13:51 (98/98; camera: red flame on the yellow peg). Ask the user: flame quality, peg fit in the body's socket.
    (Print 4's 0x07008007 = 0700-8007 "extrusion failed" on AMS A: it came with the reloads but is its own fault.)
    D1 reads GFSNL04 (no local profile): sliced as Generic PLA GFL99, beambam warns "profile". Open: the reload
    time model (RELOAD_S 37 s; print 4 vs 5 says ~40-50 s per two-colour layer: re-fit when more prints log it);
