@@ -474,9 +474,15 @@ exist only on the original Windows machine (ask the user for the files).
    user's OK "you can start a new print")**: piece 1 of 2 (the body, `Cyndaquil 4.obj_2`), 0.20mm Standard X2D,
    inner wall first, by layer + tower, 3 walls / 15 % (remembered prefs), blue D1 (other inlet) / eyes C2 PETG /
    khaki C3; 2 h 00, 27.0 g, 112 layers; file checked: 0 unprimed changes, PLA 220 / PETG 255, self_index 1..5. The
-   flame (piece 2) is a separate print: needs the user's OK. Ask: how the body came out (walls, eyes). Colour mixing measured with
-   `toolchange` (`orient_sweep.py`): joined 115/135 layers 3+ colours, 242 changes; body alone 0; flame alone 30;
-   rotating the joined figure helps little (best on its side 367 -> 284 min). Ask also: peg fit,
+   flame (piece 2) is a separate print: needs the user's OK. Ask: how the body came out (walls, eyes).
+   **Print orientation for colours (user, 2026-12-18, with a photo of the figure tipped forward: back and flame up)**:
+   measured on the joined export (`toolchange.layer_use` + `plan`, 2 nozzles, scratch `orient_bands.py`), WITHOUT the
+   flat base: upright 186 changes / 353 min; tipped forward (about X, flame up) 90 deg 90 / 200, 75 deg 64 / 151,
+   60 deg 66 / 147. The yellow flame ring at body height is what still mixes. My first sweep said tipping did little
+   because the old export's flat base was red (the object's default filament, the flame's): standing up it put red in
+   every layer. Fixed: the base takes the filament of the feet it lies under (`conform.footing_filament`). TODO (asked
+   the user): a print-only tilt (`Params`), chosen by the colour-change estimate, figure still upright in the ball;
+   cost: supports under the face/legs when tipped (eyes then sit on supports). Ask also: peg fit,
    PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
    at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool
    carries its own profile id (GFL95, GFL03: beambam warns).

@@ -41,6 +41,7 @@ from .fit import max_scale, prepare_points
 from .repair import repaired
 from .magnets import HeightField, height_field
 from .model3mf import Part
+from .paint import attr_paint
 
 BAND = 0.30          # lowest fraction of the height that a bend lifts fully
 FADE = 0.20          # ...fading to no lift over this fraction above it
@@ -325,9 +326,41 @@ def conform_fill(shaped: Shaped, spec: ConformSpec, avoid: Region | None = None)
                                                       r_flat / s_final), avoid),
                              spec.fill / s_final, FILL_CELL / s_final, FILL_OVERLAP / s_final, out[0].extruder)
     if base is not None:
+        base = replace(base, extruder=footing_filament(out, base))
         out = [*out, base]
         info.fill_mm2 = float(base.mesh().area_faces[base.mesh().face_normals[:, 2] < -0.9].sum()) * s_final ** 2
     return out, info
+
+
+def footing_filament(parts: list[Part], base: Part) -> int:
+    """The filament of the figure's surface the flat base `base` lies under: the one covering the most area of
+    the faces just above the base's footprint (paint counted per face by its dominant colour). The figure's own
+    default filament is often none of these: a Cyndaquil whose object filament was its flame red got a red base
+    under its cream feet, and the red then printed in every layer the base reached."""
+    bv = np.asarray(base.vertices)
+    lo, hi = bv[:, :2].min(axis=0), bv[:, :2].max(axis=0)
+    top = float(bv[:, 2].max())
+    reach = top + 0.5 * (top - float(bv[:, 2].min()))     # faces resting on the base and a little above it
+    area: dict[int, float] = {}
+    for part in parts:
+        if part.subtype != "normal_part" or len(part.faces) == 0:
+            continue
+        tri = np.asarray(part.vertices)[np.asarray(part.faces)]
+        c = tri.mean(axis=1)
+        near = np.flatnonzero((c[:, 2] <= reach) & np.all(c[:, :2] >= lo, axis=1) & np.all(c[:, :2] <= hi, axis=1))
+        if near.size == 0:
+            continue
+        t = tri[near]
+        a = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / 2
+        state = np.full(near.size, part.extruder)
+        for k, face in enumerate(near):
+            attrs = part.tri_extra.get(int(face))
+            fp = attr_paint(attrs) if attrs else None
+            if fp is not None and fp.majority > 0:
+                state[k] = fp.majority
+        for st in np.unique(state):
+            area[int(st)] = area.get(int(st), 0.0) + float(a[state == st].sum())
+    return max(area, key=lambda k: area[k]) if area else base.extruder
 
 
 def smooth_outline(px: np.ndarray, py: np.ndarray, walls: list[tuple[int, int]], rounds: int = OUTLINE_ROUNDS

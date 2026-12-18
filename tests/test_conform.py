@@ -85,6 +85,20 @@ def test_round_underside_is_pressed_and_filled_over_the_disc() -> None:
     assert info.fill_mm2 > 50
 
 
+def test_the_flat_base_prints_in_the_colour_of_the_feet_it_lies_under() -> None:
+    """The base takes the filament of the surface just above it, not the object's default filament (a Cyndaquil
+    whose object filament was its flame red got a red base under cream feet)."""
+    ball = trimesh.creation.icosphere(subdivisions=4, radius=10.0)
+    low = np.flatnonzero(ball.triangles_center[:, 2] < -6.0)          # the underside, painted filament 4
+    extra = {int(i): 'paint_color="1C"' for i in low}                  # "1C" = state 4 (C = 3 and more, then 1)
+    out, _ = conform([_part(ball, extra=extra)], CAVITY,
+                     ConformSpec(bend=0.0, flat_diameter=18.0, max_depth=1.0, fill=2.5))
+    assert [p.name for p in out] == ["fig", FILL_NAME]
+    assert out[0].extruder == 1 and out[1].extruder == 4
+    plain, _ = conform([_part(ball)], CAVITY, ConformSpec(bend=0.0, flat_diameter=18.0, max_depth=1.0, fill=2.5))
+    assert plain[1].extruder == 1                                      # unpainted: the figure's own filament
+
+
 def test_off_leaves_the_geometry_alone(tmp_path: Path) -> None:
     stl = tmp_path / "fig.stl"
     sitting_figure().export(stl)
