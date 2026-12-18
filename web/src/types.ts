@@ -64,6 +64,8 @@ export interface Params {
   join_apart?: boolean;
   /** Printed apart: which piece this print is (index into `object.pieces`). */
   print_piece?: number;
+  /** How the print lies on the bed (pokefit/printpose.py): null = automatic, else [rx, ry] degrees. */
+  print_turn?: [number, number] | null;
   slot: number | null;
   settings_source: "reference" | "original";
   /** An imported process preset's name; null = the project's own process. */
@@ -444,6 +446,23 @@ export interface ToolchangeInfo extends ToolchangeCost {
   by_count?: (ToolchangeCost & { count: number })[];
   /** Best-value palette size (before the biggest jump in changes; pokefit/toolchange.best_value_count). */
   best_count?: number | null;
+  /** How the print lies on the bed and what that saves (pokefit/printpose.PrintPose). */
+  pose?: PrintPose;
+}
+
+/** pokefit/printpose.PrintPose: the print's turn, and its cost against printing upright. */
+export interface PrintPose {
+  /** [rx, ry] degrees: about the figure's X (+ = front down, back up), then Y. */
+  turn: [number, number];
+  auto: boolean;
+  changes: number;
+  minutes: number;
+  support_mm2: number;
+  height_mm: number;
+  upright_changes: number;
+  upright_minutes: number;
+  upright_support_mm2: number;
+  upright_height_mm: number;
 }
 
 export interface LoadResponse {

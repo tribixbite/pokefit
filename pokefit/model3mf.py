@@ -352,6 +352,12 @@ def read_project(path: str | Path, simplify: float | None = None, as_written: bo
         build: dict[str, np.ndarray] = {}
         for item in root.iterfind("m:build/m:item", NS):
             build.setdefault(item.get("objectid"), parse_transform(item.get("transform")))
+        if made and made.get(PRINT_TURN):
+            # A print pokefit turned on the bed: the figure itself is upright, only the placement turned it.
+            for oid, item_m in build.items():
+                flat = np.eye(4)
+                flat[:2, 3] = item_m[:2, 3]
+                build[oid] = flat
 
         found: list[tuple[str, str, int, dict, list[Leaf], int]] = []
         for obj in root.iterfind("m:resources/m:object", NS):
@@ -553,6 +559,9 @@ _SKIP_FILES = {"Metadata/model_settings.config", "Metadata/slice_info.config", "
 # same way instead of with the app's defaults (a press and gap fill added to a figure exported without them).
 # Bambu Studio ignores the file.
 POKEFIT_META = "Metadata/pokefit.json"
+# The `POKEFIT_META` key of a print turned on the bed ([rx, ry] degrees, printpose.py): its build items carry the
+# turn, which a pokefit reading the file back leaves out (the figure stands upright in the ball).
+PRINT_TURN = "print_turn"
 
 _CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -589,12 +598,27 @@ class PlateObject:
     extruder: int
     parts: list[Part]
     positions: list[tuple[float, float]]
+    # The print pose (printpose.py): a 3x3 rotation the build item applies, the parts staying as they are (so a
+    # pokefit reading the file back sees the figure upright: `PRINT_TURN`). None = as the parts lie.
+    turn: np.ndarray | None = None
+
+    def item_transform(self, x: float, y: float) -> np.ndarray:
+        """The build item's 4x4 transform for a copy at plate (x, y): turned, centred there, standing on the bed."""
+        m = np.eye(4)
+        if self.turn is None:
+            m[:3, 3] = (x, y, 0.0)
+            return m
+        v = np.vstack([p.vertices for p in self.parts if len(p.vertices)]) @ self.turn.T
+        lo, hi = v.min(axis=0), v.max(axis=0)
+        m[:3, :3] = self.turn
+        m[:3, 3] = (x - (lo[0] + hi[0]) / 2, y - (lo[1] + hi[1]) / 2, -lo[2])
+        return m
 
 
 def write_project(src: Project, name: str, extruder: int, parts: list[Part], out_path: str | Path,
                   positions: list[tuple[float, float]] | None = None,
-                  settings: dict | None = None, made: dict | None = None) -> Path:
-    """Write a single-object Bambu 3MF.
+                  settings: dict | None = None, made: dict | None = None, turn: np.ndarray | None = None) -> Path:
+    """Write a single-object Bambu 3MF. `turn`: the print pose's rotation (`PlateObject.turn`).
 
     `parts` are in final print coordinates (object origin = XY centre, z = 0 on
     the bed). `positions` are plate XY positions of each instance (default: one
@@ -604,7 +628,7 @@ def write_project(src: Project, name: str, extruder: int, parts: list[Part], out
     if positions is None:
         positions = [plate_centre(settings)]
         settings = front_wipe_tower(settings)
-    return write_objects(src, name, [PlateObject(name, extruder, parts, positions)], out_path, settings, made)
+    return write_objects(src, name, [PlateObject(name, extruder, parts, positions, turn)], out_path, settings, made)
 
 
 def write_objects(src: Project, title: str, objects: list[PlateObject], out_path: str | Path,
@@ -640,7 +664,7 @@ def write_objects(src: Project, title: str, objects: list[PlateObject], out_path
                           for i in ids)
         root_objs.append(f'  <object id="{obj_id}" type="model">\n   <components>\n{comps}\n'
                          f'   </components>\n  </object>')
-        items += [f'  <item objectid="{obj_id}" transform="1 0 0 0 1 0 0 0 1 {x:.4f} {y:.4f} 0" printable="1"/>'
+        items += [f'  <item objectid="{obj_id}" transform="{format_transform(o.item_transform(x, y))}" printable="1"/>'
                   for x, y in o.positions]
         part_cfg = "\n".join(
             f'    <part id="{i}" subtype="{p.subtype}">\n'

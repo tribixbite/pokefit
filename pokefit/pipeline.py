@@ -39,7 +39,7 @@ from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset,
 from .magnets import (HeightField, Pocket, PocketMap, PocketSpec, choose_pockets, cut_pockets, find_feet,
                       height_field, pocket_map, pockets_cut_cached, required_steel, seat_pockets, validate_pockets)
 from .joinpieces import Feature, Joint, find_joint
-from .model3mf import (FigureObject, Part, Project, digest, parts_digest, plate_centre, plate_size,
+from .model3mf import (PRINT_TURN, FigureObject, Part, Project, digest, parts_digest, plate_centre, plate_size,
                        read_project, remesh_part, world_parts, write_project)
 from .gltf import MAX_DETAILS, MAX_PICK
 from .paint import attr_paint, distinct_attrs, encode_tree, leaves, parse_tree, remap_states
@@ -48,6 +48,7 @@ from .printer import AmsSlot
 from .remap import NEW_SLOT_DELTA_E, SlotMatch, delta_e, match_slots, remap_parts, used_filaments
 from .report import Check, Status, worst
 from . import toolchange as tc
+from .printpose import PrintPose, choose as choose_pose, rotation as turn_matrix, turned
 from .shell import flat_spot, from_manifold, to_manifold
 from .repair import repaired
 from .stlcolour import write_coloured_stl
@@ -82,7 +83,7 @@ JOIN_PEG_CLEARANCE = 0.12   # mm a side a peg printed apart is narrowed by (prin
 JOIN_PEG_TAPER = (0.45, 0.05)   # mm below the peg's shoulder where the narrowing starts to ease off / is gone
 JOIN_PEG_EDGE = 0.05        # mm outside the peg's rectangle still counted as its wall
 COLOUR_ONLY = frozenset({"slot", "settings_source", "process", "filament_map", "colours", "paint", "colour_map",
-                         "join_apart", "print_piece",
+                         "join_apart", "print_piece", "print_turn",
                          "paint_depth", "core_filament", "simplify_auto",
                          "texture_colours", "texture_details", "despeckle",
                          "supports", "layer_height", "wall_loops", "infill", "brim", "bed_type", "nozzles"})
@@ -148,6 +149,9 @@ class Params:
     # Printed apart: which piece this print is (0 = the base, the piece with the socket; then each piece plugged
     # into it, `Report.object.pieces`). One piece per print, by layer with the prime tower.
     print_piece: int = 0
+    # How the print lies on the bed (printpose.py), not how the figure stands in the ball: None = turned so fewer
+    # layers mix colours when that pays (`printpose.choose`), else [rx, ry] degrees ([0, 0] = upright).
+    print_turn: list[float] | None = None
     slot: int | None = None                      # reference filament slot for slicing/export
     settings_source: str = "reference"           # "reference" (user's printer) or "original"
     # The process: None = the figure process (`figure_process`) when it fits the project's printer, else the
@@ -338,6 +342,14 @@ class Params:
                 raise ValueError("fill_circle must be {x, y, d} in mm") from exc
             if not self.fill_circle["d"] > 0 or not all(np.isfinite(v) for v in self.fill_circle.values()):
                 raise ValueError("fill_circle needs a diameter > 0")
+        if self.print_turn is not None:
+            try:
+                rx, ry = (float(v) for v in self.print_turn)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("print_turn must be [rx, ry] in degrees, or null for automatic") from exc
+            if not (abs(rx) <= 180 and abs(ry) <= 180):
+                raise ValueError("print_turn angles must be within -180..180 degrees")
+            self.print_turn = [rx, ry]
         if self.paint_depth is not None:
             self.paint_depth = float(self.paint_depth)
             if not 0 <= self.paint_depth <= 10:
@@ -458,6 +470,7 @@ class Session:
     _textured: dict[tuple, list[Part]] = field(default_factory=dict)    # (orientation, count) -> parts
     _settings: dict[tuple, dict] = field(default_factory=dict)          # (presets version, process) -> settings
     _tc_table: dict[tuple, list[dict[str, Any]]] = field(default_factory=dict)   # palette-size cost tables
+    _poses: dict[tuple, PrintPose] = field(default_factory=dict)                 # print poses (`print_pose`)
     _auto_count: dict[tuple, int | None] = field(default_factory=dict)     # glTF auto palette size per setup
     _printing: dict[tuple, list[Check]] = field(default_factory=dict)      # geometry -> printability checks
     _solved: dict[str, tuple] = field(default_factory=dict)                # shape_key -> `_solve` result
@@ -1852,7 +1865,9 @@ def toolchange_info(session: Session, params: Params, final: list[Part], scale: 
     piece = apart_piece(session, params, final, scale)
     if piece is not None:               # printed apart: what THIS print's layers mix (`print_piece`)
         final = piece[1]
-    info = _tc_estimate(final, session.extruder(params), colours, st, params.nozzles)
+    pose = print_pose(session, params, final)
+    info = _tc_estimate(turned(final, pose.turn), session.extruder(params), colours, st, params.nozzles)
+    info["pose"] = pose.to_dict()
     rows = colour_rows(session, params, scale)
     if rows:
         info["by_count"] = rows
@@ -2289,11 +2304,49 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
     piece = apart_piece(session, params, final, scale)
     if piece is not None:
         name, final = piece
+    pose = print_pose(session, params, final)
     written, ext = _print_parts(session, params, final)
     if matches:
         written, ext = remap_parts(written, ext, matches)
+    turn = None
+    if any(pose.turn):
+        # The build item turns the print (`printpose`); the parts stay upright, and the file says so, so opening the
+        # export again stands the figure in the ball as before.
+        turn = turn_matrix(pose.turn)
+        made = {**(made or {}), PRINT_TURN: list(pose.turn)}
     return write_project(session.project, name, ext, written, out_path, positions=positions,
-                         settings=with_tower(settings), made=made)
+                         settings=with_tower(settings), made=made, turn=turn)
+
+
+def _paint_digest(parts: list[Part]) -> bytes:
+    """`parts_digest` plus every part's paint and filament: what a print pose depends on."""
+    h = hashlib.blake2b(parts_digest(parts), digest_size=16)
+    for p in parts:
+        h.update(f"{p.extruder}|{p.subtype}|{len(p.tri_extra)}".encode())
+        for i, attrs in p.tri_extra.items():
+            h.update(f"{i}:{attrs};".encode())
+    return h.digest()
+
+
+def print_pose(session: Session, params: Params, final: list[Part]) -> PrintPose:
+    """How `final` (the figure, or the piece printed apart) lies on the bed: `Params.print_turn`, or chosen by
+    `printpose.choose` for fewer colour changes. A flexi stays upright unless turned by hand (its joints are made
+    for the way it was designed to print). Cached per geometry, paint and printer settings."""
+    st = export_settings(session, params) or {}
+    n = len(session.colours(params))
+    allowed = None
+    if params.nozzles and tc.nozzle_count(st) >= 2:
+        allowed = [{params.nozzles[f] if f < len(params.nozzles) else 1} for f in range(n)]
+    requested = (params.print_turn[0], params.print_turn[1]) if params.print_turn is not None else None
+    key = (_paint_digest(final), session.extruder(params), n, requested, repr(allowed),
+           json.dumps({k: st.get(k) for k in ("layer_height", "initial_layer_print_height", "support_threshold_angle",
+                                              "flush_volumes_matrix", "nozzle_diameter")}, sort_keys=True))
+    if key not in session._poses:
+        if len(session._poses) > 8:
+            session._poses.clear()
+        session._poses[key] = choose_pose(final, session.extruder(params), n, st, requested, allowed,
+                                          upright_only=session.obj(params).flexi is not None)
+    return session._poses[key]
 
 
 def _obj_info(session: Session, obj: FigureObject, params: Params) -> dict[str, Any]:
@@ -3037,8 +3090,8 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
         out["x10"] = SliceResult(False, error="a figure printed apart is sliced one piece at a time (no plate of 10)",
                                  copies=10).to_dict()
     elif x10:
-        v = np.vstack([p.vertices for p in final])
-        size = np.ptp(v, axis=0)        # (was assigned to `ext`, the object's filament, and written as it)
+        v = np.vstack([p.vertices for p in turned(final, print_pose(session, params, final).turn)])
+        size = np.ptp(v, axis=0)        # the footprint as it lies on the bed (turned: `print_pose`)
         st = _slice_settings(session, params, needs)
         pos = grid_positions((float(size[0]), float(size[1])), 10, plate_size(st))
         if pos is None:

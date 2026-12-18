@@ -68,14 +68,13 @@ def best_value_count(rows: list[dict], min_jump: int = BEST_JUMP, max_minutes: f
     return best
 
 
-def layer_use(parts: list[Part], object_extruder: int, n_filaments: int, layer_height: float,
-              first_layer: float | None = None) -> np.ndarray:
-    """(layers, n_filaments) bool: which filaments each layer prints (final-mm parts, bed at z = 0)."""
-    lo: list[np.ndarray] = []
-    hi: list[np.ndarray] = []
+def colour_soup(parts: list[Part], object_extruder: int) -> tuple[np.ndarray, np.ndarray]:
+    """Every printed (sub-)triangle of `parts` with its 1-based filament: corners (N, 3, 3) and states (N,). Split
+    paint contributes its leaves, so a turned copy (`layer_use_turned`) needs no paint decoding again."""
+    corners: list[np.ndarray] = []
     st: list[np.ndarray] = []
     for p in parts:
-        if p.subtype != "normal_part":
+        if p.subtype != "normal_part" or len(p.faces) == 0:
             continue
         base = p.extruder or object_extruder
         tri = p.vertices[p.faces]
@@ -91,18 +90,34 @@ def layer_use(parts: list[Part], object_extruder: int, n_filaments: int, layer_h
                 split.append(i)
         keep = np.ones(len(p.faces), bool)
         keep[split] = False
-        lo.append(tri[keep, :, 2].min(axis=1))
-        hi.append(tri[keep, :, 2].max(axis=1))
+        corners.append(tri[keep])
         st.append(state[keep])
         for i in split:
             code = p.tri_extra[i].split('paint_color="', 1)[1].split('"', 1)[0]
-            for corners, s in leaves(parse_tree(code), list(tri[i])):
-                z = np.asarray(corners)[:, 2]
-                lo.append(np.array([z.min()]))
-                hi.append(np.array([z.max()]))
+            for leaf, s in leaves(parse_tree(code), list(tri[i])):
+                corners.append(np.asarray(leaf, np.float64)[None])
                 st.append(np.array([s or base]))
-    return layer_use_arrays(np.concatenate(lo), np.concatenate(hi), np.concatenate(st), n_filaments, layer_height,
-                            first_layer)
+    if not corners:
+        return np.zeros((0, 3, 3)), np.zeros(0, np.int64)
+    return np.concatenate(corners), np.concatenate(st)
+
+
+def layer_use(parts: list[Part], object_extruder: int, n_filaments: int, layer_height: float,
+              first_layer: float | None = None) -> np.ndarray:
+    """(layers, n_filaments) bool: which filaments each layer prints (final-mm parts, bed at z = 0)."""
+    corners, state = colour_soup(parts, object_extruder)
+    z = corners[:, :, 2]
+    return layer_use_arrays(z.min(axis=1), z.max(axis=1), state, n_filaments, layer_height, first_layer)
+
+
+def layer_use_turned(corners: np.ndarray, state: np.ndarray, up: np.ndarray, n_filaments: int,
+                     layer_height: float, first_layer: float | None = None) -> np.ndarray:
+    """`layer_use` of a `colour_soup` turned so that the unit vector `up` (figure frame) points up, on the bed.
+    Pass float32 corners when scoring many turns: half the time of float64, the same layers at print sizes."""
+    z = (corners.reshape(-1, 3) @ up.astype(corners.dtype)).reshape(-1, 3)
+    lo, hi = z.min(axis=1), z.max(axis=1)
+    bottom = lo.min()
+    return layer_use_arrays(lo - bottom, hi - bottom, state, n_filaments, layer_height, first_layer)
 
 
 def layer_use_arrays(zlo: np.ndarray, zhi: np.ndarray, state: np.ndarray, n_filaments: int, layer_height: float,
@@ -116,11 +131,12 @@ def layer_use_arrays(zlo: np.ndarray, zhi: np.ndarray, state: np.ndarray, n_fila
         return np.clip(np.where(z <= first, 0, np.ceil((z - first) / layer_height)), 0, n_layers - 1).astype(int)
 
     a, b = layer(zlo), layer(zhi)
-    use = np.zeros((n_layers + 1, n_filaments), np.int64)
     ok = (state >= 1) & (state <= n_filaments)
-    # Difference array: +1 at a triangle's first layer, -1 after its last.
-    np.add.at(use, (a[ok], state[ok] - 1), 1)
-    np.add.at(use, (b[ok] + 1, state[ok] - 1), -1)
+    # Difference array: +1 at a triangle's first layer, -1 after its last (bincount: np.add.at is ~10x slower).
+    size = (n_layers + 1) * n_filaments
+    f = state[ok] - 1
+    use = (np.bincount(a[ok] * n_filaments + f, minlength=size)
+           - np.bincount((b[ok] + 1) * n_filaments + f, minlength=size)).reshape(n_layers + 1, n_filaments)
     return np.cumsum(use, axis=0)[:n_layers] > 0
 
 

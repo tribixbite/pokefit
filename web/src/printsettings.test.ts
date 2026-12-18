@@ -1,6 +1,6 @@
 /** The Print card's "project's (…)" values (printsettings.ts): the 2026-11-26 audit, finding 19. */
 import { describe, expect, test } from "bun:test";
-import { defaultsFor, settingsSummary } from "./printsettings";
+import { defaultsFor, parseTurn, poseText, settingsSummary } from "./printsettings";
 import type { Config, Params } from "./types";
 
 const cfg = {
@@ -17,5 +17,21 @@ describe("print settings defaults", () => {
     // A preset the engine did not report (an older engine): the project's.
     expect(defaultsFor(params("other"), cfg)?.layer_height).toBe(0.16);
     expect(settingsSummary(params("0.12 fine"), cfg)).toContain("0.12 mm · 3 walls");
+  });
+});
+
+describe("Lies on the bed (print pose)", () => {
+  test("option values read as turns; empty is automatic", () => {
+    expect(parseTurn("")).toBeNull();
+    expect(parseTurn("60,0")).toEqual([60, 0]);
+    expect(parseTurn("0,-90")).toEqual([0, -90]);
+    expect(parseTurn("x,1")).toBeNull();
+  });
+  test("turns read as words", () => {
+    expect(poseText([0, 0])).toBe("upright");
+    expect(poseText([60, 0])).toBe("tipped forward 60°");
+    expect(poseText([-90, 0])).toBe("on its back");
+    expect(poseText([0, 90])).toBe("on its left side");
+    expect(poseText([30, -30])).toBe("tipped forward 30°, leaning right 30°");
   });
 });

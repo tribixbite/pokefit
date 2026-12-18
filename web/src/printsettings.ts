@@ -90,6 +90,7 @@ export function showPrintSettings(p: Params, cfg: Config | null): void {
   }
   $<HTMLSelectElement>("brimSelect").value = p.brim ?? "";
   $<HTMLSelectElement>("plateSelect").value = p.bed_type ?? "";
+  $<HTMLSelectElement>("poseSelect").value = p.print_turn ? p.print_turn.join(",") : "";
   $("printSettingsSum").textContent = settingsSummary(p, cfg);
   layerNote(p, cfg);
 }
@@ -111,4 +112,24 @@ export function bindPrintSettings(host: PrintSettingsHost): void {
   on("infillSelect", (v) => { host.params().infill = num(v); return false; });
   on("brimSelect", (v) => { host.params().brim = v === "" ? null : v as BrimType; return false; });
   on("plateSelect", (v) => { host.params().bed_type = v === "" ? null : v; return false; });
+  // The pose changes the colour-change estimate, so the report is asked again.
+  on("poseSelect", (v) => { host.params().print_turn = parseTurn(v); return true; });
+}
+
+/** A "Lies on the bed" option value ("rx,ry") as a turn; "" = automatic (null). */
+export function parseTurn(v: string): [number, number] | null {
+  if (v === "") return null;
+  const [rx, ry] = v.split(",").map(Number);
+  return Number.isFinite(rx) && Number.isFinite(ry) ? [rx, ry] : null;
+}
+
+/** How a print pose reads in the estimate line ("tipped forward 60°", "upright"). */
+export function poseText(turn: [number, number]): string {
+  const [rx, ry] = turn;
+  const parts: string[] = [];
+  if (rx) parts.push(Math.abs(rx) === 90 ? (rx > 0 ? "on its front" : "on its back")
+    : `tipped ${rx > 0 ? "forward" : "back"} ${Math.abs(rx)}°`);
+  if (ry) parts.push(Math.abs(ry) === 90 ? `on its ${ry > 0 ? "left" : "right"} side`
+    : `leaning ${ry > 0 ? "left" : "right"} ${Math.abs(ry)}°`);
+  return parts.length ? parts.join(", ") : "upright";
 }

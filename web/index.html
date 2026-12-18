@@ -493,6 +493,9 @@
             <label>Brim
               <select id="brimSelect"><option value="">project's</option><option value="auto_brim">auto</option><option value="outer_only">outside only</option><option value="no_brim">none</option></select>
             </label>
+            <label title="How the print lies on the bed. The figure stands the same in the ball; only the print turns, so that fewer layers mix colours (each mix is a filament change). Automatic turns it only when that saves time and needs no more support than upright.">Lies on the bed
+              <select id="poseSelect"><option value="">automatic</option><option value="0,0">upright</option><option value="30,0">tipped forward 30°</option><option value="45,0">tipped forward 45°</option><option value="60,0">tipped forward 60°</option><option value="75,0">tipped forward 75°</option><option value="90,0">on its front</option><option value="-30,0">tipped back 30°</option><option value="-45,0">tipped back 45°</option><option value="-60,0">tipped back 60°</option><option value="-90,0">on its back</option><option value="0,90">on its left side</option><option value="0,-90">on its right side</option></select>
+            </label>
             <label title="The build plate the print is sliced for (its bed temperature and first-layer settings)">Plate
               <select id="plateSelect"><option value="">project's</option><option value="Cool Plate">Cool Plate</option><option value="Engineering Plate">Engineering Plate</option><option value="High Temp Plate">Smooth PEI / High Temp</option><option value="Textured PEI Plate">Textured PEI</option><option value="Supertack Plate">Cool Plate SuperTack</option></select>
             </label>

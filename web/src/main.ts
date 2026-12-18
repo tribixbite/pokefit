@@ -17,11 +17,12 @@ import {
 import { closeSlotPicker, slotPicker, type SlotChoice } from "./slotpicker";
 import { SliceGate } from "./slicegate";
 import { openPrintConfirm, planNamesSlicedNozzles, remapFilamentMap, type ConfirmSource } from "./printconfirm";
-import { bindPrintSettings, showPrintSettings } from "./printsettings";
+import { bindPrintSettings, poseText, showPrintSettings } from "./printsettings";
 import { renderProjectSync } from "./projectsync";
 import { engineWaitText, isLoopback, normaliseUrl, startCommand } from "./beambam";
 import type {
   AmsSlot, Check, Config, FillArea, Params, PrintPlan, RegionView, Report, SliceResult, SliceVariants, SteelRow,
+  PrintPose,
 } from "./types";
 import { browserStore, clearPrefs, readPrefs, REMEMBERED_KEYS, writePrefs } from "./prefs";
 import { UndersideEditor } from "./underside";
@@ -384,7 +385,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
   busy(true, `Loading ${name}…`);
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
-    object_id: null, join: null, join_apart: false, print_piece: 0, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
+    object_id: null, join: null, join_apart: false, print_piece: 0, print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
     texture_details: 0, limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
     fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
@@ -748,6 +749,17 @@ async function completeChecks(rep: Report, seq: number): Promise<void> {
   if (seq === state.seq) show(full);
 }
 
+/** The estimate's note on how the print lies on the bed (Print settings → Lies on the bed). */
+function poseLine(pose: PrintPose | undefined): string {
+  if (!pose) return "";
+  const turned = pose.turn[0] !== 0 || pose.turn[1] !== 0;
+  if (!turned) return pose.auto ? " Printed upright: turning it would not save time." : "";
+  return ` Printed ${poseText(pose.turn)}${pose.auto ? " (automatic)" : ""}: upright it would be ` +
+    `${pose.upright_changes} changes (+${formatDuration(pose.upright_minutes * 60)}), ` +
+    `${Math.round(pose.upright_support_mm2)} vs ${Math.round(pose.support_mm2)} mm² over the support angle, ` +
+    `${pose.upright_height_mm.toFixed(0)} vs ${pose.height_mm.toFixed(0)} mm tall. The figure still stands upright in the ball.`;
+}
+
 function show(rep: Report): void {
   state.report = rep;
   state.focus = null;
@@ -766,7 +778,7 @@ function show(rep: Report): void {
     `${tcv.switches ? ` and ${tcv.switches} nozzle switches` : ""}, ≈ +${formatDuration((tcv.minutes ?? 0) * 60)} and ` +
     `${tcv.purge_g} g of purge.` + (tcv.nozzles === 2 && tcv.one_nozzle && tcv.one_nozzle.changes > (tcv.changes ?? 0)
       ? ` On one nozzle it would be ${tcv.one_nozzle.changes} changes (+${formatDuration(tcv.one_nozzle.minutes * 60)}).` : "") +
-    " Fewer colours cut this most.";
+    " Fewer colours cut this most." + poseLine(tcv.pose);
   $("tcInfo").textContent = tcText;
   $("tcInfo").hidden = !tcText;
   // What the conform step did (bend / flat base), or why it left the figure alone.

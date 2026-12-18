@@ -480,9 +480,12 @@ exist only on the original Windows machine (ask the user for the files).
    flat base: upright 186 changes / 353 min; tipped forward (about X, flame up) 90 deg 90 / 200, 75 deg 64 / 151,
    60 deg 66 / 147. The yellow flame ring at body height is what still mixes. My first sweep said tipping did little
    because the old export's flat base was red (the object's default filament, the flame's): standing up it put red in
-   every layer. Fixed: the base takes the filament of the feet it lies under (`conform.footing_filament`). TODO (asked
-   the user): a print-only tilt (`Params`), chosen by the colour-change estimate, figure still upright in the ball;
-   cost: supports under the face/legs when tipped (eyes then sit on supports). Ask also: peg fit,
+   every layer. Fixed: the base takes the filament of the feet it lies under (`conform.footing_filament`). Built
+   (user: "Yes", automatic with a manual override): `printpose.py`, Print settings "Lies on the bed". Bambu slice of
+   the joined Cyndaquil, 2 magnets, supports where needed: upright 108 layers 6 h 45, 93.8 g, 284 tool-change blocks;
+   auto (forward 60) 147 layers 4 h 27, 63.0 g, 203; both 0 unprimed. Auto scoring ~5 s natively on 470k
+   triangles (cached; slower in Pyodide: TODO measure on the live site). Untested in a real print: magnet pockets
+   print as horizontal holes when tipped (round may come out slightly oval at the top). Ask also: peg fit,
    PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
    at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool
    carries its own profile id (GFL95, GFL03: beambam warns).
