@@ -484,6 +484,10 @@ exist only on the original Windows machine (ask the user for the files).
    spool notes / guessed list named filaments the piece never prints (body's PETG eyes, unmatched blue):
    `printed_filaments` scopes them. Open: a PETG spool chosen for a colour that shares layers with PLA could be a
    stronger warning (or a question) before slicing, not only a note in the send panel.
+   Print 4 PAUSED at layer 36/98 (32 %), the first layer using orange A4 (right nozzle): print_error 0x07008007, new HMS
+   0700_2000_0002_0004 (beambam's table does not know it; 07FF_2000_0002_0004 is "pull the external spool's
+   filament back out of the toolhead", so likely an AMS A feed/retract fault); ams tray_now 0, tray_tar 3 (A4). The
+   yellow base + tower were fine (camera). Waiting on the user at the printer; not resumed remotely.
    **Print orientation for colours (user, 2026-12-18, with a photo of the figure tipped forward: back and flame up)**:
    measured on the joined export (`toolchange.layer_use` + `plan`, 2 nozzles, scratch `orient_bands.py`), WITHOUT the
    flat base: upright 186 changes / 353 min; tipped forward (about X, flame up) 90 deg 90 / 200, 75 deg 64 / 151,
