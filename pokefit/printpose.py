@@ -308,6 +308,7 @@ class PoseModel:
         self.inlet_of = inlet_of if inlet_of and any(i is not None for i in inlet_of) else None
         self.supports = supports
         angle = float(settings.get("support_threshold_angle", 0) or 0) or DEFAULT_SUPPORT_ANGLE
+        self.support_angle = angle                  # degrees (the bed view tints faces past it)
         self.steep = float(np.cos(np.radians(angle)))
         shells = _shells(parts)
         self.shells = [_hull(s) for s in shells]                 # gaps: every connected surface on its own
@@ -326,6 +327,11 @@ class PoseModel:
         self.seen: dict[tuple[tuple[float, float, float], bool], PoseEstimate] = {}
         self.colours = int(len(np.unique(self.state))) if len(self.state) else 0
         self.serial = next(_SERIALS)       # names this model to the page (a reply from another model: new shortlist)
+        self.total_area = float(self.area.sum())
+
+    def filament_area(self, f: int) -> float:
+        """Surface (mm², print size) painted filament f (0-based): what a merge of f into another colour changes."""
+        return float(self.area[self.state == f + 1].sum())      # states are 1-based
 
     def _thin(self) -> tuple[np.ndarray, np.ndarray]:
         """Indices of the quick estimates' triangles and each one's weight (triangles it stands for)."""
@@ -526,6 +532,12 @@ def search(model: PoseModel, n_directions: int = SEARCH_DIRECTIONS, current: Seq
     best distinct poses exactly. Yields progress about every `step_seconds`; the last yield has `shortlist`: up to
     SHORTLIST poses at least SEPARATION apart, fastest first (upright among them when it is that fast)."""
     upright = model.estimate((0.0, 0.0, 0.0))
+    if model.colours < 2:
+        # One colour: no changes to save, and the model's per-layer time does not price a lying figure's longer
+        # layers (VOLUME_S_PER_MM3 is unfitted): upright only, as `choose` does.
+        c = Candidate(upright, False)
+        yield SearchProgress(1, 1, c, [c], c)
+        return
     ups = list(directions(n_directions))
     if current is not None:
         ups.append(up_of(current))

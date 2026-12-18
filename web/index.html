@@ -537,8 +537,10 @@
             <p id="poseSearchText" class="muted" aria-live="polite"></p>
           </div>
           <ol id="poseShortlist" class="pose-list" hidden></ol>
-          <h3 class="pose-sub">Ways to cut the time</h3>
-          <ul id="poseSavings" class="pose-list"></ul>
+          <details id="poseSavingsBlock" class="pose-savings">
+            <summary class="pose-sub">Ways to cut the time <span id="poseSavingsSum" class="muted"></span></summary>
+            <ul id="poseSavings" class="pose-list"></ul>
+          </details>
           <p class="hint">Estimated from the paint and the settings (filament changes, nozzle switches, layers, supports); the slice gives the real time. Nothing here changes the print until you pick it.</p>
         </details>
         <div id="beambamRow" class="beambam-row" hidden>

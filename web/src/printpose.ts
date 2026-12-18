@@ -17,19 +17,25 @@ import { formatDuration } from "./geometry";
 import { poseText } from "./printsettings";
 import type { FigureHit } from "./scene";
 import type {
-  Params, PoseCandidate, PoseEstimate, PoseReply, PrintPose, PoseSearchProgress, SavingOption, SavingsReply, Turn,
+  Params, PoseCandidate, PoseEstimate, PoseFace, PoseReply, PrintPose, PoseSearchProgress, SavingOption, SavingsReply,
+  Turn,
 } from "./types";
 
 export interface PoseHost {
   params(): Params;
   /** False until a figure is open (no session). */
   ready(): boolean;
-  estimate(turn: Turn | null, quick: boolean): Promise<PoseReply | null>;
+  /** `sliced`: the turn of the user's slice, whose estimate comes back as `at_slice`. */
+  estimate(turn: Turn | null, quick: boolean, sliced: Turn | null): Promise<PoseReply | null>;
   searchStart(): Promise<{ search: string }>;
   searchStep(id: string): Promise<PoseSearchProgress>;
   savings(turn: Turn | null): Promise<SavingsReply>;
-  /** Show the figure on the bed in `turn` (null: back in the ball). */
-  showPose(turn: Turn | null): void;
+  /** The user's slice of this print (same figure and settings; any pose), or null: totals then come from it. */
+  sliced(): SliceAnchor | null;
+  /** The engine's turn for the flat area under a tap (`pose_for_face`); null when it cannot (no session). */
+  face(hit: FigureHit): Promise<PoseFace | null>;
+  /** Show the figure on the bed in `turn` (null: back in the ball); `supportAngle`: the project's, in degrees. */
+  showPose(turn: Turn | null, supportAngle?: number): void;
   /** Taps on the 3D view: `fn` gets the tapped face (null: taps orbit again). */
   setPicking(fn: ((hit: FigureHit) => void) | null): void;
   /** The pose (or a setting) changed: analyse again so the report, slice and export use it. */
@@ -93,16 +99,36 @@ export function signedDuration(seconds: number): string {
 }
 
 /** The readout's breakdown of one estimate, against upright's. */
-export function readoutText(e: PoseEstimate, upright: PoseEstimate | null): string {
+/** A pose's total from the user's slice (spec 2.1): the slice's time, moved by the estimated difference between
+ *  this pose and the sliced one. Bambu's time has no track-switch reloads, so they are added on top. */
+export function anchoredSeconds(e: PoseEstimate, atSlice: PoseEstimate, sliceSeconds: number): number {
+  return sliceSeconds + (e.seconds - e.reload_s) - (atSlice.seconds - atSlice.reload_s) + e.reload_s;
+}
+
+/** The slice a pose's totals start from: its Bambu time and the turn it was made in. */
+export interface SliceAnchor {
+  turn: Turn;
+  seconds: number;
+}
+
+export function readoutText(e: PoseEstimate, upright: PoseEstimate | null,
+  anchor: { slice: SliceAnchor; atSlice: PoseEstimate } | null = null): string {
   const bits = [`model ${formatDuration(e.model_s)}`];
   if (e.changes) bits.push(`${e.changes} filament changes ${formatDuration(e.change_s)}`);
   if (e.switches) bits.push(`${e.switches} nozzle switches ${formatDuration(e.switch_s)}`);
   if (e.reloads) bits.push(`${e.reloads} reloads ${formatDuration(e.reload_s)} (spools as loaded)`);
   if (e.support_s >= 30) bits.push(`supports ${formatDuration(e.support_s)}`);
-  let text = `About ${formatDuration(e.seconds)}: ${bits.join(", ")}. ${e.height_mm.toFixed(0)} mm tall, ` +
+  const total = anchor ? anchoredSeconds(e, anchor.atSlice, anchor.slice.seconds) : e.seconds;
+  const from = anchor
+    ? sameTurn(e.turn, anchor.slice.turn) ? " (your slice)" : ` from your slice (${formatDuration(anchor.slice.seconds)} as sliced)`
+    : "";
+  let text = `About ${formatDuration(total)}${from}: ${bits.join(", ")}. ${e.height_mm.toFixed(0)} mm tall, ` +
     `${e.layers} layers, ${Math.round(e.support_mm2)} mm² over the support angle.`;
   const isUpright = e.turn[0] === 0 && e.turn[1] === 0;
-  if (upright && !isUpright) text += ` Upright: ${formatDuration(upright.seconds)} (${signedDuration(e.seconds - upright.seconds)}).`;
+  if (upright && !isUpright) {
+    const up = anchor ? anchoredSeconds(upright, anchor.atSlice, anchor.slice.seconds) : upright.seconds;
+    text += ` Upright: ${formatDuration(up)} (${signedDuration(total - up)}).`;
+  }
   return text;
 }
 
@@ -115,6 +141,19 @@ export function savingText(o: SavingOption): string {
 function sameTurn(a: readonly number[] | null | undefined, b: readonly number[] | null | undefined): boolean {
   if (!a || !b) return !a && !b;
   return normalTurn(a).every((v, i) => v === normalTurn(b)[i]);
+}
+
+/** Two colour dots "from -> to" for a merge row (the colour that goes, the one it becomes). */
+function mergeSwatches(from: string, to: string): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "pose-merge";
+  span.setAttribute("aria-hidden", "true");
+  const a = document.createElement("i");
+  a.style.background = from;
+  const b = document.createElement("i");
+  b.style.background = to;
+  span.append(a, document.createTextNode("→"), b);
+  return span;
 }
 
 export class PosePanel {
@@ -156,6 +195,12 @@ export class PosePanel {
       const num = $<HTMLInputElement>(`${id}N`);
       range.addEventListener("input", () => this.axisMoved(i, snapAngle(+range.value), false));
       range.addEventListener("change", () => this.axisMoved(i, snapAngle(+range.value), true));
+      range.addEventListener("keydown", (ev) => {
+        const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key];
+        if (!ev.shiftKey || step === undefined) return;
+        ev.preventDefault();                       // Shift: 1 degree, not the range's 5
+        this.axisMoved(i, normalTurn(this.shownTurn())[i] + step, true);
+      });
       num.addEventListener("change", () => this.axisMoved(i, +num.value, true));
       // Double-tap the label: that axis back to 0.
       $(`${id}L`).addEventListener("dblclick", () => this.axisMoved(i, 0, true));
@@ -221,8 +266,13 @@ export class PosePanel {
       this.host.showPose(null);
       return;
     }
-    this.host.showPose(this.shownTurn());
+    this.host.showPose(this.shownTurn(), this.supportAngle());
     if (this.host.ready()) void this.ask(this.chosenTurn(), false);
+  }
+
+  /** The project's support threshold (the last exact reply's), else Bambu's default. */
+  private supportAngle(): number {
+    return this.reply?.support_angle ?? 30;
   }
 
   /** The turn on show: the chosen one, else the automatic pose's (once known), else upright. */
@@ -234,7 +284,7 @@ export class PosePanel {
   private setTurn(turn: Turn | null, final: boolean): void {
     const p = this.host.params();
     p.print_turn = turn;
-    if (this.open) this.host.showPose(this.shownTurn());
+    if (this.open) this.host.showPose(this.shownTurn(), this.supportAngle());
     this.renderControls();
     if (final) {
       void this.ask(turn, false);
@@ -276,9 +326,12 @@ export class PosePanel {
     const seq = ++this.seq;
     $("poseReadout").classList.add("pending");
     try {
-      const r = await this.host.estimate(turn, quick);
+      const r = await this.host.estimate(turn, quick, this.host.sliced()?.turn ?? null);
       if (r && seq === this.seq && r.estimate) {
-        if (!quick) this.reply = r;
+        if (!quick) {
+          this.reply = r;
+          if (this.open) this.host.showPose(this.shownTurn(), this.supportAngle());
+        }
         if (this.shortlist.length && r.model !== undefined && r.model !== this.shortlistModel) {
           this.shortlist = [];                      // found for another print (paint, settings or spools changed)
           this.renderShortlist();
@@ -308,7 +361,7 @@ export class PosePanel {
     try {
       const r = await this.host.savings(turn);
       if (seq !== this.savingsSeq) return;
-      this.renderSavings(r.options);
+      this.renderSavings(r.options, r.spools_unread === true);
     } catch (e) {
       if (key === this.savingsKey) this.savingsKey = "";      // ask again next time
       if (seq === this.savingsSeq) {
@@ -379,8 +432,21 @@ export class PosePanel {
     this.host.toast("Tap the face that should lie on the bed.");
     this.host.setPicking((hit) => {
       this.stopPicking();
-      this.setTurn(turnForFace(hit.normal), true);
+      void this.layFace(hit);
     });
+  }
+
+  /** The tapped flat area down: the engine averages the area round the tap (one triangle's normal tilts a facetted
+   *  face); the tapped triangle's own normal when the engine cannot answer. */
+  private async layFace(hit: FigureHit): Promise<void> {
+    let turn = turnForFace(hit.normal);
+    try {
+      const r = await this.host.face(hit);
+      if (r) turn = normalTurn(r.turn);
+    } catch (e) {
+      this.host.toast(`Lay a face down: ${e instanceof Error ? e.message : String(e)}; using the tapped triangle.`);
+    }
+    this.setTurn(turn, true);
   }
 
   private stopPicking(): void {
@@ -421,6 +487,7 @@ export class PosePanel {
       $("poseWarn").replaceChildren();
       $("poseSum").textContent = "";
       $("poseSavings").replaceChildren();
+      $("poseSavingsSum").textContent = "";
     }
   }
 
@@ -443,18 +510,20 @@ export class PosePanel {
 
   private renderReadout(r: PoseReply): void {
     const e = r.estimate;
-    $("poseReadout").textContent = readoutText(e, r.upright) + (e.exact ? "" : " (quick estimate)");
+    const slice = this.host.sliced();
+    const anchor = slice && r.at_slice ? { slice, atSlice: r.at_slice } : null;
+    $("poseReadout").textContent = readoutText(e, r.upright, anchor) + (e.exact ? "" : " (quick estimate)");
     const notes = [...e.warnings];
     if (r.more_support) notes.push("Needs more support than upright.");
     if (r.flexi) notes.push("Flexi figures print upright: links printed lying down can fuse.");
     $("poseWarn").replaceChildren(...notes.map((w) => row(w)));
     const chosen = this.host.params().print_turn;
     if (!chosen) {
-      if (this.open) this.host.showPose(e.turn);
+      if (this.open) this.host.showPose(e.turn, this.supportAngle());
       this.renderControls();                  // the sliders show the automatic pose
     }
     $("poseSum").textContent = `${chosen ? poseText(normalTurn(chosen)) : `automatic: ${poseText(e.turn)}`} · ` +
-      formatDuration(e.seconds);
+      formatDuration(anchor ? anchoredSeconds(e, anchor.atSlice, anchor.slice.seconds) : e.seconds);
   }
 
   private renderShortlist(): void {
@@ -470,7 +539,7 @@ export class PosePanel {
       text.textContent = `${poseText(c.turn)}: ${formatDuration(c.seconds)}${saved}, ${c.changes} filament changes` +
         (c.more_support ? " · needs more support" : "");
       // Tap the row: preview it on the bed; "Use this": print it that way.
-      text.addEventListener("click", () => { if (this.open) this.host.showPose(c.turn); });
+      text.addEventListener("click", () => { if (this.open) this.host.showPose(c.turn, this.supportAngle()); });
       const use = document.createElement("button");
       use.type = "button";
       use.className = "btn";
@@ -481,10 +550,16 @@ export class PosePanel {
     }));
   }
 
-  private renderSavings(options: SavingOption[]): void {
+  private renderSavings(options: SavingOption[], spoolsUnread = false): void {
     const list = $("poseSavings");
+    // The folded list's summary: the best saving (the list is sorted, looks-changing merges last).
+    const best = options.reduce<SavingOption | null>((b, o) => (!b || o.saves_s > b.saves_s ? o : b), null);
+    $("poseSavingsSum").textContent = best ? `· up to ${formatDuration(best.saves_s)} (${best.title})` : "";
+    const unread = spoolsUnread
+      ? [row("Read your printer's spools (Use my printer's AMS) to see which spools and nozzles would be faster.")]
+      : [];
     if (!options.length) {
-      list.replaceChildren(row("Nothing found that saves a minute or more."));
+      list.replaceChildren(row("Nothing found that saves a minute or more."), ...unread);
       return;
     }
     const rows: HTMLElement[] = [];
@@ -503,6 +578,7 @@ export class PosePanel {
       text.className = "pose-row-text";
       const title = document.createElement("strong");
       title.textContent = o.title;
+      if (o.kind === "merge" && o.colour_from && o.colour_to) text.append(mergeSwatches(o.colour_from, o.colour_to));
       const detail = document.createElement("span");
       detail.className = "muted";
       const moves = o.moves.length
@@ -521,7 +597,7 @@ export class PosePanel {
       }
       rows.push(li);
     }
-    list.replaceChildren(...rows);
+    list.replaceChildren(...rows, ...unread);
   }
 }
 

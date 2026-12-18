@@ -1,7 +1,7 @@
 /** "Lies on the bed" helpers (printpose.ts), the bed view's turn matrix (scene.ts) and the latest-wins queue. */
 import { describe, expect, test } from "bun:test";
 import { LatestOnly } from "./latest";
-import { normalTurn, readoutText, savingText, signedDuration, snapAngle, turnForFace, turnForUp, wrapAngle } from "./printpose";
+import { anchoredSeconds, normalTurn, readoutText, savingText, signedDuration, snapAngle, turnForFace, turnForUp, wrapAngle } from "./printpose";
 import { turnMatrix } from "./scene";
 import type { PoseEstimate, SavingOption } from "./types";
 
@@ -82,6 +82,19 @@ describe("readout", () => {
     expect(t).toContain("33 mm tall, 166 layers");
     expect(t).toEndWith("Upright: 6h 34m (−2h 11m).");
     expect(readoutText(up, up)).not.toContain("Upright:");
+  });
+
+  test("totals from the user's slice: the slice's time moved by the estimated difference, reloads on top", () => {
+    const sliced = est({ turn: [60, 0, 0], seconds: 15500, reload_s: 0 });           // the model said 4h 18m
+    const belly = est({ turn: [90, 0, 0], seconds: 20000, reload_s: 4000 });
+    // Bambu said 4h 24m (15840 s) for the sliced pose: belly down = 15840 + (16000 - 15500) + 4000.
+    expect(anchoredSeconds(belly, sliced, 15840)).toBe(20340);
+    expect(anchoredSeconds(sliced, sliced, 15840)).toBe(15840);
+    const anchor = { slice: { turn: [60, 0, 0] as [number, number, number], seconds: 15840 }, atSlice: sliced };
+    expect(readoutText(sliced, null, anchor)).toStartWith("About 4h 24m (your slice):");
+    expect(readoutText(belly, est({ seconds: 25000 }), anchor))
+      .toStartWith("About 5h 39m from your slice (4h 24m as sliced):");
+    expect(readoutText(belly, est({ seconds: 25000 }), anchor)).toContain("Upright: 7h 02m (−1h 23m)");
   });
 
   test("signed durations and saving rows", () => {

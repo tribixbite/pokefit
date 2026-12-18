@@ -47,6 +47,7 @@ export interface WebApi {
   pose_search(sid: string, params: string): string;
   pose_search_next(sid: string, search: string): string;
   pose_save(sid: string, params: string, req: string): string;
+  pose_face(sid: string, params: string, req: string): string;
   run_export(sid: string, params: string): { toJs(o?: object): [string, [string, Uint8Array][]]; destroy(): void };
   /** The printer's state report from the beambam daemon ("" forgets it) -> the config with its `ams`. */
   set_printer(state: string): string;

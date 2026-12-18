@@ -12,8 +12,12 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshBVH, acceleratedRaycast } from "three-mesh-bvh";
 import { base64Bytes, groupFaces } from "./faces";
+import { FocusStack } from "./focusstack";
 import { allowedProfile, innerWallProfile, type RZ } from "./geometry";
 import type { Check, PreviewFaces, Report } from "./types";
+
+/** A camera to go back to (`focusFigure`'s answer). */
+export type SavedView = { position: THREE.Vector3; target: THREE.Vector3 };
 
 /** A tap on the figure: surface point and outward normal in the figure frame at scale 1. */
 export interface FigureHit {
@@ -93,8 +97,11 @@ export class Viewer {
   private overhangs: THREE.Mesh[] = [];
   private frameOffset = new THREE.Vector3();
   private ballWasVisible = true;
-  /** Where the camera was before the bed view framed the figure (`restoreView` on leaving). */
-  private viewBeforeBed: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  /** Views framing the figure (the paint dock, the bed view): they can end in any order (`FocusStack`). */
+  private focus = new FocusStack<SavedView>({
+    focus: (move) => this.focusFigure(move),
+    restore: (saved) => this.restoreView(saved),
+  });
   private overhangTimer = 0;
 
   constructor(private host: HTMLElement) {
@@ -529,18 +536,19 @@ export class Viewer {
       this.figureFrame.position.copy(this.frameOffset);
       this.ballGroup.visible = this.ballWasVisible;
       this.markers.visible = true;
-      if (this.viewBeforeBed) this.restoreView(this.viewBeforeBed);
-      this.viewBeforeBed = null;
+      this.leaveFocus("bed");
       this.requestFrame();
       return;
     }
     const entering = this.printTurn === null;
     if (entering) this.ballWasVisible = this.ballGroup.visible;
+    const same = !entering && this.supportAngle === supportAngle && turn.every((v, i) => v === this.printTurn?.[i]);
+    if (same) return;                            // e.g. the exact reply confirming the turn on show
     this.printTurn = [...turn];
     this.supportAngle = supportAngle;
     this.applyPrintPose();
     // Entering: frame the figure on the bed (the ball view frames the ball, centred above the floor).
-    if (entering && this.figure) this.viewBeforeBed = this.focusFigure(true);
+    if (entering && this.figure) this.enterFocus("bed");
   }
 
   private applyPrintPose(): void {
@@ -574,6 +582,19 @@ export class Viewer {
     grid.rotation.x = Math.PI / 2;               // GridHelper lies in XZ (Y-up): turn it into the XY bed plane
     grid.raycast = () => undefined;
     bed.add(plate, grid);
+    // The figure's front (it faces -Y standing in the ball) as it lies: an arrow on the plate, unless it faces up
+    // or down.
+    const front = new THREE.Vector3(0, -1, 0).applyQuaternion(this.figureFrame.quaternion);
+    front.z = 0;
+    if (front.length() > 0.3) {
+      front.normalize();
+      const reach = Math.max(size.x, size.y) / 2 + 2;
+      const arrow = new THREE.ArrowHelper(front, front.clone().multiplyScalar(reach).setZ(0.05),
+        Math.max(4, span * 0.12), 0x7cc4ff, Math.max(1.5, span * 0.04), Math.max(1, span * 0.025));
+      arrow.name = "front";
+      arrow.traverse((o) => { o.raycast = () => undefined; });
+      bed.add(arrow);
+    }
     this.scene.add(bed);
     this.bed = bed;
     // The tint walks every triangle: rebuilt once the turn has rested, not on every slider step.
@@ -586,7 +607,8 @@ export class Viewer {
     this.requestFrame();
   }
 
-  /** Tint the faces that need support in this pose: facing down steeper than the support angle, off the bed. */
+  /** Tint the faces that need support in this pose (facing down steeper than the support angle, off the bed:
+   *  orange) and the faces resting on the bed (facing down within BED_FLAT of straight, on it: green). */
   private buildOverhangs(): void {
     if (!this.figure) return;
     const steep = Math.cos(THREE.MathUtils.degToRad(this.supportAngle));
@@ -600,6 +622,7 @@ export class Viewer {
       const idx = mesh.geometry.index;
       const n = idx ? idx.count / 3 : pos.count / 3;
       const keep: number[] = [];
+      const rest: number[] = [];
       for (let f = 0; f < n; f++) {
         const i0 = idx ? idx.getX(3 * f) : 3 * f, i1 = idx ? idx.getX(3 * f + 1) : 3 * f + 1, i2 = idx ? idx.getX(3 * f + 2) : 3 * f + 2;
         a.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
@@ -610,21 +633,25 @@ export class Viewer {
         e1.cross(e2);
         const len = e1.length();
         if (!(len > 0)) continue;
-        if (e1.z / len < -steep && (a.z + b.z + c.z) / 3 > ON_BED_MM) keep.push(i0, i1, i2);
+        const z = (a.z + b.z + c.z) / 3;
+        if (e1.z / len < -steep && z > ON_BED_MM) keep.push(i0, i1, i2);
+        else if (e1.z / len < -BED_FLAT && z <= ON_BED_MM) rest.push(i0, i1, i2);
       }
-      if (!keep.length) return;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", pos);
-      geo.setIndex(keep);
-      const overlay = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-        color: 0xff9f43, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide,
-        depthFunc: THREE.LessEqualDepth,
-      }));
-      overlay.name = "overhang";
-      overlay.raycast = () => undefined;
-      overlay.renderOrder = 2;
-      mesh.add(overlay);
-      this.overhangs.push(overlay);
+      for (const [faces, colour] of [[keep, 0xff9f43], [rest, 0x3ecf8e]] as const) {
+        if (!faces.length) continue;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", pos);
+        geo.setIndex([...faces]);
+        const overlay = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+          color: colour, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide,
+          depthFunc: THREE.LessEqualDepth,
+        }));
+        overlay.name = "overhang";
+        overlay.raycast = () => undefined;
+        overlay.renderOrder = 2;
+        mesh.add(overlay);
+        this.overhangs.push(overlay);
+      }
     });
   }
 
@@ -684,6 +711,17 @@ export class Viewer {
     this.controls.update();
     this.requestFrame();
     return saved;
+  }
+
+  /** A view framing the figure begins (`tag`: "paint", "bed"): the camera is saved and (`move`) framed on the figure
+   *  (`FocusStack`). */
+  enterFocus(tag: string, move = true): void {
+    this.focus.enter(tag, move);
+  }
+
+  /** A view framing the figure ends (`FocusStack.leave`: any order). */
+  leaveFocus(tag: string): void {
+    this.focus.leave(tag);
   }
 
   /** Put the camera back (`focusFigure`'s answer). */
@@ -891,6 +929,9 @@ function dot(p: number[], colour: number, r: number): THREE.Mesh {
   m.renderOrder = 10;
   return m;
 }
+
+/** A face rests on the bed when its normal is within this (cosine) of straight down (printpose: -0.95). */
+const BED_FLAT = 0.95;
 
 /** The bed view's overhang tint is rebuilt this long after the turn last changed (ms). */
 const OVERHANG_REST_MS = 150;

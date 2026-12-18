@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .pipeline import (Params, Session, analyse, app_config, auto_simplify, export, inlet_advice, limb_region, open_session, pick, pieces_of_colour, weak_points,
-                       pose_estimate, pose_savings, pose_search_start, pose_search_step,
+                       pose_estimate, pose_for_face, pose_savings, pose_search_start, pose_search_step,
                        print_project as _print_project, reopened,
                        prepare_paint, preview_faces, preview_glb, safe_stem, steel_table)
 from .presets import PresetLibrary, load_settings_file
@@ -223,10 +223,13 @@ def inlets(sid: str, params_json: str, req_json: str) -> str:
 
 
 def pose(sid: str, params_json: str, req_json: str) -> str:
-    """The predicted time of a print pose (`pipeline.pose_estimate`): req = {turn: [rx, ry, rz] | null, quick}."""
+    """The predicted time of a print pose (`pipeline.pose_estimate`): req = {turn: [rx, ry, rz] | null, quick,
+    sliced: the turn of the user's slice | null}."""
     req = json.loads(req_json)
     turn = [float(v) for v in req["turn"]] if req.get("turn") is not None else None
-    return _dump(pose_estimate(_session(sid), Params.from_dict(json.loads(params_json)), turn, bool(req.get("quick"))))
+    sliced = [float(v) for v in req["sliced"]] if req.get("sliced") is not None else None
+    return _dump(pose_estimate(_session(sid), Params.from_dict(json.loads(params_json)), turn, bool(req.get("quick")),
+                               sliced))
 
 
 def pose_search(sid: str, params_json: str) -> str:
@@ -237,6 +240,14 @@ def pose_search(sid: str, params_json: str) -> str:
 def pose_search_next(sid: str, search_id: str) -> str:
     """One step of a pose search (`pipeline.pose_search_step`)."""
     return _dump(pose_search_step(_session(sid), search_id))
+
+
+def pose_face(sid: str, params_json: str, req_json: str) -> str:
+    """"Lay a face down" (`pipeline.pose_for_face`): req = {point, normal} (figure frame, scale 1)."""
+    req = json.loads(req_json)
+    normal = [float(v) for v in req["normal"]] if req.get("normal") is not None else None
+    return _dump(pose_for_face(_session(sid), Params.from_dict(json.loads(params_json)),
+                               [float(v) for v in req["point"]], normal))
 
 
 def pose_save(sid: str, params_json: str, req_json: str) -> str:

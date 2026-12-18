@@ -87,11 +87,24 @@ const [paintedJson] = api.run_export(loaded.session, painted).toJs({ create_prox
 
 // "Lies on the bed": a pose estimate (exact and quick), the stepped Fastest search, and the ways to cut the time.
 const poseFrom = secs();
-const poseUp = JSON.parse(api.pose(loaded.session, painted, JSON.stringify({ turn: [0, 0, 0] })));
+const msOf = <T>(fn: () => T): [T, number] => {
+  const t0 = performance.now();
+  const out = fn();
+  return [out, performance.now() - t0];
+};
+// Upright first (builds the pose model), then an exact estimate of another turn, timed on its own.
+const poseUp = JSON.parse(api.pose(loaded.session, painted, JSON.stringify({ turn: [0, 0, 0], sliced: [0, 90, 0] })));
+const [poseLeanJson, exactMs] = msOf(() => api.pose(loaded.session, painted, JSON.stringify({ turn: [30, 20, 0] })));
+const poseLean = JSON.parse(poseLeanJson);
+if (!(poseLean.estimate?.exact) || exactMs > 1000) {
+  throw new Error(`exact pose estimate took ${exactMs.toFixed(0)} ms (limit 1 s): ${poseLeanJson.slice(0, 200)}`);
+}
+if (poseUp.at_slice?.turn.join() !== "0,90,0") throw new Error(`pose at_slice: ${JSON.stringify(poseUp.at_slice)}`);
 const poseSide = JSON.parse(api.pose(loaded.session, painted, JSON.stringify({ turn: [0, 90, 30], quick: true })));
 if (!(poseUp.estimate?.seconds > 0) || poseUp.estimate.turn.join() !== "0,0,0" || poseSide.estimate.turn.join() !== "0,90,30") {
   throw new Error(`pose estimate: ${JSON.stringify(poseUp).slice(0, 200)} / ${JSON.stringify(poseSide).slice(0, 200)}`);
 }
+const searchFrom = performance.now();
 const searchId = JSON.parse(api.pose_search(loaded.session, painted)).search;
 let poseStep = { finished: false, done: 0, total: 0, shortlist: [] as { turn: number[]; seconds: number }[] };
 let poseSteps = 0;
@@ -99,13 +112,20 @@ while (!poseStep.finished && poseSteps < 400) {
   poseStep = JSON.parse(api.pose_search_next(loaded.session, searchId));
   poseSteps++;
 }
+const searchMs = performance.now() - searchFrom;
+if (searchMs > 20000) throw new Error(`pose search took ${(searchMs / 1000).toFixed(1)} s (limit 20 s)`);
 const saves = JSON.parse(api.pose_save(loaded.session, painted, JSON.stringify({ turn: [0, 0, 0] })));
+// Lay a face down: the left leg's outer side (tapped above for paint) to the bed: lying on its left side.
+const face = JSON.parse(api.pose_face(loaded.session, painted, JSON.stringify({ point: [-13, 0, 6], normal: [-1, 0, 0] })));
+if (!(face.faces >= 1) || face.turn.join() !== "0,-90,0") throw new Error(`pose face: ${JSON.stringify(face)}`);
 if (!poseStep.finished || !poseStep.shortlist?.length || !Array.isArray(saves.options)) {
   throw new Error(`pose search: ${JSON.stringify(poseStep).slice(0, 300)}; savings ${JSON.stringify(saves).slice(0, 200)}`);
 }
 console.log(`[${secs()} s] pose (from ${poseFrom} s): upright ${Math.round(poseUp.estimate.seconds / 60)} min, side ` +
-  `${Math.round(poseSide.estimate.seconds / 60)} min (quick); fastest ${poseStep.shortlist[0].turn.join(",")} ` +
-  `${Math.round(poseStep.shortlist[0].seconds / 60)} min in ${poseSteps} steps; ${saves.options.length} ways to cut ` +
+  `${Math.round(poseSide.estimate.seconds / 60)} min (quick); exact ${exactMs.toFixed(0)} ms; fastest ` +
+  `${poseStep.shortlist[0].turn.join(",")} ${Math.round(poseStep.shortlist[0].seconds / 60)} min in ${poseSteps} ` +
+  `steps, ${(searchMs / 1000).toFixed(1)} s; face down ${face.turn.join(",")} (${face.faces} faces); ` +
+  `${saves.options.length} ways to cut ` +
   `the time (${saves.options.map((o: { kind: string }) => o.kind).join(", ")})`);
 
 // The site printing through beambam: the daemon's state report in (two loaded spools near the two colours,

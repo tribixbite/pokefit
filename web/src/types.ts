@@ -498,6 +498,10 @@ export interface PoseReply {
   flexi: boolean;
   /** The pose model's serial: another one (paint, settings or spools changed) makes a found shortlist stale. */
   model?: number;
+  /** The project's support threshold angle (degrees): the bed view tints faces past it. */
+  support_angle?: number;
+  /** The exact estimate of the pose the user's slice was made in (asked with `sliced`): totals from the slice. */
+  at_slice?: PoseEstimate;
 }
 
 /** A pose the "Fastest" search offers. */
@@ -534,11 +538,25 @@ export interface SavingOption {
   delta_e?: number;
   colour_from?: string;
   colour_to?: string;
+  /** merge: the surface that changes colour (mm², print size) and its share of the whole. */
+  area_mm2?: number;
+  area_share?: number;
+}
+
+/** pokefit/pipeline.pose_for_face: the turn laying a tapped flat area on the bed. */
+export interface PoseFace {
+  turn: Turn;
+  /** The flat area's outward normal (figure frame), its triangle count and area (file mm²). */
+  normal: number[];
+  faces: number;
+  area_mm2: number;
 }
 
 export interface SavingsReply {
   now: PoseEstimate | null;
   options: SavingOption[];
+  /** A two-nozzle printer whose spools were never read: the spool / nozzle ways are unknown, not absent. */
+  spools_unread?: boolean;
 }
 
 /** pokefit/printpose.PrintPose: the print's turn, and its cost against printing upright. */

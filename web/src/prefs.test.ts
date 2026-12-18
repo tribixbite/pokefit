@@ -23,6 +23,14 @@ describe("remembered settings", () => {
     expect(pickPrefs(p, DEFAULTS)).toEqual({ figure_height: 25.4, flat_fill: 0, steel: "M8" });
   });
 
+  it("never remembers how a print lies on the bed (it belongs to one figure)", () => {
+    const s = memory();
+    writePrefs(s, { ...DEFAULTS, print_turn: [90, 0, 0], flat_fill: 0 } as Params, DEFAULTS);
+    expect(readPrefs(s)).toEqual({ flat_fill: 0 });
+    s.setItem("pokefit.prefs.v1", JSON.stringify({ print_turn: [60, 0, 0] }));
+    expect(readPrefs(s)).toEqual({});
+  });
+
   it("round-trips through storage and forgets when back at the defaults", () => {
     const s = memory();
     writePrefs(s, { ...DEFAULTS, figure_height: 25.4, flat_fill: 0 }, DEFAULTS);

@@ -9,7 +9,7 @@
  */
 import type {
   WeakReport,
-  InletAdvice, PoseReply, PoseSearchProgress, SavingsReply, Turn,
+  InletAdvice, PoseFace, PoseReply, PoseSearchProgress, SavingsReply, Turn,
   ColourPiece, Config, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintMapping, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
 } from "./types";
 import { versioned } from "./version";
@@ -378,9 +378,10 @@ export async function inletAdvice(session: string, params: Params, slots: number
  *  print with. `quick`: the thinned estimate for a moving slider. In the browser engine a quick call replaced by a
  *  newer one while it waited resolves null (the worker's latest-wins queue). */
 export async function poseEstimate(session: string, params: Params, turn: Turn | null,
-  quick = false): Promise<PoseReply | null> {
-  if (mode === "local") return postJson<PoseReply>("/api/pose", { session, params, turn, quick });
-  const r = await call<string | null>("pose", [session, JSON.stringify(params), JSON.stringify({ turn, quick })]);
+  quick = false, sliced: Turn | null = null): Promise<PoseReply | null> {
+  if (mode === "local") return postJson<PoseReply>("/api/pose", { session, params, turn, quick, sliced });
+  const r = await call<string | null>("pose", [session, JSON.stringify(params),
+    JSON.stringify({ turn, quick, sliced })]);
   return r === null ? null : json<PoseReply>(r);
 }
 
@@ -393,6 +394,14 @@ export async function poseSearchStart(session: string, params: Params): Promise<
 export async function poseSearchStep(session: string, search: string): Promise<PoseSearchProgress> {
   if (mode === "local") return postJson<PoseSearchProgress>("/api/pose/search/step", { session, search });
   return json<PoseSearchProgress>(await call("poseSearchStep", [session, search]));
+}
+
+/** "Lay a face down": the turn putting the flat area under a tap on the bed (pokefit/pipeline.py `pose_for_face`;
+ *  point and normal in the figure frame, scale 1, as `pick`). */
+export async function poseFace(session: string, params: Params, point: number[], normal: number[] | null):
+  Promise<PoseFace> {
+  if (mode === "local") return postJson<PoseFace>("/api/pose/face", { session, params, point, normal });
+  return json<PoseFace>(await call("poseFace", [session, JSON.stringify(params), JSON.stringify({ point, normal })]));
 }
 
 /** Ways to make a pose print faster, each with its predicted time (pokefit/pipeline.py `pose_savings`). */

@@ -575,6 +575,12 @@ body.painting .fit-pill, body.painting .view-legend { display: none; }
 .pose-row-text { flex: 1; min-width: 0; line-height: 1.4; cursor: pointer; }
 .pose-row .btn { flex: none; min-height: 40px; }
 .pose-looks { color: var(--muted); margin-top: 4px; }
+.pose-savings > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px;
+  flex-wrap: wrap; }
+.pose-savings > summary .muted { font-weight: 400; }
+/* A merge row: the colour that goes and the one it becomes. */
+.pose-merge { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; vertical-align: middle; }
+.pose-merge i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); display: inline-block; }
 @media (max-width: 480px) {
   .pose-axis { grid-template-columns: 1fr auto; }
   .pose-axis label { grid-column: 1 / -1; }

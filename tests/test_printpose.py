@@ -264,6 +264,8 @@ def test_session_estimates_search_and_savings(striped_file: Path, tmp_path: Path
     assert quick["estimate"]["seconds"] == pytest.approx(r["estimate"]["seconds"], rel=0.2)
     auto = pose_estimate(s, params)
     assert auto["auto"] and auto["estimate"]["turn"] != [0.0, 0.0, 0.0]
+    anchored = pose_estimate(s, params, [0, 0, 0], sliced=[0, 90, 0])
+    assert anchored["at_slice"] == r["estimate"] and "at_slice" not in r       # the sliced pose's exact estimate
 
     sid = pose_search_start(s, params)["search"]
     p: dict = {}
@@ -338,7 +340,7 @@ def test_a_search_goes_stale_when_the_print_changes(striped_file: Path, tmp_path
 def test_savings_price_the_split_the_estimate_uses(tmp_path: Path) -> None:
     """Pinned nozzles: the spool ways are priced on the pinned split (a move row once priced against Bambu's own
     split claimed to save 1961 s on a print with no reloads at all)."""
-    from pokefit.pipeline import BUNDLED_REFERENCE
+    from pokefit.pipeline import BUNDLED_REFERENCE, inlet_advice
     from pokefit.printer import AmsSlot
     scene = trimesh.Scene()
     for i, c in enumerate([(249, 140, 54), (244, 238, 42), (249, 140, 54), (244, 238, 42)]):
@@ -363,3 +365,158 @@ def test_savings_price_the_split_the_estimate_uses(tmp_path: Path) -> None:
             assert not inlet_rows                                 # nothing to save on a print without reloads
         for o in inlet_rows:
             assert o["seconds"] >= sv["now"]["seconds"] - sv["now"]["reload_s"] - 1
+        # The same ways, priced alike, as the send panel's question (`inlet_advice`) for this split.
+        plan = s.spool_plan(p)
+        assert plan is not None
+        advice = inlet_advice(s, p, [a.slot for a in plan.spools], sv["now"]["nozzle_of"])
+        ways = [o for o in advice.get("options", []) if o["kind"] != "keep"]
+        assert sorted(o["kind"] for o in ways if advice["seconds"] - o["seconds"] >= 60) == \
+            sorted(o["kind"] for o in inlet_rows)
+        for o in inlet_rows:
+            w = next(x for x in ways if x["kind"] == o["kind"])
+            assert o["saves_s"] == pytest.approx(advice["seconds"] - w["seconds"], abs=1)
+
+
+# ------------------------------------------------------------------------------------------------ robustness (spec 6)
+
+RGB = ["#E02020", "#20C040", "#2040E0"]   # the striped file's three filaments (the file names only one)
+
+
+def test_a_failing_pose_never_stops_the_analysis(striped_file: Path, tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    from pokefit import pipeline as pl
+    s = open_session(striped_file, BALL_3MF, None, tmp_path)
+    params = Params(magnets=0, colours=RGB)
+    rep, _ = analyse(s, params)
+    check = next(c for c in rep.checks if c["id"] == "pose")
+    assert check["status"] == "info" and check["message"].startswith("Prints ") and "upright" in check["message"]
+
+    def boom(*_: object, **__: object) -> None:
+        raise RuntimeError("no pose today")
+    monkeypatch.setattr(pl, "print_pose", boom)
+    rep, final = analyse(s, Params(magnets=0, colours=RGB, layer_height=0.28))        # a new analysis, not the cached one
+    check = next(c for c in rep.checks if c["id"] == "pose")
+    assert check["status"] == "warn" and "prints upright" in check["message"] and "no pose today" in check["message"]
+    assert "pose" not in rep.toolchange and rep.toolchange["changes"] >= 0
+    assert pl.safe_pose(s, params, final) is None
+
+
+def test_one_colour_searches_only_upright() -> None:
+    col = striped_column(2)
+    col.tri_extra = {}
+    m = model([col], n=1)
+    last = pp.finish(m)
+    assert last.shortlist is not None and [c.estimate.turn for c in last.shortlist] == [(0.0, 0.0, 0.0)]
+    assert last.calm is not None and last.calm.estimate.turn == (0.0, 0.0, 0.0)
+
+
+def test_merge_rows_say_how_much_changes_colour_and_unread_spools_are_flagged(striped_file: Path,
+                                                                              tmp_path: Path) -> None:
+    m = model([striped_column(2)])
+    parts = [m.filament_area(f) for f in range(3)]
+    assert all(a > 0 for a in parts) and sum(parts) == pytest.approx(m.total_area, rel=1e-5)
+    s = open_session(striped_file, BALL_3MF, None, tmp_path)
+    params = Params(magnets=0)
+    analyse(s, params)
+    sv = pose_savings(s, params, [0, 0, 0])
+    st = s.settings(params) or {}
+    assert sv["spools_unread"] == (tc.nozzle_count(st) >= 2)
+    for o in sv["options"]:
+        if o["kind"] == "merge":
+            assert 0 < o["area_share"] < 1 and o["area_mm2"] > 0
+
+
+def test_lay_a_face_down_averages_the_flat_area(tmp_path: Path) -> None:
+    """A tilted box whose top is facetted with noise: the turn puts the whole face's mean normal down, where the
+    tapped triangle alone would tilt it by its own noise."""
+    from pokefit.pipeline import pose_for_face
+    box = trimesh.creation.box((20.0, 20.0, 10.0))
+    for _ in range(3):
+        box = box.subdivide()
+    v = np.asarray(box.vertices, float).copy()
+    top = np.isclose(v[:, 2], 5.0)
+    rng = np.random.default_rng(3)
+    v[top, 2] += rng.uniform(-0.12, 0.12, top.sum())            # a facetted, not quite flat, top
+    tilt = trimesh.transformations.rotation_matrix(math.radians(20), [1, 0, 0])
+    mesh = trimesh.Trimesh(v, box.faces, process=False)
+    mesh.apply_transform(tilt)
+    path = write_inline_3mf(tmp_path / "box.3mf", mesh, np.eye(4))
+    s = open_session(path, BALL_3MF, None, tmp_path / "w")
+    params = Params(magnets=0)
+    part = s.base_parts(params)[0]
+    tri = part.vertices[part.faces]
+    nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = np.linalg.norm(nrm, axis=1)
+    unit = nrm / area[:, None]
+    up_dir = tilt[:3, :3] @ np.array([0.0, 0.0, 1.0])
+    on_top = unit @ up_dir > math.cos(math.radians(8))
+    mean = (nrm[on_top]).sum(axis=0)
+    mean /= np.linalg.norm(mean)
+    worst = int(np.argmin(np.where(on_top, unit @ mean, 2.0)))  # the noisiest top triangle
+    assert angle_between(unit[worst], mean) > 1.0
+    hit = tri[worst].mean(axis=0)
+    r = pose_for_face(s, params, hit.tolist(), unit[worst].tolist())
+    assert r["faces"] > 0.9 * on_top.sum() and r["area_mm2"] == pytest.approx(area[on_top].sum() / 2, rel=0.1)
+    down = -rotation(r["turn"])[2]                              # the figure-frame direction that now faces the bed
+    assert angle_between(down, mean) < 0.3
+    assert angle_between(-rotation(turn_for_up(-unit[worst]))[2], mean) > 1.0     # the tapped triangle alone: off
+
+
+def test_merging_offers_only_close_colours_and_cuts_changes(striped_file: Path, tmp_path: Path) -> None:
+    s = open_session(striped_file, BALL_3MF, None, tmp_path)
+    params = Params(magnets=0, colours=["#E02020", "#D82A24", "#2040E0"])     # 1 and 2 within ΔE 25, 3 far
+    analyse(s, params)
+    sv = pose_savings(s, params, [0, 0, 0])
+    merges = [o for o in sv["options"] if o["kind"] == "merge"]
+    assert merges and all(sorted(o["apply"]["merge"]) == [1, 2] for o in merges)
+    assert all(o["delta_e"] <= 25 and o["seconds"] < sv["now"]["seconds"] for o in merges)
+    assert [o["kind"] for o in sv["options"]][-len(merges):] == ["merge"] * len(merges)     # listed last
+
+
+def test_quick_estimates_rank_like_exact_ones_on_a_big_banded_sphere() -> None:
+    """A 330k-triangle sphere painted in tilted bands: the thinned soup keeps the changes within 5 % and the order of
+    the poses, at a fraction of the time."""
+    import time
+    m = trimesh.creation.icosphere(subdivisions=7, radius=12.0)
+    v = np.asarray(m.vertices, float).copy()
+    v[:, 2] += 12.0
+    f = np.asarray(m.faces, np.int64)
+    c = v[f].mean(axis=1)
+    band = (np.floor((c[:, 2] + 0.5 * c[:, 0]) / 2.5).astype(int) % 3) + 1
+    part = Part("sphere", 1, v, f, {i: f'paint_color="{CODES[int(b)]}"' for i, b in enumerate(band)}, "normal_part")
+    pm = model([part])
+    assert len(pm.state) > pp.COARSE_MAX and pm.thinned
+    turns = [(0.0, 0.0), (0.0, 63.4), (45.0, 0.0), (90.0, 30.0)]
+    quick = [pm.estimate(t, quick=True) for t in turns]       # first: a quick ask takes a cached exact answer
+    exact = [pm.estimate(t) for t in turns]
+    for e, q in zip(exact, quick):
+        assert abs(q.changes - e.changes) <= max(2, 0.05 * e.changes) and not q.exact
+    assert np.argsort([e.seconds for e in exact]).tolist() == np.argsort([q.seconds for q in quick]).tolist()
+    t0 = time.perf_counter()
+    for k in range(10):
+        pm.estimate((10.0 + k, 5.0), quick=True)
+    assert (time.perf_counter() - t0) / 10 < 0.15          # loose: the spec's 15 ms target, on any CI machine
+
+
+CYNDAQUIL = Path(__file__).resolve().parents[1] / "printed" / "cyndaquil" / "Cyndaquil.3mf"
+
+
+@pytest.mark.skipif(not CYNDAQUIL.exists(), reason="the user's Cyndaquil (printed/, not in the repo)")
+def test_the_joined_cyndaquil_matches_its_calibration() -> None:
+    """NOTES 32's table: the model's filament changes per pose on the joined Cyndaquil (2 magnets), the automatic
+    pose and the search time."""
+    import time
+    s = open_session(CYNDAQUIL)
+    params = Params(magnets=2)
+    analyse(s, params)
+    table = {(0, 0): 186, (60, 0): 80, (90, 0): 112, (0, 90): 170, (-124, 0): 84}
+    for (rx, ry), changes in table.items():
+        e = pose_estimate(s, params, [rx, ry, 0])["estimate"]
+        assert abs(e["changes"] - changes) <= 2, ((rx, ry), e["changes"])
+    auto = pose_estimate(s, params)
+    assert auto["auto"] and abs(auto["estimate"]["turn"][0] - 60) <= 5
+    t0 = time.perf_counter()
+    sid = pose_search_start(s, params)["search"]
+    while not pose_search_step(s, sid)["finished"]:
+        pass
+    assert time.perf_counter() - t0 < 6.0

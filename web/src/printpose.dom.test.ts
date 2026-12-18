@@ -6,8 +6,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { readFileSync } from "node:fs";
-import type { PoseHost, PosePanel as Panel } from "./printpose";
-import type { Params, PoseEstimate, PoseReply, PoseSearchProgress, SavingOption, SavingsReply, Turn } from "./types";
+import { formatDuration } from "./geometry";
+import type { PoseHost, PosePanel as Panel, SliceAnchor } from "./printpose";
+import type { Params, PoseEstimate, PoseFace, PoseReply, PoseSearchProgress, SavingOption, SavingsReply, Turn } from "./types";
 
 beforeAll(() => GlobalRegistrator.register());
 afterAll(() => GlobalRegistrator.unregister());
@@ -41,8 +42,12 @@ class FakeHost implements PoseHost {
   picking: ((hit: { point: number[]; normal: number[] }) => void) | null = null;
   params(): Params { return this.p; }
   ready(): boolean { return true; }
-  estimate(turn: Turn | null, quick: boolean): Promise<PoseReply | null> {
+  slice: SliceAnchor | null = null;
+  sliced(): SliceAnchor | null { return this.slice; }
+  slicedAsked: (Turn | null)[] = [];
+  estimate(turn: Turn | null, quick: boolean, sliced: Turn | null = null): Promise<PoseReply | null> {
     const d = deferred<PoseReply | null>();
+    this.slicedAsked.push(sliced);
     this.asked.push({ turn, quick, answer: d.resolve });
     return d.promise;
   }
@@ -52,13 +57,25 @@ class FakeHost implements PoseHost {
     return this.steps.shift() ?? { done: 1, total: 1, finished: true, best: null, shortlist: [] };
   }
   savingsCalls = 0;
+  /** The engine's face answer (null: the fallback, the tapped triangle's normal); `fail` makes it throw. */
+  faceReply: PoseFace | null = null;
+  faceFails = false;
+  async face(): Promise<PoseFace | null> {
+    if (this.faceFails) throw new Error("no triangle near that point");
+    return this.faceReply;
+  }
   async savings(): Promise<SavingsReply> { this.savingsCalls++; return this.savingsReply; }
-  showPose(turn: Turn | null): void { this.shown.push(turn); }
+  angles: (number | undefined)[] = [];
+  showPose(turn: Turn | null, supportAngle?: number): void {
+    this.shown.push(turn);
+    this.angles.push(supportAngle);
+  }
   setPicking(fn: ((hit: { point: number[]; normal: number[] }) => void) | null): void { this.picking = fn; }
   changed(): void { this.changes++; }
   mergeColour(k: number, j: number): boolean { this.merged.push([k, j]); return true; }
   useSpools(slots: number[]): void { this.spools.push(slots); }
-  toast(): void {}
+  toasts: string[] = [];
+  toast(text: string): void { this.toasts.push(text); }
 }
 
 const reply = (turn: Turn, seconds: number, exact = true): PoseReply => ({
@@ -213,11 +230,55 @@ describe("PosePanel", () => {
     expect(host.picking).not.toBeNull();                                   // painting keeps its taps
   });
 
-  test("Lay a face down turns that face to the bed", () => {
+  test("Shift + arrow turns one degree; the bed view gets the project's support angle", async () => {
+    const block = $<HTMLDetailsElement>("poseBlock");
+    block.open = true;
+    block.dispatchEvent(new Event("toggle"));
+    host.asked.at(-1)?.answer({ ...reply([60, 0, 0], 14000), support_angle: 40 });
+    await flush();
+    expect(host.angles.at(-1)).toBe(40);
+    const rx = $<HTMLInputElement>("poseRx");
+    host.p.print_turn = [60, 0, 0];
+    rx.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+    expect(host.p.print_turn).toEqual([61, 0, 0]);
+    rx.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true }));
+    rx.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true }));
+    expect(host.p.print_turn).toEqual([59, 0, 0]);
+    rx.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));   // no Shift: the range's own
+    expect(host.p.print_turn).toEqual([59, 0, 0]);
+    expect(host.angles.at(-1)).toBe(40);
+  });
+
+  test("with a slice of this print, totals come from it", async () => {
+    host.slice = { turn: [60, 0, 0], seconds: 15840 };
+    $("posePresets").querySelector<HTMLButtonElement>('button[data-turn="90,0,0"]')?.click();
+    expect(host.slicedAsked.at(-1)).toEqual([60, 0, 0]);
+    host.asked.at(-1)?.answer({ ...reply([90, 0, 0], 20000), at_slice: est([60, 0, 0], 15500) });
+    await flush();
+    expect($("poseReadout").textContent).toContain("from your slice (4h 24m as sliced)");
+    expect($("poseSum").textContent).toEndWith(formatDuration(15840 + 20000 - 15500));
+  });
+
+  test("Lay a face down turns that face to the bed", async () => {
     $("poseFace").click();
     expect($("poseFace").getAttribute("aria-pressed")).toBe("true");
-    host.picking?.({ point: [0, 0, 0], normal: [0, 1, 0] });            // the back face
-    expect(host.p.print_turn).toEqual([-90, 0, 0]);                        // the back on the bed: on its back
+    host.picking?.({ point: [0, 0, 0], normal: [0, 1, 0] });            // the back face; the engine has no answer
     expect(host.picking).toBeNull();
+    await flush();
+    expect(host.p.print_turn).toEqual([-90, 0, 0]);                        // the back on the bed: on its back
+  });
+
+  test("Lay a face down takes the engine's flat-area turn, and the tap's normal when it fails", async () => {
+    host.faceReply = { turn: [-88.2, 1.5, 0], normal: [0, 0.99, 0.03], faces: 40, area_mm2: 12 };
+    $("poseFace").click();
+    host.picking?.({ point: [0, 0, 0], normal: [0, 1, 0] });
+    await flush();
+    expect(host.p.print_turn).toEqual([-88.2, 1.5, 0]);
+    host.faceFails = true;
+    $("poseFace").click();
+    host.picking?.({ point: [0, 0, 0], normal: [0, 0, 1] });             // the top down: upside down
+    await flush();
+    expect(host.p.print_turn).toEqual([180, 0, 0]);
+    expect(host.toasts.at(-1)).toContain("using the tapped triangle");
   });
 });

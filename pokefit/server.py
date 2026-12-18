@@ -19,6 +19,7 @@ API (all JSON unless noted):
   POST /api/pose {session, params, turn: [rx, ry, rz] | null, quick?} -> pipeline.pose_estimate (time of a print pose)
   POST /api/pose/search {session, params} -> {search}; POST /api/pose/search/step {session, search} -> progress
   POST /api/pose/savings {session, params, turn?, slots?, nozzles?} -> pipeline.pose_savings (what saves time)
+  POST /api/pose/face {session, params, point, normal?} -> pipeline.pose_for_face (lay that flat area down)
   POST /api/weak_points {session, params} -> {scale, height_mm, points: [{grade, force_n, width_mm, ... part, face,
                           view_faces}], grades, probe_mm, seconds}
   POST /api/limb        {session, params, point, normal | part, face; angle?} -> {part, face, faces, share, length_mm, joined}
@@ -49,7 +50,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, analyse, app_config, auto_simplify, export, reopened,
-                       inlet_advice, input_checks, limb_region, weak_points, pose_estimate, pose_savings,
+                       inlet_advice, input_checks, limb_region, weak_points, pose_estimate, pose_for_face, pose_savings,
                        pose_search_start, pose_search_step,
                        open_session, pick, pieces_of_colour, prepare_paint, preview_faces, preview_glb, safe_stem,
                        slice_variants, steel_table)
@@ -617,9 +618,10 @@ class Handler(BaseHTTPRequestHandler):
         s, lock = _session(body.get("session"))
         params = _params(body)
         turn = self._turn(body)
+        sliced = self._turn({"turn": body.get("sliced")})
         with lock:
             try:
-                res = pose_estimate(s, params, turn, bool(body.get("quick")))
+                res = pose_estimate(s, params, turn, bool(body.get("quick")), sliced)
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from exc
         self._json(res)
@@ -657,6 +659,19 @@ class Handler(BaseHTTPRequestHandler):
                 res = pose_savings(s, params, turn, slots, nozzles)
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from exc
+        self._json(res)
+
+    def post_pose_face(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        params = _params(body)
+        try:
+            point = [float(v) for v in body["point"]][:3]
+            normal = [float(v) for v in body["normal"]][:3] if body.get("normal") else None
+            with lock:
+                res = pose_for_face(s, params, point, normal)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ApiError(400, f"bad face: {exc}") from exc
         self._json(res)
 
     def post_colour_pieces(self, q: dict[str, str]) -> None:

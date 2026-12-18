@@ -92,12 +92,17 @@
 - A multi-colour print is turned on the bed so fewer layers mix colours (Print card -> "Lies on the bed"). The
   figure stands the same in the ball; only the print file's placement turns. Presets (automatic, upright, belly
   down, on its back, left/right side), three sliders for any turn (tip forward/back, lean left/right, spin on the
-  bed), "Lay a face down" (tap a face), and "Fastest…" (tries every direction in steps, Cancel, a shortlist of
+  bed; Shift + arrow keys turn 1 degree), "Lay a face down" (tap a flat face: the whole flat area round the tap
+  goes down), and "Fastest…" (tries every direction in steps, Cancel, a shortlist of
   distinct poses with their times). The predicted time updates while a slider moves (filament changes, nozzle
-  switches, track-switch reloads for the spools as loaded, layers, supports) and is compared with upright; the 3D
-  view shows the figure on the bed with the faces needing support tinted. "Ways to cut the time" lists what other
-  spools, another nozzle split, moving a spool by hand, printing two close colours as one, thicker layers or the
-  fastest pose would save, each with its time; nothing changes until you pick one. Automatic takes the fastest
+  switches, track-switch reloads for the spools as loaded, layers, supports) and is compared with upright; after a
+  Slice, every pose's total starts from the slice's own time ("from your slice"). The 3D view shows the figure on
+  the bed with the faces needing support (the project's support angle) tinted orange, the faces resting on the bed
+  green, and an arrow at its front. The report's "Print pose" check says how it lies and warns about empty layers,
+  pieces in mid-air or little bed contact; if the pose cannot be worked out the print stands upright. "Ways to cut the time" lists what other
+  spools, another nozzle split, moving a spool by hand, printing two close colours as one (with both colours and
+  how much of the surface changes), thicker layers or the fastest pose would save, each with its time (spool ways
+  need the printer's spools read first); nothing changes until you pick one. Automatic takes the fastest
   pose when it saves at least 10 % and needs no more support than upright (the joined Cyndaquil: 6 h 56 upright,
   4 h 18 tipped forward 60 degrees, estimated; Bambu sliced them at 6 h 44 and 4 h 24).
 - Figures slice with Bambu's "0.20mm Standard @BBL X2D" process on an X2D (the Process picker can choose the

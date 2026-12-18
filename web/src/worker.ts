@@ -1,7 +1,7 @@
 /**
  * Web Worker running the pokefit Python engine in the browser (Pyodide), so the
  * static site (pokefit.party) needs no server. Messages:
- *   in:  { id, fn, args }        fn ∈ config | load | setReference | setBallModel | analyse | steels | preview | faces | pick | paintPrepare | limb | colourPieces | weak | inlets | pose | poseSearch | poseSearchStep | poseSavings | export | setPrinter | adoptPrinter | updatedProject | printProgress | printProject
+ *   in:  { id, fn, args }        fn ∈ config | load | setReference | setBallModel | analyse | steels | preview | faces | pick | paintPrepare | limb | colourPieces | weak | inlets | pose | poseSearch | poseSearchStep | poseSavings | poseFace | export | setPrinter | adoptPrinter | updatedProject | printProgress | printProject
  *   `pose` calls are latest-wins (`LatestOnly`): one replaced while waiting is answered with result null.
  *   out: { id, ok: true, result } | { id, ok: false, error } | { status: string }
  */
@@ -97,6 +97,7 @@ scope.onmessage = async (ev: MessageEvent<Call>): Promise<void> => {
       case "poseSearch": result = api.pose_search(args[0] as string, args[1] as string); break;
       case "poseSearchStep": result = api.pose_search_next(args[0] as string, args[1] as string); break;
       case "poseSavings": result = api.pose_save(args[0] as string, args[1] as string, args[2] as string); break;
+      case "poseFace": result = api.pose_face(args[0] as string, args[1] as string, args[2] as string); break;
       case "setPrinter": result = api.set_printer(args[0] as string); break;
       case "adoptPrinter": result = api.adopt_printer((args[0] as string | undefined) ?? ""); break;
       case "updatedProject": {

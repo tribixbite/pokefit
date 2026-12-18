@@ -13,6 +13,7 @@ import hashlib
 import functools
 import itertools
 import json
+import logging
 import re
 import sys
 import time
@@ -51,7 +52,8 @@ from .remap import NEW_SLOT_DELTA_E, SlotMatch, delta_e, match_slots, remap_part
 from .report import Check, Status, worst
 from . import toolchange as tc
 from .printpose import (Candidate, PoseModel, PrintPose, SearchProgress, angle_between_turns, choose as choose_pose,
-                        normal_turn, pose_name, rotation as turn_matrix, search as pose_search_gen, turned)
+                        normal_turn, pose_name, rotation as turn_matrix, search as pose_search_gen, turn_for_up,
+                        turned)
 from .shell import flat_spot, from_manifold, to_manifold
 from .repair import repaired
 from .stlcolour import write_coloured_stl
@@ -478,6 +480,7 @@ class Session:
     _searches: dict[str, tuple[Iterator[SearchProgress], PoseModel]] = field(default_factory=dict)  # Fastest
     _shortlist: tuple[PoseModel, list[Candidate]] | None = None   # the last finished search's poses
     _pose_digest: tuple[list[Part], bytes] | None = None   # `_paint_digest` of the parts `_pose_final` gave
+    _pose_error: str | None = None                         # why the last `safe_pose` fell back to upright
     _pose_current: PoseModel | None = None                 # the model of the newest pose call (stale searches)
     _auto_count: dict[tuple, int | None] = field(default_factory=dict)     # glTF auto palette size per setup
     _printing: dict[tuple, list[Check]] = field(default_factory=dict)      # geometry -> printability checks
@@ -1837,6 +1840,9 @@ def analyse(session: Session, params: Params, recommend: bool = False,
 
     t4 = time.time()
     toolchange = toolchange_info(session, params, final, scale)
+    check = pose_check(session, params, final, scale, toolchange.get("pose"))
+    if check is not None:
+        checks.append(check)
     t["toolchange"] = time.time() - t4
 
     steels = steel_table(session, params) if recommend else []
@@ -1890,10 +1896,12 @@ def toolchange_info(session: Session, params: Params, final: list[Part], scale: 
         final = piece[1]
     # The pose readout's parts (`_pose_final`): kept from this analysis, so its first estimate is not another one.
     session._pose_final = (_pose_key(params), final)
-    pose = print_pose(session, params, final)
-    use = _layer_use(turned(final, pose.turn), session.extruder(params), len(colours), st)
+    pose = safe_pose(session, params, final)
+    use = _layer_use(turned(final, pose.turn if pose else (0.0, 0.0, 0.0)), session.extruder(params), len(colours),
+                     st)
     info = _tc_estimate(use, colours, st, params.nozzles)
-    info["pose"] = pose.to_dict()
+    if pose is not None:
+        info["pose"] = pose.to_dict()
     inlets = _inlet_summary(session, params, use, st, info["nozzle_of"])
     if inlets:
         info["inlets"] = inlets
@@ -2550,12 +2558,12 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
     piece = apart_piece(session, params, final, scale)
     if piece is not None:
         name, final = piece
-    pose = print_pose(session, params, final)
+    pose = safe_pose(session, params, final)
     written, ext = _print_parts(session, params, final)
     if matches:
         written, ext = remap_parts(written, ext, matches)
     turn = None
-    if any(pose.turn):
+    if pose is not None and any(pose.turn):
         # The build item turns the print (`printpose`); the parts stay upright, and the file says so, so opening the
         # export again stands the figure in the ball as before.
         turn = turn_matrix(pose.turn)
@@ -2630,6 +2638,49 @@ def print_pose(session: Session, params: Params, final: list[Part]) -> PrintPose
     return session._poses[key][1]
 
 
+def safe_pose(session: Session, params: Params, final: list[Part]) -> PrintPose | None:
+    """`print_pose`, or None (print upright) when it fails: a pose is an optimisation and must never stop an analysis
+    or an export. The error is kept for the "Print pose" check (`Session._pose_error`)."""
+    try:
+        pose = print_pose(session, params, final)
+    except Exception as e:                                       # noqa: BLE001 (any engine failure: upright)
+        logging.getLogger(__name__).exception("print pose failed; printing upright")
+        session._pose_error = f"{type(e).__name__}: {e}"
+        return None
+    session._pose_error = None
+    return pose
+
+
+def pose_check(session: Session, params: Params, final: list[Part], scale: float,
+               pose: dict[str, Any] | None) -> Check | None:
+    """The report's "Print pose" check: how the print lies on the bed and what that costs, warn when the pose has
+    warnings (empty layers, pieces in mid-air, little bed contact) or could not be worked out (then it prints
+    upright). None for an upright one-colour print nobody turned (nothing to say)."""
+    if pose is None and session._pose_error is None and params.print_turn is not None and scale > 0:
+        piece = apart_piece(session, params, final, scale)
+        p = safe_pose(session, params, piece[1] if piece is not None else final)
+        pose = p.to_dict() if p is not None else None
+    if session._pose_error is not None and pose is None:
+        return Check("pose", "Print pose", "warn",
+                     f"Could not work out how it lies on the bed ({session._pose_error}): it prints upright.")
+    if pose is None:
+        return None
+    e, u = pose["estimate"], pose["upright"]
+    how = pose_name(pose["turn"]) + (" (chosen automatically)" if pose["auto"] else "")
+    text = f"Prints {how}: about {_hours(e['seconds'])}"
+    if abs(e["seconds"] - u["seconds"]) >= 60:          # a turn that changes the time: say against what
+        text += f" against {_hours(u['seconds'])} upright"
+    warnings = list(e.get("warnings") or [])
+    text += "." + "".join(f" It {w}." for w in warnings)
+    return Check("pose", "Print pose", "warn" if warnings else "info", text, round(e["seconds"]))
+
+
+def _hours(seconds: float) -> str:
+    """4h 19m / 42 min (the UI's formatDuration)."""
+    m = int(round(seconds / 60))
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m} min"
+
+
 def _pose_key(params: Params) -> str:
     """What the parts a pose turns depend on: every setting but the pose itself."""
     return json.dumps({k: v for k, v in asdict(params).items() if k != "print_turn"}, sort_keys=True, default=str)
@@ -2651,10 +2702,12 @@ def _pose_final(session: Session, params: Params) -> list[Part]:
 
 
 def pose_estimate(session: Session, params: Params, turn: list[float] | None = None,
-                  quick: bool = False) -> dict[str, Any]:
+                  quick: bool = False, sliced: list[float] | None = None) -> dict[str, Any]:
     """The predicted print time of a pose (`printpose.PoseEstimate`, dict) for the live readout: `turn` (None: the
     pose `params` prints with: `print_turn`, else the automatic one), with upright's for comparison. `quick`: the
-    thinned soup (while a slider moves); exact otherwise. {} for a figure that does not fit."""
+    thinned soup (while a slider moves); exact otherwise. `sliced`: the turn of the user's slice of this print: its
+    exact estimate comes back as `at_slice`, so the page shows totals from the slice (`anchoredSeconds`: the slice's
+    time plus this pose's estimate minus the sliced pose's). {} for a figure that does not fit."""
     final = _pose_final(session, params)
     if not final:
         return {}
@@ -2667,7 +2720,9 @@ def pose_estimate(session: Session, params: Params, turn: list[float] | None = N
         est = model.estimate(normal_turn(turn), quick)
     return {"estimate": est.to_dict(), "upright": upright.to_dict(), "auto": auto,
             "more_support": _pose_more_support(est, upright), "layer_height": model.lh,
-            "flexi": session.obj(params).flexi is not None, "model": model.serial}
+            "flexi": session.obj(params).flexi is not None, "model": model.serial,
+            "support_angle": model.support_angle,
+            **({"at_slice": model.estimate(normal_turn(sliced)).to_dict()} if sliced is not None else {})}
 
 
 def _pose_more_support(est: Any, upright: Any) -> bool:
@@ -2718,6 +2773,68 @@ def pose_search_step(session: Session, search_id: str) -> dict[str, Any]:
 
 MERGE_DELTA_E = NEW_SLOT_DELTA_E   # pose_savings offers printing two colours this close as one
 FASTER_LAYERS = (0.24, 0.28)       # pose_savings: thicker layers it prices
+
+
+FACE_FLAT_DEG = 5.0      # pose_for_face: faces within this of the flat area's mean normal belong to it
+FACE_PASSES = 4          # pose_for_face: re-centre on the area's mean normal at most this often
+FACE_SEED_EDGES = 3.0    # pose_for_face: the first reference averages the triangles this many edges round the tap
+
+
+def pose_for_face(session: Session, params: Params, point: list[float], normal: list[float] | None) -> dict[str, Any]:
+    """"Lay a face down": the turn that puts the flat area under a tap (figure frame, scale 1, as `pick`) on the bed.
+    The area is the tapped triangle and every triangle joined to it whose normal is within FACE_FLAT_DEG of the
+    area's area-weighted mean normal (found from the tapped triangle in a few passes; each compares with one fixed
+    reference, so a gentle curve does not drift round); that mean normal points down. One triangle's normal tilts a facetted flat face by its noise. {turn, normal, faces, area_mm2 (file mm²)}."""
+    session.use_simplify(params.simplify)
+    parts = session.base_parts(params)
+    pi, fi, _ = pick_face(parts, np.asarray(point, float)[:3],
+                          None if normal is None else np.asarray(normal, float)[:3], trees=_pick_trees_for(session, params))
+    if pi < 0:
+        raise ValueError("no triangle near that point")
+    topo = session.topology(params)
+    if pi >= len(topo):
+        raise ValueError("That is the flat base under the figure: it already lies on the floor.")
+    t = topo.part(pi)
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    n = t.n_faces
+    cos_tol = float(np.cos(np.radians(FACE_FLAT_DEG)))
+    # Start from the tapped triangle, then re-centre on the area's own mean normal: a noisy tapped triangle (a
+    # facetted scan) is itself several degrees off the face it belongs to.
+    # The first reference: the mean normal of the triangles within a few edge lengths of the tap that face the same
+    # side (within 30 degrees), so one noisy triangle does not set it.
+    reach = FACE_SEED_EDGES * float(np.sqrt(2.0 * max(float(t.areas[fi]), 1e-12)))
+    local = np.asarray(t.tree.query_ball_point(t.centroids[fi], reach), np.int64)
+    local = local[t.normals[local] @ t.normals[fi] >= np.cos(np.radians(30.0))]
+    weighted = (t.normals[local] * t.areas[local, None]).sum(axis=0)
+    norm = float(np.linalg.norm(weighted))
+    down = weighted / norm if norm > 1e-12 else t.normals[fi]
+    area = np.zeros(n, bool)
+    for _ in range(FACE_PASSES):
+        near = t.normals @ down >= cos_tol
+        near[fi] = True
+        pairs = t.pairs[near[t.pairs[:, 0]] & near[t.pairs[:, 1]]]
+        graph = coo_matrix((np.ones(len(pairs), np.int8), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
+        _, label = connected_components(graph, directed=False)
+        # The flat piece reaching furthest into the tap's neighbourhood (by area there), not only the tapped
+        # triangle's own: a bump round the tapped triangle can cut it off from the face it lies on.
+        here = local[near[local]]
+        if len(here):
+            share = np.bincount(label[here], weights=t.areas[here])
+            pick = int(np.argmax(share))
+        else:
+            pick = int(label[fi])
+        grown = (label == pick) & near
+        weighted = (t.normals[grown] * t.areas[grown, None]).sum(axis=0)
+        norm = float(np.linalg.norm(weighted))
+        if norm <= 1e-12:
+            break
+        down, settled = weighted / norm, bool((grown == area).all())
+        area = grown
+        if settled:
+            break
+    return {"turn": list(normal_turn(turn_for_up(-down))), "normal": [round(float(v), 5) for v in down],
+            "faces": int(area.sum()), "area_mm2": round(float(t.areas[area].sum()), 2)}  # file mm²
 
 
 def pose_savings(session: Session, params: Params, turn: list[float] | None = None,
@@ -2790,10 +2907,13 @@ def pose_savings(session: Session, params: Params, turn: list[float] | None = No
             merged[:, g] |= merged[:, f]
             merged[:, f] = False
             est = model.time_of_use(merged)
+            area = model.filament_area(f)
             add("merge", f"Print filament {f + 1} in filament {g + 1}'s colour",
-                f"{cf} becomes {cg} (ΔE {de:.0f}): one colour fewer to change between. Changes how it looks.",
+                f"ΔE {de:.0f}; {area:.0f} mm² ({100 * area / max(model.total_area, 1e-9):.0f} % of the surface) "
+                "changes colour: one colour fewer to change between.",
                 now.seconds - now.change_s - now.switch_s - now.reload_s + est, {"merge": [f + 1, g + 1]},
-                delta_e=round(de, 1), colour_from=cf, colour_to=cg)
+                delta_e=round(de, 1), colour_from=cf, colour_to=cg, area_mm2=round(area, 1),
+                area_share=round(area / max(model.total_area, 1e-9), 4))
 
     # Thicker layers.
     for lh in FASTER_LAYERS:
@@ -2812,7 +2932,9 @@ def pose_savings(session: Session, params: Params, turn: list[float] | None = No
                 + (" (needs more support than upright)" if session._shortlist[1][0].more_support else "") + ".",
                 best.seconds, {"print_turn": list(best.turn)})
     options.sort(key=lambda o: (o["kind"] == "merge", -o["saves_s"]))
-    return {"now": now.to_dict(), "options": options}
+    # A two-nozzle printer whose spools were never read: the spool / nozzle / move ways are unknown, not absent.
+    spools_unread = not session.ams and tc.nozzle_count(st) >= 2 and len(printed) >= 2
+    return {"now": now.to_dict(), "options": options, "spools_unread": spools_unread}
 
 
 def _filament_kinds(session: Session, params: Params, n: int) -> list[str]:
@@ -3565,7 +3687,8 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
         out["x10"] = SliceResult(False, error="a figure printed apart is sliced one piece at a time (no plate of 10)",
                                  copies=10).to_dict()
     elif x10:
-        v = np.vstack([p.vertices for p in turned(final, print_pose(session, params, final).turn)])
+        pose = safe_pose(session, params, final)
+        v = np.vstack([p.vertices for p in turned(final, pose.turn if pose else (0.0, 0.0, 0.0))])
         size = np.ptp(v, axis=0)        # the footprint as it lies on the bed (turned: `print_pose`)
         st = _slice_settings(session, params, needs)
         pos = grid_positions((float(size[0]), float(size[1])), 10, plate_size(st))

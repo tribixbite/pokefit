@@ -4,7 +4,7 @@ import { makeCollapsible, sectionToggle } from "./collapse";
 import { Reshape } from "./reshape";
 import { carriedOver, modelChanges } from "./changes";
 import { WeakPanel } from "./weak";
-import { PosePanel } from "./printpose";
+import { PosePanel, normalTurn, type SliceAnchor } from "./printpose";
 import { ColorizePanel } from "./colorize";
 import { textOn } from "./colour";
 import { formatDuration, pct } from "./geometry";
@@ -117,10 +117,14 @@ const colorize = new ColorizePanel({
   setViewInset: (px) => viewer.setBottomInset(px),
   focusFigure: (on) => {
     if (on) {
-      savedView = viewer.focusFigure(false);
+      viewer.enterFocus("paint", false);
+      painting = true;
       // The dock sizes the view's free area as it appears: frame the figure once that is known.
-      requestAnimationFrame(() => requestAnimationFrame(() => { if (savedView) viewer.focusFigure(); }));
-    } else if (savedView) { viewer.restoreView(savedView); savedView = null; }
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (painting) viewer.focusFigure(); }));
+    } else {
+      painting = false;
+      viewer.leaveFocus("paint");
+    }
   },
   changed: () => { paintDirty = true; },
   settled: () => { if (paintDirty) void runAnalyse(); },
@@ -144,8 +148,8 @@ const reference = new ReferencePanel({
 });
 colorize.onRender = () => reference.render();
 
-/** Where the camera was when painting started (put back when it stops). */
-let savedView: ReturnType<typeof viewer.focusFigure> | null = null;
+/** The paint dock frames the figure (scene `enterFocus("paint")`); false once it has let go. */
+let painting = false;
 
 /** "Reshape a part": limbs resized or bent (Figure card). */
 const reshape = new Reshape({
@@ -176,12 +180,14 @@ const weak = new WeakPanel({
 const pose = new PosePanel({
   params: () => state.params,
   ready: () => state.session !== null && state.report !== null && state.report.fit.scale > 0,
-  estimate: (turn, quick) => api.poseEstimate(state.session ?? "", state.params, turn, quick),
+  estimate: (turn, quick, sliced) => api.poseEstimate(state.session ?? "", state.params, turn, quick, sliced),
   searchStart: () => api.poseSearchStart(state.session ?? "", state.params),
   searchStep: (id) => api.poseSearchStep(state.session ?? "", id),
   savings: (turn) => api.poseSavings(state.session ?? "", state.params, turn),
+  sliced: () => (sliceAnchor && sliceAnchor.key === poseSliceKey() ? sliceAnchor : null),
+  face: async (hit) => (state.session ? api.poseFace(state.session, state.params, hit.point, hit.normal) : null),
   // Bambu's default support threshold (the engine reads the project's own; the tint is a guide).
-  showPose: (turn) => viewer.setPrintPose(turn, 30),
+  showPose: (turn, supportAngle) => viewer.setPrintPose(turn, supportAngle ?? 30),
   setPicking: (fn) => {
     if (fn) {
       colorize.stopPainting();
@@ -1210,6 +1216,24 @@ function updateSliceBtn(cfg: Config | null = state.config): void {
 /** What the slice on screen was made from (`sliceKey`); null: no slice shown. */
 let slicedKey: string | null = null;
 
+/** The last slice's time and the turn it was made in: pose totals start from it while only the pose differs
+ *  (`poseSliceKey`; the printpose panel's "from your slice"). */
+let sliceAnchor: (SliceAnchor & { key: string }) | null = null;
+
+/** `sliceKey` without the pose: a slice anchors every pose of the same print. */
+function poseSliceKey(): string {
+  const c = state.config;
+  return JSON.stringify([{ ...state.params, nozzles: null, print_turn: null }, state.session, c?.reference,
+    c?.beambam ?? null, (c?.ams ?? []).map((a) => [a.slot, a.type, a.colour, a.filament_id ?? ""])]);
+}
+
+/** Remember a finished slice of `seconds` (Bambu's time) for pose totals: made in the pose the print uses now. */
+function anchorSlice(seconds: number): void {
+  const turn = state.params.print_turn ?? state.report?.toolchange?.pose?.turn ?? [0, 0, 0];
+  sliceAnchor = seconds > 0 ? { turn: normalTurn(turn), seconds, key: poseSliceKey() } : null;
+  pose.refresh(state.report?.toolchange?.pose);
+}
+
 /** Everything a slice depends on: the figure's params (not the nozzle choice, which a re-slice in the confirm
  * panel changes itself), the project, the printer link and its spools. */
 function sliceKey(): string {
@@ -1250,6 +1274,8 @@ async function doSlice(): Promise<void> {
     if (!gate.isCurrent(gen)) return;            // settings changed meanwhile: sliceStale said so
     slicedKey = key;
     const needs = res.supports_needed;
+    const printed = needs ? res.auto : res.off;      // the variant pokefit says to print
+    if (printed?.ok) anchorSlice(printed.seconds);
     const mode = state.params.supports ?? "auto";
     // Supports chosen by the user: one slice, so "needed" was not tested.
     const verdict = h("div", {
@@ -1300,6 +1326,7 @@ async function sliceWithDaemon(session: string, out: HTMLElement, gen: number, k
     }));
     if (!gate.isCurrent(gen)) return;            // settings changed meanwhile: sliceStale said so
     slicedKey = key;
+    anchorSlice(res.seconds);
     // One holder for the current print file: a re-slice in the panel replaces it, and "Send to printer…"
     // opened again must show and print that one, not the first.
     const current = { res };

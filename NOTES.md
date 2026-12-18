@@ -458,15 +458,9 @@ exist only on the original Windows machine (ask the user for the files).
    the automatic match shows red -> B3 PETG in "Prints from" although the print takes D1 PLA (`spool_plan`'s
    main-material rule): the card should show what prints; a PETG spool sharing layers with PLA deserves a question
    before slicing; D1 reads GFSNL04 (sliced as Generic PLA, beambam warns "profile").
-32. **Print orientation: "Lies on the bed"** (2026-12-18; user: "add the orient-for-fastest-print capability ...
-   arbitrary rotations in any axis with live update of print time estimates and ... what a filament
-   swap/substitution would save"; spec by a Fable agent: `docs/superpowers/specs/2026-12-18-print-orientation.md`).
-   Built: `printpose.py` rewritten (turn [rx, ry, rz], `PoseModel` exact + quick thinned estimates with reloads,
-   stepped `search`), `pipeline.pose_estimate/pose_search_start/pose_search_step/pose_savings`, server
-   `/api/pose*`, worker latest-wins (`web/src/latest.ts`), `web/src/printpose.ts` (presets, 3 sliders, readout,
-   Fastest…, Lay a face down, Ways to cut the time with "Use this"), scene bed view (`setPrintPose`, overhang
-   tint), colorize `mergeColour`. Calibration (`scripts/pose_calibrate.py`, Cyndaquil joined, 2 magnets, supports
-   auto = off: nothing needed support):
+32. **Print orientation: "Lies on the bed"** (2026-12-18; spec `docs/superpowers/specs/2026-12-18-print-orientation.md`,
+   built + Fable-audited; see AGENTS.md rows printpose.py / printpose.ts / focusstack.ts). Calibration
+   (`scripts/pose_calibrate.py`, Cyndaquil joined, 2 magnets; these slices had NO supports, see below):
 
    | pose | Bambu min | model min (LAYER_S 35) | model changes / switches / layers | T in gcode |
    |---|---|---|---|---|
@@ -476,22 +470,21 @@ exist only on the original Windows machine (ask the user for the files).
    | 0,90 | 367 | 379 | 170 / 86 / 98 | 248 |
    | -124,0 | 292 | 259 | 84 / 101 / 142 | 210 |
 
-   Order of the five kept; -124,0 is 11 % low (the model counts ~25 fewer changes on that tipped pose). Measured:
-   native search 2.2 s, exact estimate ~50 ms, quick ~6-12 ms; Pyodide (engine smoke critter) estimate + search +
-   savings 0.8 s; local UI quick readouts follow a slider drag (60 ms throttle). Open: SUPPORT_S_PER_MM3 and
-   VOLUME_S_PER_MM3 are 0 (needs a figure whose poses need support, sliced supports on/off); the tipped-pose
-   change undercount; "Lay a face down" uses the tapped triangle's normal (spec: average coplanar neighbours in the
-   engine, `pose_for_face`: not built); the bed view's support tint uses a fixed 30° (the engine reads the
-   project's angle); the in-browser (Pyodide) UI was covered by the engine smoke only, not clicked through;
-   spool/nozzle savings rows only appear once the printer's AMS has been read (none in the local UI check).
-   Fable audit (2026-12-18) fixed: the automatic pose now picks from the best poses needing no more support
-   (`SearchProgress.calm`; the fastest five all needing more left it upright: painted cone 318 -> 116 min), supports
-   off drops such poses from the shortlist, savings priced on the estimate's own (pinned) split, paint digest once per
-   parts list (~110 ms a call on 330k triangles), stale searches (`model` serial in replies), `_poses` eviction,
-   picking hand-off between pose/paint/reshape, slider -180 jump, savings asked once per model + turn, precise bed
-   box (tipped figures floated), overhang tint rebuilt 150 ms after the turn rests, card collapse leaves the bed
-   view. Still open from the audit: slice anchoring ("from your slice" totals), engine `budget_ms`, export check
-   "Print pose" + upright fallback, merge rows' swatches/area, "connect the printer for spool options", bed view
-   chip/front arrow/contact tint/hover preview, real-file Cyndaquil + 200k-sphere tests, engine-smoke time limits,
-   calibration on two more figures, camera save/restore shared by the paint dock and the bed view (not traced).
-
+   Charmander (19-filament project, 5 used), no supports: Bambu / model min 0,0 178 / 210; 60,0 215 / 205;
+   90,0 169 / 159; -90,0 171 / 158; 0,90 270 / 258. The order holds except 0,0 vs 60,0 (model has them equal,
+   Bambu 37 min apart). Bambu prints 1-4 filaments from BOTH nozzles per slice (`group_id="0,1"`, AGENTS gotcha);
+   the model gives each one nozzle, which is the likely cause of the per-pose misses (-124,0 Cyndaquil 11 % low,
+   0,0 Charmander 18 % high).
+   Open:
+   - Support time: `pose_calibrate.py` sliced with `export_settings` (figure process: `enable_support` 0), so every
+     calibration before 2026-12-18 had "auto" = no supports. Fixed (`_slice_settings`, as the app's Slice). Mushroom
+     (stem 4 mm, cap 11 mm; slice time with supports - without): upright +15 min for 15,581 mm³ / 718 mm² of model
+     support (0.058 s/mm³), on its side +2.7 min for 1,425 mm³ / 205 mm² (0.11 s/mm³), 45° +3.6 min where the model
+     sees none. Cyndaquil + Charmander re-sliced with supports on (`calib_cyn_sup`, `calib_charm_sup` in the
+     session scratchpad) before setting SUPPORT_S_PER_MM3 (still 0; VOLUME_S_PER_MM3 0 too).
+   - LAYER_S 35 s is a multi-colour figure's layer (prime tower each layer): a print of few colour layers reads far
+     long (mushroom whose paint did not reach the slice: model 85 min, Bambu 28).
+   - Model a filament on both nozzles (above), then refit CHANGE_S/LAYER_S on all three figures.
+   - Not built from the spec: engine `budget_ms`, the bed view's own chip and hover preview of a shortlist pose.
+   - In-browser (Pyodide) UI not clicked through (engine smoke covers the engine: exact 7 ms, search 0.9 s,
+     face-down; limits 1 s / 20 s). Spool/nozzle savings rows need the printer's AMS read (UI now says so).

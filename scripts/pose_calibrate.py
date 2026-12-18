@@ -24,18 +24,21 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pokefit.pipeline import Params, _write_print, analyse, export_settings, open_session, pose_estimate  # noqa: E402
+from pokefit.pipeline import Params, _slice_settings, _write_print, analyse, open_session, pose_estimate  # noqa: E402
 from pokefit.slicer import slice_3mf  # noqa: E402
 
 TOOL = re.compile(r"^T(\d+)(?:\s|$)", re.M)
+MAX_FILAMENT_T = 255        # T numbers below this load a filament
 
 
 def tool_changes(print_file: Path) -> int:
-    """T commands below 16 in the sliced G-code: every filament change and nozzle switch the slicer planned."""
+    """Filament T commands in the sliced G-code: every filament change and nozzle switch the slicer planned."""
     with zipfile.ZipFile(print_file) as z:
         name = next(n for n in z.namelist() if n.endswith(".gcode"))
         text = z.read(name).decode("utf-8", "replace")
-    return sum(1 for m in TOOL.finditer(text) if int(m.group(1)) < 16) - 1   # the first T is the initial load
+    # Filament numbers run past 16 in a project with many filaments (Charmander's 19: T15..T18 are filaments);
+    # T255 and up (65279, 65535) are Bambu's own commands, not loads.
+    return sum(1 for m in TOOL.finditer(text) if int(m.group(1)) < MAX_FILAMENT_T) - 1   # the first T loads
 
 
 def main() -> int:
@@ -57,7 +60,9 @@ def main() -> int:
             params = replace(base, supports=sup, print_turn=turn)
             rep, final = analyse(session, params)
             est = pose_estimate(session, params, turn)["estimate"]
-            st = export_settings(session, params)
+            # The settings the app's Slice uses: "auto" slices with supports on (the figure process keeps
+            # enable_support 0, so export_settings alone never printed a support: the first mushroom run).
+            st = _slice_settings(session, params, sup != "off")
             tag = f"t{'_'.join(f'{v:g}' for v in turn)}_{sup}"
             path = _write_print(session, params, final, float(rep.fit["scale"]), a.out / f"{tag}.3mf", st)
             work = a.out / tag
