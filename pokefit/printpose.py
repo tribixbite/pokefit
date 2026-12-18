@@ -39,15 +39,16 @@ Turn = tuple[float, float, float]
 # the slicer's own change counts five slices fitted 24.4 s; through this model's counts (what it predicts with) five
 # poses of the joined Cyndaquil (upright, 60/0, 90/0, 0/90, -124/0; scripts/pose_calibrate.py, 2026-12-18) fit
 # 34.9 s: totals within 2-6 % except -124/0 (-11 %: the model counts ~25 fewer changes on that tipped pose), and the
-# slicer's order of the five poses kept. Supports auto and off sliced the same there (nothing to support).
+# slicer's order of the five poses kept. (Those slices had supports off: see SUPPORT_S_PER_MM2.)
 LAYER_S = 35.0
 # The model's own printing time per mm³ of its volume (outer walls dominate a small figure; folded into LAYER_S on
 # the Cyndaquil, where it fitted ~0): it moves totals, never the ranking of poses of one figure.
 VOLUME_S_PER_MM3 = 0.0
-# Support printing per mm³ of the columns under faces steeper than the support angle (area x height, an upper
-# bound: columns that land on the figure are shorter). TODO(calibrate): 0 until a figure whose poses do need
-# support is sliced with supports on and off (the Cyndaquil's needed none).
-SUPPORT_S_PER_MM3 = 0.0
+# Support printing per mm² of surface over the support angle (the area Bambu must hold up). Fitted 2026-12-18 on
+# 11 slices with supports on vs off (Cyndaquil x5, Charmander x4, a cap-on-stem mushroom x2; supports added 1-15
+# min): 1.2 s/mm², rms 87 s. Column volume (area x height) fitted worse (0.066 s/mm³, rms 152 s): Bambu's tree
+# supports cost about the same per supported area whatever the drop.
+SUPPORT_S_PER_MM2 = 1.2
 
 # --- search --------------------------------------------------------------------------------------------------
 AUTO_DIRECTIONS = 48         # "up" directions scored by the automatic pose (inside every analysis)
@@ -252,7 +253,7 @@ class PoseEstimate:
     change_s: float                  # filament changes x CHANGE_S (load, unload, flush, tower share)
     switch_s: float                  # nozzle switches x SWITCH_S
     reload_s: float                  # track-switch reloads x RELOAD_S for the spools as loaded (Bambu leaves them out)
-    support_s: float                 # support columns x SUPPORT_S_PER_MM3 (0 with supports off)
+    support_s: float                 # area needing support x SUPPORT_S_PER_MM2 (0 with supports off)
     changes: int
     switches: int
     reloads: int
@@ -461,7 +462,7 @@ class PoseModel:
         floating = sum(1 for h in self.pieces if float((h @ up).min()) - bottom > ON_BED)
         n_layers = len(layers)
         model_s = n_layers * LAYER_S + self.volume * VOLUME_S_PER_MM3
-        support_s = support_mm3 * SUPPORT_S_PER_MM3 if self.supports else 0.0
+        support_s = support_mm2 * SUPPORT_S_PER_MM2 if self.supports else 0.0
         change_s = est.changes * tc.CHANGE_S
         switch_s = est.switches * tc.SWITCH_S
         reload_s = est.reloads * tc.RELOAD_S

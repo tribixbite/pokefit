@@ -476,12 +476,10 @@ exist only on the original Windows machine (ask the user for the files).
    the model gives each one nozzle, which is the likely cause of the per-pose misses (-124,0 Cyndaquil 11 % low,
    0,0 Charmander 18 % high).
    Open:
-   - Support time: `pose_calibrate.py` sliced with `export_settings` (figure process: `enable_support` 0), so every
-     calibration before 2026-12-18 had "auto" = no supports. Fixed (`_slice_settings`, as the app's Slice). Mushroom
-     (stem 4 mm, cap 11 mm; slice time with supports - without): upright +15 min for 15,581 mm³ / 718 mm² of model
-     support (0.058 s/mm³), on its side +2.7 min for 1,425 mm³ / 205 mm² (0.11 s/mm³), 45° +3.6 min where the model
-     sees none. Cyndaquil + Charmander re-sliced with supports on (`calib_cyn_sup`, `calib_charm_sup` in the
-     session scratchpad) before setting SUPPORT_S_PER_MM3 (still 0; VOLUME_S_PER_MM3 0 too).
+   - Support time is now SUPPORT_S_PER_MM2 1.2 s per mm² over the support angle (fitted on 11 supports on/off
+     slices; supports add 1-7 min on these figures, rms 87 s). The calibration script had sliced every "auto" run
+     with supports off (`export_settings`; fixed: `_slice_settings`), so the table above is supports off.
+     The model sees no support at 45° on the mushroom where Bambu adds 3.6 min (edge of the support angle).
    - LAYER_S 35 s is a multi-colour figure's layer (prime tower each layer): a print of few colour layers reads far
      long (mushroom whose paint did not reach the slice: model 85 min, Bambu 28).
    - Model a filament on both nozzles (above), then refit CHANGE_S/LAYER_S on all three figures.
