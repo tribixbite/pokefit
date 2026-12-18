@@ -86,8 +86,11 @@
 - Pieces that plug together (a flame with a square peg and a body with its socket, in one file of up to 4
   objects) are joined as the file opens: the peg is seated in its socket and the figure fits, gets magnets and
   prints as ONE piece, layer by layer with the prime tower. Untick "Join ..." in the figure card to fit one piece
-  alone, or tick "print the pieces apart" to keep the joined fit but print each piece whole, one after the other
-  (much less purge, no prime tower; the peg is made 0.12 mm thinner a side, plug it in after printing).
+  alone, or tick "print the pieces apart" to keep the joined fit but print each piece as its own print ("Piece to
+  print"; by layer with the prime tower, far fewer filament changes since no layer mixes the pieces' colours; the
+  peg is made 0.12 mm thinner a side, plug it in after printing).
+- Figures slice with Bambu's "0.20mm Standard @BBL X2D" process on an X2D (the Process picker can choose the
+  project's own instead), and always by layer with the prime tower: a nozzle must be primed after each switch.
 - Flexi (print-in-place) figures: links hooked into each other with a clearance (an articulated tail) are found as
   the file loads. The fit, the flat floor, bending, the flat base, magnet pockets and thickening use the body only
   (the links curl or lie loose in the ball; their reach past the body is shown, and the size is yours to set). Scaling

@@ -249,3 +249,23 @@ def test_ams_spools_without_system_profiles_use_the_projects_slots() -> None:
         ams_filaments(ref, None, [("", "TPU")], fallback=0)
     assert names[:3] == ["Generic PLA @BBL X2D 0.4 nozzle", "Generic PLA Silk @BBL X2D 0.4 nozzle",
                          "Generic PLA @BBL X2D 0.4 nozzle"]
+
+
+def test_figures_print_with_the_figure_process_by_default(tmp_path: Path) -> None:
+    # The bundled reference is a ball-shell project (0.16 mm, a 0.2 mm outer wall printed first): figures print with
+    # Bambu's own 0.20 mm Standard for the X2D instead (pipeline.figure_process); "project" keeps the project's.
+    import trimesh
+    stl = tmp_path / "box.stl"
+    trimesh.creation.box((20, 20, 20)).export(stl)
+    s = open_session(stl, reference_path=BUNDLED_REFERENCE, work_dir=tmp_path / "w")
+    st = export_settings(s, Params())
+    assert st is not None and st["print_settings_id"] == "0.20mm Standard @BBL X2D"
+    assert st["layer_height"] == "0.2" and st["outer_wall_line_width"] == "0.42"
+    own = export_settings(s, Params(process="project"))
+    assert own is not None and own["layer_height"] == "0.16" and own["print_settings_id"] == "printed_ball_shells"
+    cfg = app_config(None, REF, "ref.json")
+    assert cfg["figure_process"] and cfg["processes"][:2] == ["0.20mm Standard @BBL X2D", "printed_ball_shells"]
+    assert cfg["print_defaults"]["layer_height"] == 0.2 and cfg["process_defaults"]["project"]["layer_height"] == 0.16
+    # Another printer keeps its project's process.
+    other = {**REF, "printer_model": "Bambu Lab A1"}
+    assert not app_config(None, other, "a1.json")["figure_process"]

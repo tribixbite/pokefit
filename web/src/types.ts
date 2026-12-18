@@ -62,6 +62,8 @@ export interface Params {
   /** A joined figure printed as its pieces, "by object" (no prime tower): each piece stands on its peg, the peg
    *  narrowed to plug in after printing (pipeline.pieces_apart). The fit and colours are the joined figure's. */
   join_apart?: boolean;
+  /** Printed apart: which piece this print is (index into `object.pieces`). */
+  print_piece?: number;
   slot: number | null;
   settings_source: "reference" | "original";
   /** An imported process preset's name; null = the project's own process. */
@@ -192,6 +194,8 @@ export interface ObjectInfo {
   chosen?: string;
   /** The file's pieces found to plug into the picked object, and whether each is joined. size: the socket (file mm). */
   joins?: { id: string; name: string; joined: boolean; size: number[] }[];
+  /** Printed apart: the pieces, one print each (`params.print_piece` indexes them); empty otherwise. */
+  pieces?: string[];
 }
 
 /** part: up to concave valleys; region: up to any crease; piece: connected shell; brush: a disc; face: one triangle. */
@@ -584,6 +588,9 @@ export interface Config {
   default_slot: number;
   /** The project's own process first, then imported process presets for the same printer. */
   processes: string[];
+  /** The first of `processes` is the bundled figure process (`params.process` null) and the second the project's
+   * own (`params.process` "project"); false: the first is the project's own. */
+  figure_process?: boolean;
   presets: PresetNote[];
   reference: string;
   printer: string;

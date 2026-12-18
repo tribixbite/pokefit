@@ -184,6 +184,53 @@ def read_result(out_dir: Path, copies: int) -> SliceResult:
                        grams_per_filament=per, features=features)
 
 
+# Features that are not the part: what a nozzle may print after a tool change before reaching the model.
+_PRIME_FEATURES = ("Prime tower",)
+_NOT_MODEL = ("Prime tower", "Custom")
+
+
+def unprimed_changes(gcode: str) -> int:
+    """Tool changes (nozzle switches and filament changes) after the first layer that go straight onto the model,
+    with no prime-tower extrusion first. Each one starts the part with whatever the nozzle has after a switch (on
+    the X2D a full unload and reload when both filaments share a track-switch inlet, then a 2 mm prime): the failed
+    Cyndaquils, printed "by object" without a tower, had 152 such changes on a 22 mm figure (NOTES 31). 0 for a
+    print with a tower, or of one filament."""
+    count = 0
+    layered = False             # past the first layer change: the start G-code's own load is not counted
+    pending = False             # a tool change waiting for its first feature
+    primed = False
+    tower = False               # inside "; WIPE_TOWER_START" .. "_END": Bambu changes tools on the tower
+    for line in gcode.splitlines():
+        if line.startswith(("; CHANGE_LAYER", ";LAYER_CHANGE")):
+            layered = True
+        elif line.startswith("; WIPE_TOWER_START"):
+            tower = True
+        elif line.startswith("; WIPE_TOWER_END"):
+            tower = False
+        elif layered and line[:1] == "T" and line[1:2].isdigit():
+            tool = line.split()[0][1:]
+            if tool.isdigit() and int(tool) < 64:          # T255 etc. are not filament changes
+                pending, primed = True, tower
+        elif pending and line.startswith(("; FEATURE:", ";TYPE:")):
+            feature = line.split(":", 1)[1].strip()
+            if feature in _PRIME_FEATURES:
+                primed = True
+            elif feature not in _NOT_MODEL:
+                count += 0 if primed else 1
+                pending = False
+    return count
+
+
+def print_file_gcode(path: str | Path) -> str:
+    """The plate G-code inside a sliced `.gcode.3mf` ("" when there is none)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            name = next((n for n in z.namelist() if n.startswith("Metadata/plate_") and n.endswith(".gcode")), None)
+            return z.read(name).decode("utf-8", "replace") if name else ""
+    except (OSError, zipfile.BadZipFile):
+        return ""
+
+
 # Project settings the Bambu CLI resets to false unless they are options on its command line (BambuStudio.cpp: "In
 # CLI mode, default enable_filament_dynamic_map to false"), whatever the 3MF says. The track switch changes how
 # filaments are grouped onto nozzles (ToolOrdering), so a project that has them on passes them on.
@@ -239,6 +286,10 @@ def slice_3mf(path: str | Path, exe: str | Path | None = None, copies: int = 1, 
     res.wall_time = time.time() - t0
     if export_name and res.ok and (out_dir / Path(export_name).name).is_file():
         res.print_file = str(out_dir / Path(export_name).name)
+        bare = unprimed_changes(print_file_gcode(res.print_file))
+        if bare:
+            res.warnings.append(f"{bare} tool changes go straight onto the part with no prime tower: the nozzle is "
+                                "not primed after them (thin walls starve). Print by layer with the prime tower.")
     if not res.ok and rc and not res.error:
         res.error = f"exit code {rc}"
     return res

@@ -10,6 +10,7 @@ Frames:
 from __future__ import annotations
 
 import hashlib
+import functools
 import json
 import re
 import sys
@@ -38,8 +39,8 @@ from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset,
 from .magnets import (HeightField, Pocket, PocketMap, PocketSpec, choose_pockets, cut_pockets, find_feet,
                       height_field, pocket_map, pockets_cut_cached, required_steel, seat_pockets, validate_pockets)
 from .joinpieces import Feature, Joint, find_joint
-from .model3mf import (FigureObject, Part, PlateObject, Project, digest, parts_digest, plate_centre, plate_size,
-                       read_project, remesh_part, world_parts, write_objects, write_project)
+from .model3mf import (FigureObject, Part, Project, digest, parts_digest, plate_centre, plate_size,
+                       read_project, remesh_part, world_parts, write_project)
 from .gltf import MAX_DETAILS, MAX_PICK
 from .paint import attr_paint, distinct_attrs, encode_tree, leaves, parse_tree, remap_states
 from .presets import PresetLibrary, PresetNote, ams_filaments
@@ -66,6 +67,11 @@ DEFAULT_BALL = BUNDLED_BALL
 # if present, else the copy of its settings bundled with the package.
 BUNDLED_REFERENCE = Path(__file__).resolve().parent / "profiles" / "x2d_petg_printed_ball_shells.json"
 DEFAULT_REFERENCE = ROOT / "pokeball60goodPrinted.3mf" if (ROOT / "pokeball60goodPrinted.3mf").exists() else BUNDLED_REFERENCE
+# The process figures print with by default (`figure_process`): Bambu's own "0.20mm Standard @BBL X2D" (written by
+# scripts/figure_process.py). The reference project is a ball-shell project; its process (bundled copy: 0.16 mm
+# layers, a 0.2 mm outer wall printed first) starved a 22 mm figure's walls after each nozzle switch.
+FIGURE_PROCESS = Path(__file__).resolve().parent / "profiles" / "x2d_figure_process.json"
+PROJECT_PROCESS = "project"       # `Params.process`: the reference project's own process, not the figure process
 CACHE_DIR = ROOT / ".pokefit_cache"
 SHELL_DISK = 8.0      # outer flat disk of the steel seat shell, final mm
 _HEX = re.compile(r"#[0-9A-Fa-f]{6}")
@@ -76,7 +82,7 @@ JOIN_PEG_CLEARANCE = 0.12   # mm a side a peg printed apart is narrowed by (prin
 JOIN_PEG_TAPER = (0.45, 0.05)   # mm below the peg's shoulder where the narrowing starts to ease off / is gone
 JOIN_PEG_EDGE = 0.05        # mm outside the peg's rectangle still counted as its wall
 COLOUR_ONLY = frozenset({"slot", "settings_source", "process", "filament_map", "colours", "paint", "colour_map",
-                         "join_apart",
+                         "join_apart", "print_piece",
                          "paint_depth", "core_filament", "simplify_auto",
                          "texture_colours", "texture_details", "despeckle",
                          "supports", "layer_height", "wall_loops", "infill", "brim", "bed_type", "nozzles"})
@@ -135,13 +141,18 @@ class Params:
     # Pieces of the file plugged into the figure (joinpieces.py: a peg seated in its socket), printed as ONE piece.
     # None = every piece found to fit (files of up to JOIN_AUTO_MAX objects); [] = none; else these object ids.
     join: list[str] | None = None
-    # A joined figure printed as its pieces, one object each ("by object": each piece finished before the next, so
-    # no layer mixes them; Bambu then drops the prime tower): fitted, cut and painted as joined, each moved piece
-    # stood on its peg (narrowed JOIN_PEG_CLEARANCE a side) beside the base. Plug it in after printing.
+    # A joined figure printed as its pieces, one print each (`print_piece`), so no layer mixes their colours: fitted,
+    # cut and painted as joined, a moved piece stood on its peg (narrowed JOIN_PEG_CLEARANCE a side). Plug it in
+    # after printing. (Not "by object" on one plate: that has no prime tower, and the Cyndaquil failed twice so.)
     join_apart: bool = False
+    # Printed apart: which piece this print is (0 = the base, the piece with the socket; then each piece plugged
+    # into it, `Report.object.pieces`). One piece per print, by layer with the prime tower.
+    print_piece: int = 0
     slot: int | None = None                      # reference filament slot for slicing/export
     settings_source: str = "reference"           # "reference" (user's printer) or "original"
-    process: str | None = None                   # an imported process preset's name (None = the project's own)
+    # The process: None = the figure process (`figure_process`) when it fits the project's printer, else the
+    # project's own; PROJECT_PROCESS = the project's own; else an imported process preset's name.
+    process: str | None = None
     # Import file: figure filament -> slot of the user's project (1-based; JSON keys are strings).
     filament_map: dict[str, int] | None = None
     # Colorize: the filament colours (index 0 = filament 1; None = the file's) and paint operations
@@ -991,6 +1002,10 @@ class Session:
         ms = match_slots(list(range(1, len(colours) + 1)), colours, [a.colour for a in self.ams], manual)
         return [self.ams[m.target - 1] if not m.new and 1 <= m.target <= len(self.ams) else None for m in ms]
 
+    # TODO: prefer spools on different track-switch inlets for filaments on different nozzles (AMS `info` bits 24-27:
+    # A/C 10001E03, B/D 11001E03 on the user's X2D). Two filaments on one inlet cannot both stay loaded: every
+    # nozzle switch between them was a full unload + reload (~55 s, the failed Cyndaquil, NOTES 31) where D1 held
+    # the same blue on the other inlet. Needs `AmsSlot` to carry the inlet, and a print to confirm both stay loaded.
     def spool_plan(self, params: Params) -> SpoolPlan | None:
         """The AMS tray (0..15) every figure filament prints from, once the printer was read (None before, or with
         no AMS tray loaded). ONE decision for both the slice and the send: the profile a filament is sliced with is
@@ -1126,11 +1141,15 @@ class Session:
         Imported filaments are appended after the project's own slots (so `slot` can pick them);
         `slot_matches` keeps using the project's real slots, which are what is loaded in the AMS.
         """
-        if not self.reference or self.presets is None or not self.presets.presets:
+        if not self.reference:
             return self.reference
-        key = (id(self.reference), self.presets.version, params.process)
+        key = (id(self.reference), self.presets.version if self.presets else 0, params.process)
         if key not in self._settings:
-            self._settings[key] = self.presets.merged(self.reference, params.process)[0]
+            base = with_figure_process(self.reference, params.process)
+            if self.presets is not None and self.presets.presets:
+                named = None if params.process in (None, PROJECT_PROCESS) else params.process
+                base = self.presets.merged(base, named)[0]
+            self._settings[key] = base
         return self._settings[key]
 
 
@@ -1227,7 +1246,9 @@ def app_config(slicer: str | None, reference: dict | None = None, reference_name
         reference_settings(DEFAULT_REFERENCE) if DEFAULT_REFERENCE.exists() else None)
     notes: list[PresetNote] = []
     slots: list[dict[str, Any]] = list(filament_slots(ref)) if ref else []
-    processes = [str(ref.get("print_settings_id", ""))] if ref else []
+    fig = figure_process(ref)
+    project_process = str((ref or {}).get("print_settings_id", ""))
+    processes = ([str(fig["name"])] if fig else []) + ([project_process] if ref else [])
     # The Print card's "project's (…)" values with each imported process preset applied (`Params.process`):
     # another layer height, walls, infill or line widths than the project's own.
     process_defaults: dict[str, dict[str, Any]] = {}
@@ -1240,6 +1261,8 @@ def app_config(slicer: str | None, reference: dict | None = None, reference_name
         own = presets.processes(ref)
         processes += own
         process_defaults = {name: print_defaults(presets.merged(ref, name)[0]) for name in own}
+    if fig and ref:
+        process_defaults[PROJECT_PROCESS] = print_defaults(ref)
     ball = load_ball(DEFAULT_BALL)
     return {
         "steels": [w.to_dict() for w in CATALOGUE.values()],
@@ -1255,7 +1278,10 @@ def app_config(slicer: str | None, reference: dict | None = None, reference_name
         "ams": [a.to_dict() for a in ams or []],
         "printer": (ref or {}).get("printer_settings_id", ""),
         "process": (ref or {}).get("print_settings_id", ""),
-        "print_defaults": print_defaults(ref),
+        # True when the first of `processes` is the figure process (value None) and the second the project's own
+        # (value PROJECT_PROCESS); else the first is the project's own.
+        "figure_process": fig is not None,
+        "print_defaults": print_defaults(with_figure_process(ref, None) if ref else ref),
         "process_defaults": process_defaults,
         # The project's filament list against the loaded spools (projectsync): the UI offers to take the printer's.
         "project_sync": project_vs_printer(ref, ams),
@@ -1280,6 +1306,34 @@ def _line_widths(st: dict) -> dict[str, float]:
 def thin_lines(st: dict, layer_height: float) -> dict[str, float]:
     """The line widths a `layer_height` layer is too tall for, each with the width it prints at instead."""
     return {k: round(layer_height + LINE_MARGIN, 3) for k, w in _line_widths(st).items() if w <= layer_height}
+
+
+@functools.cache
+def _figure_process() -> dict[str, Any]:
+    return dict(json.loads(FIGURE_PROCESS.read_text(encoding="utf-8")))
+
+
+def figure_process(ref: dict | None) -> dict[str, Any] | None:
+    """The bundled figure process ({name, values, ...}) when it fits `ref`'s printer (its model and nozzle), else
+    None (another printer: the project's own process is used)."""
+    if not ref or not FIGURE_PROCESS.exists():
+        return None
+    fp = _figure_process()
+    if ref.get("printer_model") != fp.get("printer_model"):
+        return None
+    if str(ref.get("printer_settings_id", "")) not in fp.get("compatible_printers", []):
+        return None
+    return fp
+
+
+def with_figure_process(ref: dict, process: str | None) -> dict:
+    """`ref` with the figure process's print settings when `process` is None and it fits (`figure_process`);
+    `ref` itself otherwise (PROJECT_PROCESS, an imported preset, or another printer)."""
+    fp = figure_process(ref) if process is None else None
+    if fp is None:
+        return ref
+    from .presets import apply_keys
+    return apply_keys(ref, fp["values"], "print_settings_id", str(fp["name"]))[0]
 
 
 def print_defaults(ref: dict | None) -> dict[str, Any]:
@@ -2194,51 +2248,49 @@ def _on_plate(parts: list[Part]) -> list[Part]:
     return [p.transformed(t) for p in parts]
 
 
-def _apart_settings(settings: dict | None) -> dict | None:
-    """Slice settings for a figure printed as pieces: "by object" (one piece finished before the next). Bambu
-    drops the prime tower then, so it is off explicitly."""
+def with_tower(settings: dict | None) -> dict | None:
+    """`settings` printing by layer with the prime tower. A figure of two or more filaments needs it: after a nozzle
+    switch or a filament change the tower primes the nozzle before the part. Without it ("by object", or the tower
+    off) the X2D went straight from a reload onto a 0.2 mm outer wall with a 2 mm prime, and a 22 mm Cyndaquil's
+    walls starved into spaghetti twice (NOTES 31). Bambu prints no tower for a single filament, so this costs
+    single-colour figures nothing."""
     if not settings:
         return settings
-    return {**settings, "print_sequence": "by object", "enable_prime_tower": "0"}
+    return {**settings, "print_sequence": "by layer", "enable_prime_tower": "1"}
 
 
-def _lay_out(objects: list[PlateObject], settings: dict | None) -> None:
-    """Positions for pieces printed by object: in a row along X about the plate centre, `extruder_clearance_max_radius`
-    (+ 2 mm) apart, the room Bambu wants round an object the head finished so it can print the next."""
-    cx, cy = plate_centre(settings)
-    try:
-        gap = float((settings or {}).get("extruder_clearance_max_radius", 60)) + 2.0
-    except (TypeError, ValueError):
-        gap = 62.0
-    widths = [float(np.ptp(np.vstack([p.vertices for p in o.parts])[:, 0])) for o in objects]
-    x = cx - (sum(widths) + gap * (len(objects) - 1)) / 2
-    for o, w in zip(objects, widths):
-        o.positions = [(x + w / 2, cy)]
-        x += w + gap
+def apart_piece(session: Session, params: Params, final: list[Part], scale: float
+                ) -> tuple[str, list[Part]] | None:
+    """The piece `Params.print_piece` of a figure printed apart (`pieces_apart`), None when not printing apart."""
+    pieces = pieces_apart(session, params, final, scale)
+    if pieces is None:
+        return None
+    return pieces[min(max(params.print_piece, 0), len(pieces) - 1)]
+
+
+def piece_names(session: Session, params: Params) -> list[str]:
+    """The pieces a figure printed apart is printed as, in `Params.print_piece` order (empty when not apart)."""
+    joined = session.joined(params) if params.join_apart else None
+    if joined is None or not joined.moved:
+        return []
+    return [joined.base.name] + [mv.obj.name for mv in joined.moved]
 
 
 def _write_print(session: Session, params: Params, final: list[Part], scale: float, out_path: Path,
                  settings: dict | None, made: dict | None = None, matches: list[SlotMatch] | None = None,
                  positions: list[tuple[float, float]] | None = None) -> Path:
-    """The Bambu 3MF printing `final`: one object (cored and reinforced: `_print_parts`), or the joined figure's
-    pieces apart (`pieces_apart`, "by object"). `matches`: filaments renumbered to the user's slots (the import
-    file). `positions`: copies of the one object (a plate of 10; ignored for pieces)."""
-    obj = session.obj(params)
-    pieces = pieces_apart(session, params, final, scale)
-    if pieces is None:
-        written, ext = _print_parts(session, params, final)
-        if matches:
-            written, ext = remap_parts(written, ext, matches)
-        return write_project(session.project, obj.name, ext, written, out_path, positions=positions,
-                             settings=settings, made=made)
-    objects = []
-    for name, parts in pieces:
-        written, ext = _print_parts(session, params, parts)
-        if matches:
-            written, ext = remap_parts(written, ext, matches)
-        objects.append(PlateObject(name, ext, written, []))
-    _lay_out(objects, settings)
-    return write_objects(session.project, obj.name, objects, out_path, settings=_apart_settings(settings), made=made)
+    """The Bambu 3MF printing `final` (cored and reinforced: `_print_parts`), by layer with the prime tower
+    (`with_tower`): the figure, or printed apart the one piece `Params.print_piece` (`apart_piece`). `matches`:
+    filaments renumbered to the user's slots (the import file). `positions`: copies (a plate of 10)."""
+    name = session.obj(params).name
+    piece = apart_piece(session, params, final, scale)
+    if piece is not None:
+        name, final = piece
+    written, ext = _print_parts(session, params, final)
+    if matches:
+        written, ext = remap_parts(written, ext, matches)
+    return write_project(session.project, name, ext, written, out_path, positions=positions,
+                         settings=with_tower(settings), made=made)
 
 
 def _obj_info(session: Session, obj: FigureObject, params: Params) -> dict[str, Any]:
@@ -2247,6 +2299,8 @@ def _obj_info(session: Session, obj: FigureObject, params: Params) -> dict[str, 
             # whether it is joined, so the UI can offer to leave them apart.
             "chosen": session.chosen(params).id,
             "joins": _join_info(session, params),
+            # Printed apart: the pieces, one print each (`Params.print_piece` indexes them).
+            "pieces": piece_names(session, params),
             # Triangles in the file itself: the UI's Simplify levels are shares of this.
             "file_faces": obj.simplified.faces_before if obj.simplified else obj.face_count,
             # Triangles before and after the import's simplify step, and how far the surface moved (file mm).
@@ -2844,6 +2898,11 @@ def safe_stem(name: str) -> str:
 def export_stem(session: Session, params: Params) -> str:
     """The start of exported file names: the figure's own name in a file of several ("jolteon" from the object
     "jolteon.stl" in "Eevee+Evolutions.3mf"), else the file's name."""
+    pieces = piece_names(session, params)
+    if pieces:                         # printed apart: the piece this print is
+        name = pieces[min(max(params.print_piece, 0), len(pieces) - 1)]
+        if safe_stem(name) != "figure":
+            return safe_stem(name)
     if len(session.project.objects) > 1:
         name = session.obj(params).name
         if name and safe_stem(name) != "figure":
@@ -2950,7 +3009,7 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     session.use_simplify(params.simplify)
     rep, final = analyse(session, params)
     scale = float(rep.fit["scale"])
-    apart = pieces_apart(session, params, final, scale) is not None
+    apart = bool(piece_names(session, params))
     root = Path(work_root) if work_root else session.work_dir / f"slice_{int(time.time() * 1000)}"
     root.mkdir(parents=True, exist_ok=True)
     out: dict[str, Any] = {}
@@ -2972,7 +3031,7 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     out["ams_slots"], out["ams_guessed"] = _print_slots(session, params)
     out["ams_notes"] = _spool_notes(session, params)
     if apart:
-        out["x10"] = SliceResult(False, error="a figure printed as pieces is sliced once (no plate of 10)",
+        out["x10"] = SliceResult(False, error="a figure printed apart is sliced one piece at a time (no plate of 10)",
                                  copies=10).to_dict()
     elif x10:
         v = np.vstack([p.vertices for p in final])

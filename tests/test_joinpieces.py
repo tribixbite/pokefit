@@ -1,6 +1,8 @@
 """Joining a file's pieces: a peg seated in its socket (pokefit/joinpieces.py)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import trimesh
@@ -130,8 +132,8 @@ def test_the_pipeline_fits_the_joined_figure(tmp_path) -> None:
 
 
 def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
-    """`join_apart`: the same fit, written as two objects "by object" without the tower: the body as fitted, the
-    piece turned to stand on its peg's end, the peg JOIN_PEG_CLEARANCE thinner a side (print size)."""
+    """`join_apart`: the same fit, printed one piece at a time (`print_piece`) with the tower: the body as fitted,
+    the piece turned to stand on its peg's end, the peg JOIN_PEG_CLEARANCE thinner a side (print size)."""
     import json
     import zipfile
 
@@ -155,12 +157,15 @@ def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
     assert np.allclose(np.ptp(end[:, :2], axis=0) * scale, 5.94 * scale - 2 * JOIN_PEG_CLEARANCE, atol=1e-6)
     top = v[v[:, 2] > 4.8 + 1e-6]                                     # the block above keeps its size
     assert np.allclose(np.ptp(top[:, :2], axis=0), [12.0, 9.0], atol=1e-6)
-    res = print_project(s, p, tmp_path / "print")
-    with zipfile.ZipFile(res["file"]) as z:
-        st = json.loads(z.read("Metadata/project_settings.config"))
-        assert st["print_sequence"] == "by object" and st["enable_prime_tower"] == "0"
-        assert {"3D/Objects/object_1.model", "3D/Objects/object_2.model"} <= set(z.namelist())
-        assert z.read("3D/3dmodel.model").decode().count("<item ") == 2
+    # One piece per print, by layer with the prime tower (never "by object": no tower then).
+    for i, name in enumerate(["piece1", "piece2"]):
+        res = print_project(s, Params(**{**p.__dict__, "print_piece": i}), tmp_path / f"print{i}")
+        assert Path(res["file"]).name.startswith(name)
+        with zipfile.ZipFile(res["file"]) as z:
+            st = json.loads(z.read("Metadata/project_settings.config"))
+            assert st["print_sequence"] == "by layer" and st["enable_prime_tower"] == "1"
+            assert z.read("3D/3dmodel.model").decode().count("<item ") == 1
+    assert rep.to_dict()["object"]["pieces"] == ["piece1", "piece2"]
     # Joined (the default): one object, as before.
     res = print_project(s, Params(magnets=0, bend=0, flat_base=0, object_id="1"), tmp_path / "print1")
     with zipfile.ZipFile(res["file"]) as z:

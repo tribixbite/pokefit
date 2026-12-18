@@ -136,8 +136,11 @@
         </label>
         <label class="check" id="joinRow" hidden><input type="checkbox" id="joinPieces" checked>
           <span id="joinText">Join the pieces</span></label>
-        <label class="check" id="apartRow" hidden title="Each piece is printed whole before the next, so no layer mixes their colours: far less purge, but Bambu prints no prime tower then. The flame stands on its peg (made 0.12 mm thinner a side) beside the body; plug it in after printing."><input type="checkbox" id="joinApart">
+        <label class="check" id="apartRow" hidden title="Same fit and colours, but each piece is its own print (by layer, with the prime tower), so no layer mixes the pieces' colours: far fewer filament changes. A piece with a peg stands on it (made 0.12 mm thinner a side); plug it in after printing."><input type="checkbox" id="joinApart">
           print the pieces apart, then plug them together</label>
+        <label id="pieceRow" hidden>Piece to print (one print each)
+          <select id="pieceSelect"></select>
+        </label>
       </section>
 
       <section class="card summary">

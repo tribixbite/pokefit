@@ -290,3 +290,17 @@ def test_each_filament_slices_as_its_own_profile(tmp_path: Path) -> None:
     want = {i: int(single[name]["nozzle_temperature"][0]) for i, name in enumerate(names)}
     temps = _tool_temperatures(mixed_g)
     assert temps and all(v == {want[t]} for t, v in temps.items()), (temps, want)
+
+
+def test_unprimed_tool_changes_are_counted() -> None:
+    # A change inside the wipe-tower block (Bambu with the tower) or followed by tower extrusion is primed; one that
+    # goes straight onto a wall (by object / tower off: the failed Cyndaquils) is not. The start G-code's load is not
+    # counted.
+    from pokefit.slicer import unprimed_changes
+    start = "T0\n; FEATURE: Custom\nG1 E5\n"
+    bare = "; CHANGE_LAYER\nM620 S1A\nT1 H-1\nM621 S1A\nG1 E2 F1200\n; FEATURE: Outer wall\nG1 X1 E.1\n"
+    towered = "; CHANGE_LAYER\n; WIPE_TOWER_START\nT1 H-1\nG1 E9\n; WIPE_TOWER_END\n; FEATURE: Outer wall\nG1 E.1\n"
+    labelled = "; CHANGE_LAYER\nT0\n; FEATURE: Prime tower\nG1 E9\n; FEATURE: Inner wall\nG1 E.1\n"
+    assert unprimed_changes(start + bare + bare) == 2
+    assert unprimed_changes(start + towered + labelled) == 0
+    assert unprimed_changes(start + "; CHANGE_LAYER\nT255\n; FEATURE: Outer wall\n") == 0   # not a filament

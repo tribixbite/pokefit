@@ -279,9 +279,16 @@ function renderSlots(cfg: Config): void {
   ss.value = String(valid ? keep : cfg.default_slot);
 
   const ps = $<HTMLSelectElement>("processSelect");
-  ps.replaceChildren(...cfg.processes.map((p, i) =>
-    h("option", { value: i === 0 ? "" : p, textContent: i === 0 ? `${p} (project)` : p })));
-  if (state.params.process && !cfg.processes.includes(state.params.process)) state.params.process = null;
+  // Values: "" = the default (the figure process when the config has one, else the project's own), "project" = the
+  // project's own process next to a figure process, else an imported preset's name.
+  const fig = !!cfg.figure_process;
+  const procValue = (p: string, i: number): string => (i === 0 ? "" : fig && i === 1 ? "project" : p);
+  ps.replaceChildren(...cfg.processes.map((p, i) => h("option", {
+    value: procValue(p, i),
+    textContent: i === 0 ? `${p} (${fig ? "figures" : "project"})` : fig && i === 1 ? `${p} (project)` : p,
+  })));
+  const values = cfg.processes.map(procValue);
+  if (state.params.process && !values.includes(state.params.process)) state.params.process = null;
   ps.value = state.params.process ?? "";
   $("processRow").hidden = cfg.processes.length < 2;
 
@@ -377,7 +384,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
   busy(true, `Loading ${name}…`);
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
-    object_id: null, join: null, join_apart: false, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
+    object_id: null, join: null, join_apart: false, print_piece: 0, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
     texture_details: 0, limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
     fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
@@ -860,6 +867,13 @@ function renderObjects(rep: Report): void {
   $<HTMLInputElement>("joinPieces").checked = joins.some((j) => j.joined);
   $("apartRow").hidden = !joins.some((j) => j.joined);
   $<HTMLInputElement>("joinApart").checked = !!rep.params.join_apart;
+  // Printed apart: one print per piece; pick which one the slice / export / print is.
+  const pieces = o.pieces ?? [];
+  $("pieceRow").hidden = pieces.length < 2;
+  const ps = $<HTMLSelectElement>("pieceSelect");
+  ps.replaceChildren(...pieces.map((name, i) =>
+    h("option", { value: String(i), textContent: `${i + 1} of ${pieces.length}: ${name}` })));
+  ps.value = String(Math.min(rep.params.print_piece ?? 0, Math.max(pieces.length - 1, 0)));
   $("joinText").textContent = joins.length
     ? `Join ${joins.map((j) => j.name).join(", ")} (peg into its ${j0Size(joins[0].size)} socket): one piece to print`
     : "";
@@ -1898,6 +1912,13 @@ function bind(): void {
   $<HTMLInputElement>("joinApart").addEventListener("change", (e) => {
     state.params.join_apart = (e.target as HTMLInputElement).checked;
     $("sliceOut").replaceChildren();          // a slice of the other layout
+    $("exportOut").replaceChildren();
+    void runAnalyse();
+  });
+  /** Printed apart: which piece the next slice / export / print is (the fit and paint stay as they are). */
+  $<HTMLSelectElement>("pieceSelect").addEventListener("change", (e) => {
+    state.params.print_piece = +(e.target as HTMLSelectElement).value;
+    $("sliceOut").replaceChildren();          // a slice of the other piece
     $("exportOut").replaceChildren();
     void runAnalyse();
   });

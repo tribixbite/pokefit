@@ -461,14 +461,18 @@ exist only on the original Windows machine (ask the user for the files).
    magnets, spools red A4 / blue C1 / eyes C2 PETG / khaki C3 cream / yellow C4; beambam slice 2 h 07, 19.9 g, 263
    layers; gcode checked: PLA 220 °C, PETG (tool 2) 255, by object, tower off, self_index 1..5. **It failed
    (spaghetti) at layer 68 / z 10.9 mm of the body; cancelled with the user's OK** (daemon `/control/stop`: the
-   site had no stop button: added, Printer card Pause/Resume/Stop). NOT a flush per layer (first guess, wrong): the
-   body's tool changes are nozzle switches (`M620.10 ... L0`, idle nozzle pre-cooled), filament_maps 1 2 1 1 2. Root
-   cause under investigation (Fable agent: temps/extrusion per nozzle, PETG + mapping, per-variant arrays). Colour
-   mixing measured with `toolchange` on `printed/cyndaquil/joined1/auto.3mf` (scratchpad `orient_sweep.py`):
-   joined 115/135 layers with 3+ colours, 242 changes (458 min est.); body alone 0 changes (switches only, 26 min);
-   flame alone 30 changes (88 min). Rotating the joined figure helps little (best: on its side, 367 -> 284 min,
-   still 76/166 layers 3+ colours, taller, more support): for this figure the lever is printing pieces apart. Apart
-   needs refinement (user): how the pieces attach (peg friction fit only now). Ask also: peg fit,
+   site had no stop button: added, Printer card Pause/Resume/Stop). **Root cause (Fable agent, gcode + daemon log;
+   scripts in the session scratchpad `fable/`)**: "by object" has no prime tower; Bambu put blue/khaki on different
+   nozzles, but all 5 spools share one track-switch inlet, so each of the 67 switches was a full unload + reload
+   (median 55 s) followed by a 2 mm prime straight onto a 0.2 mm outer wall (152/155 switches): walls starved.
+   Temperatures were right (216-224 C on resume), PETG first used at layer 89 (died by 68), per-variant arrays sound.
+   Print #1 had the same defect (144 unprimed changes). Also the site sliced figures with the bundled shell process
+   (0.16 mm, 0.2 mm outer wall first). Fixed: apart = one print per piece (`print_piece`), every figure print by
+   layer with the tower (`with_tower`), figures default to Bambu 0.20mm Standard X2D (`figure_process`), slice
+   warning `slicer.unprimed_changes` (failed files 184/144, every good print 0). Open: inlet-aware spool choice
+   (TODO in `spool_plan`); a better attachment than the friction peg (user). Colour mixing measured with
+   `toolchange` (`orient_sweep.py`): joined 115/135 layers 3+ colours, 242 changes; body alone 0; flame alone 30;
+   rotating the joined figure helps little (best on its side 367 -> 284 min). Ask also: peg fit,
    PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
    at 1536 px (long print-file path and profile warnings: wrap them); the slice uses Generic PLA where a spool
    carries its own profile id (GFL95, GFL03: beambam warns).

@@ -364,8 +364,11 @@ def test_print_defaults_follow_an_imported_process():
     cfg = app_config(None, ref, "ref.json", lib)
     d = cfg["process_defaults"]["0.12 fine"]
     assert d["layer_height"] == 0.12 and d["wall_loops"] == 3 and d["min_line_width"] == 0.15
-    assert cfg["print_defaults"]["layer_height"] == float(ref["layer_height"])
-    assert app_config(None, ref, "ref.json", None)["process_defaults"] == {}
+    # The default is the figure process (X2D: Bambu's 0.20 mm Standard); the project's own is "project".
+    assert cfg["print_defaults"]["layer_height"] == 0.2
+    assert cfg["process_defaults"]["project"]["layer_height"] == float(ref["layer_height"])
+    assert app_config(None, ref, "ref.json", None)["process_defaults"] == {
+        "project": cfg["process_defaults"]["project"]}
 
 
 def test_print_defaults_read_the_project():
