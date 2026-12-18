@@ -73,13 +73,19 @@ export function slicedNozzles(m: PrintMapping, n: number): number[] {
   return out;
 }
 
-/** "≈ 1 h 05 min (−12 min)": an inlet option's print time from the sliced time, or only its difference. */
+/**
+ * "≈ 28 min (−16 min)": an inlet option's print time, or only its difference from printing as it is. The sliced
+ * time leaves the reloads out (the printer's firmware does them, not the G-code), so printing as it is takes the
+ * sliced time + `reload_s`, and each way that much minus what it saves.
+ */
 export function inletTime(opt: InletOption, advice: InletAdvice, sliced: number | null,
   fmt: (s: number) => string): string {
   const diff = opt.seconds - (advice.seconds ?? opt.seconds);
   const delta = Math.round(diff / 60);
-  const d = delta === 0 ? "same time" : `${delta < 0 ? "−" : "+"}${fmt(Math.abs(delta) * 60)}`;
-  return sliced != null && sliced > 0 ? `≈ ${fmt(Math.max(60, sliced + diff))} (${d})` : d;
+  const d = opt.kind === "keep" ? (sliced != null && sliced > 0 ? `the slicer's ${fmt(sliced)} leaves the reloads out`
+    : "as sliced, plus the reloads")
+    : delta === 0 ? "same time" : `${delta < 0 ? "−" : "+"}${fmt(Math.abs(delta) * 60)}`;
+  return sliced != null && sliced > 0 ? `≈ ${fmt(Math.max(60, sliced + (advice.reload_s ?? 0) + diff))} (${d})` : d;
 }
 
 /** A move option is done when every destination tray holds the moved spool's colour (and material reading). */

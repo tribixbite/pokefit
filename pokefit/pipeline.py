@@ -1923,8 +1923,10 @@ def inlet_advice(session: Session, params: Params, slots: list[int], nozzles: li
     `slots`: the AMS tray (0..15) each filament prints from now (file order, -1 none); `nozzles`: the nozzle the print
     file put each filament on (1 left, 2 right; None: estimate Bambu's split). Returns {} without a track switch or
     a printed filament without a loaded spool, {"reloads": 0} when nothing shares an inlet, else
-    {"reloads", "seconds" (colour-change time now), "shared": [labels], "options": [...]}, each option
-    {"kind", "title", "detail", "seconds" (its colour-change time: the print takes the sliced time - seconds + this),
+    {"reloads", "seconds" (colour-change time now), "reload_s", "shared": [labels], "options": [...]}, each option
+    {"kind", "title", "detail", "seconds" (its colour-change time: the print takes the sliced time + reload_s
+    - seconds + this; Bambu's estimate leaves the reloads out, the firmware does them, not the G-code: the flame's
+    two-colour layers took 70-84 s each where its 28 min estimate averages 17 s a layer),
     "reloads", "slots" (new trays per filament, or None), "nozzles" (pin these, or None = as sliced), "moves"}:
       - keep: print as it is;
       - spools: other loaded spools of the same material and still "the same colour" (NEW_SLOT_DELTA_E), on the
@@ -2040,7 +2042,8 @@ def inlet_advice(session: Session, params: Params, slots: list[int], nozzles: li
                                "inlets. Then each nozzle keeps its colours loaded (sliced again for that split).",
                                ideal, [new_slots[f] if f < len(new_slots) else -1 for f in range(n)],
                                ideal.nozzle_of, moves))
-    return {"reloads": now.reloads, "seconds": round(now.seconds), "shared": shared, "options": options}
+    return {"reloads": now.reloads, "seconds": round(now.seconds), "reload_s": round(now.reloads * tc.RELOAD_S),
+            "shared": shared, "options": options}
 
 
 def _inlet_units(ams: list[AmsSlot]) -> str:

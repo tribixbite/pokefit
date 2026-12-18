@@ -354,7 +354,7 @@ describe("poll loop and orphaned panels in a DOM", () => {
 
 describe("track-switch inlets in a DOM", () => {
   const advice = {
-    reloads: 29, seconds: 1100, shared: ["A4", "C4"],
+    reloads: 29, seconds: 1100, reload_s: 960, shared: ["A4", "C4"],
     options: [
       { kind: "keep", title: "Print as it is", detail: "29 reloads", seconds: 1100, reloads: 29, slots: null, nozzles: null, moves: [] },
       { kind: "spools", title: "Use other loaded spools", detail: "filament 2 from B1 rather than C4", seconds: 540,
@@ -373,8 +373,9 @@ describe("track-switch inlets in a DOM", () => {
     await tick(5);
     expect(asked).toEqual([[[4, 7], [1, 2]]]);
     expect(panelText(p.box)).toContain("A4 and C4 come in through the same track-switch inlet");
-    expect(panelText(p.box)).toContain("≈ 1h 00m (same time)");
-    expect(panelText(p.box)).toContain("≈ 51 min (−9 min)");
+    // The slice says 1 h; the reloads it leaves out add 16 min; the other spools save 9 of the estimate's minutes.
+    expect(panelText(p.box)).toContain("≈ 1h 16m (the slicer's 1h 00m leaves the reloads out)");
+    expect(panelText(p.box)).toContain("≈ 1h 07m (−9 min)");
     expect(startButton(p.box).disabled).toBe(true);
     button(p.box, "Print as it is").click();
     await tick(5);

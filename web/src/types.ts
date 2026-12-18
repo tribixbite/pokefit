@@ -519,7 +519,8 @@ export interface InletOption {
   kind: "keep" | "spools" | "nozzles" | "move";
   title: string;
   detail: string;
-  /** Estimated colour-change time of this way (s): the print takes the sliced time - advice.seconds + this. */
+  /** Estimated colour-change time of this way (s): the print takes the sliced time + advice.reload_s
+   *  - advice.seconds + this. */
   seconds: number;
   reloads: number;
   /** The tray each filament prints from this way (file order), or null: as now. */
@@ -535,6 +536,8 @@ export interface InletAdvice {
   reloads?: number;
   /** Estimated colour-change time of the print as it is (s). */
   seconds?: number;
+  /** The reloads' time (s), which the slicer's estimate leaves out (the firmware reloads, not the G-code). */
+  reload_s?: number;
   /** The spools sharing an inlet across the nozzles. */
   shared?: string[];
   options?: InletOption[];

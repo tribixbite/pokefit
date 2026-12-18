@@ -753,7 +753,8 @@ async function completeChecks(rep: Report, seq: number): Promise<void> {
  *  nozzle switch between them unloads one and feeds the other. The send panel asks what to do (`inletPanel`). */
 function inletLine(inl: ToolchangeInfo["inlets"]): string {
   if (!inl?.reloads) return "";
-  return ` ⚠ Filaments ${inl.shared.join(" and ")} feed one track-switch inlet: about ${inl.reloads} reloads ` +
+  const who = inl.shared.length > 1 ? `${inl.shared.slice(0, -1).join(", ")} and ${inl.shared.at(-1)}` : inl.shared.join("");
+  return ` ⚠ Filaments ${who} feed one track-switch inlet: about ${inl.reloads} reloads ` +
     `(+${formatDuration(inl.minutes * 60)}). Send to printer shows other ways, with their times.`;
 }
 

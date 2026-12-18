@@ -484,7 +484,10 @@ exist only on the original Windows machine (ask the user for the files).
    `printed_filaments` scopes them. Open: a PETG spool chosen for a colour that shares layers with PLA could be a
    stronger warning (or a question) before slicing, not only a note in the send panel.
    Print 4 paused at layer 36/98, the first orange layer (print_error 0x07008007, HMS 0700_2000_0002_0004, unknown
-   to beambam; 07FF_2000_0002_0004 = pull filament back out of the toolhead); the user resumed it at the printer.
+   to beambam; 07FF_2000_0002_0004 = pull filament back out of the toolhead). Daemon log (scratch `flame_times.py`):
+   paused 8 times at layers 36, 38, 42 (each at an A4 reload), the user resumed each; still PAUSE at 42 at 12:10.
+   Two-colour layers took 70-84 s each (one-colour layers ~7 s; the slice's 28 min averages 17 s a layer): Bambu's
+   estimate leaves the reloads out (firmware, not G-code), so the send panel adds them (`inlet_advice.reload_s`).
    **Cause of the reloads (user: "why is it fully unloading a filament each layer")**: orange A4 and yellow C4 both
    feed track-switch inlet 0 (unit `info` bits 24-27: A/C 10001E03 = 0, B/D 11001E03 = 1; `device.fila_switch.in`
    read [515, -1] = C4 parked on inlet 0, inlet 1 empty), so only one stays loaded and every nozzle switch pulled
@@ -496,8 +499,10 @@ exist only on the original Windows machine (ask the user for the files).
    inlet; sliced nozzles kept when that clears the reloads) / other nozzles (inlet-aware `tc.plan`, re-slice) /
    move a spool (when neither reaches the best split: fewest moves into a free slot or swapped with an unused spool,
    then sliced for that split); send panel box with a time each (sliced time - estimate now + option), Start waits
-   for a choice; Colours estimate line warns before slicing (`toolchange.inlets`). Open: verify on the live site
-   with the printer (flame again: expect the yellow B1 option, no reslice); check `fila_switch.in` holds both
+   for a choice; Colours estimate line warns before slicing (`toolchange.inlets`). Live site checked 2026-12-18
+   (flame, red -> A4, sliced on the daemon, not printed): estimate line "1 (A4) and 5 (C4) ... about 26 reloads
+   (+16 min)"; send panel box with "Print as it is" and "Use other loaded spools: filament 5 from B1 rather than
+   C4 (ΔE 17)", Start print held until a choice. Open: check `fila_switch.in` holds both
    during such a print; the reload time model (one measurement); the Colours card's "Prints from" is not redrawn
    when the panel changes `filament_map` (it is on the next analysis).
    **Print orientation for colours (user, 2026-12-18, with a photo of the figure tipped forward: back and flame up)**:
