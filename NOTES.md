@@ -517,7 +517,11 @@ exist only on the original Windows machine (ask the user for the files).
    NEXT (user 2026-12-18): the whole Cyndaquil joined, on its side, with supports. Sliced on the live site, left
    side (0,90; 73 vs 81 reloads for the right), supports auto: 5h 58m, 82.7 g. Send panel asks: A2/A3/C2/C4 share
    inlet 0, 75 reloads, as is ~6h 44m; B1 for filament 5 ~5h 52m; other nozzle split ~5h 51m; move A3<->B1 and
-   C2<->B2 by hand ~5h 49m. Waiting on the user's choice; plate clear (camera 13:5x).
+   C2<->B2 by hand ~5h 49m. User: "none acceptable, too long, cut it further". Where it goes (slice file):
+   247 tool changes (Bambu auto map put filaments 1-4 on one nozzle, "Auto For Flush"), slicer load+unload
+   2.74 h, firmware flush 19 m of filament (~46 g, SYNC 18 min), tower 20 cm3, model 7.6 cm3. Joined, all 5
+   colours share nearly every layer. Layer height (live site, same pose): 0.24 mm 4h 58m / 70.8 g, 0.28 mm
+   4h 15m / 61.3 g (+ reloads either way). Apart (prints 3 + 5): 2h 00 + 28 min. Asked the user which way.
    (Print 4's 0x07008007 = 0700-8007 "extrusion failed" on AMS A: it came with the reloads but is its own fault.)
    D1 reads GFSNL04 (no local profile): sliced as Generic PLA GFL99, beambam warns "profile". Open: the reload
    time model (RELOAD_S 37 s; print 4 vs 5 says ~40-50 s per two-colour layer: re-fit when more prints log it);
