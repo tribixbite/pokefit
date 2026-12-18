@@ -521,7 +521,10 @@ exist only on the original Windows machine (ask the user for the files).
    247 tool changes (Bambu auto map put filaments 1-4 on one nozzle, "Auto For Flush"), slicer load+unload
    2.74 h, firmware flush 19 m of filament (~46 g, SYNC 18 min), tower 20 cm3, model 7.6 cm3. Joined, all 5
    colours share nearly every layer. Layer height (live site, same pose): 0.24 mm 4h 58m / 70.8 g, 0.28 mm
-   4h 15m / 61.3 g (+ reloads either way). Apart (prints 3 + 5): 2h 00 + 28 min. Asked the user which way.
+   4h 15m / 61.3 g (+ reloads either way). Apart (prints 3 + 5): 2h 00 + 28 min. Joined at 0.20 by pose:
+   upright 6h 34m / 96.7 g (+100 reloads); belly down ("on its front", 90,0; flames up, 33 mm tall, overhang
+   137 vs 153 mm2) 4h 23m / 65.2 g, 90 changes + 144 switches, 117 reloads -> panel: as is 5h 35m, move A3<->B1
+   by hand 4h 23m. Left side 5h 58m. Answered the user; waiting on their pick.
    (Print 4's 0x07008007 = 0700-8007 "extrusion failed" on AMS A: it came with the reloads but is its own fault.)
    D1 reads GFSNL04 (no local profile): sliced as Generic PLA GFL99, beambam warns "profile". Open: the reload
    time model (RELOAD_S 37 s; print 4 vs 5 says ~40-50 s per two-colour layer: re-fit when more prints log it);
