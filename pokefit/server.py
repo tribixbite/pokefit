@@ -16,6 +16,9 @@ API (all JSON unless noted):
   POST /api/paint_prepare {session, params, mode, angle} -> builds tap structures before the first tap
   POST /api/colour_pieces {session, params, filament} -> {pieces: [{part, face, area_mm2, faces}]}
   POST /api/inlets {session, params, slots, nozzles} -> pipeline.inlet_advice (spools sharing a track-switch inlet)
+  POST /api/pose {session, params, turn: [rx, ry, rz] | null, quick?} -> pipeline.pose_estimate (time of a print pose)
+  POST /api/pose/search {session, params} -> {search}; POST /api/pose/search/step {session, search} -> progress
+  POST /api/pose/savings {session, params, turn?, slots?, nozzles?} -> pipeline.pose_savings (what saves time)
   POST /api/weak_points {session, params} -> {scale, height_mm, points: [{grade, force_n, width_mm, ... part, face,
                           view_faces}], grades, probe_mm, seconds}
   POST /api/limb        {session, params, point, normal | part, face; angle?} -> {part, face, faces, share, length_mm, joined}
@@ -46,7 +49,8 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, analyse, app_config, auto_simplify, export, reopened,
-                       inlet_advice, input_checks, limb_region, weak_points,
+                       inlet_advice, input_checks, limb_region, weak_points, pose_estimate, pose_savings,
+                       pose_search_start, pose_search_step,
                        open_session, pick, pieces_of_colour, prepare_paint, preview_faces, preview_glb, safe_stem,
                        slice_variants, steel_table)
 from .gltf import GLTF_SUFFIXES
@@ -595,6 +599,64 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, f"bad request: {exc}") from exc
         with lock:
             res = inlet_advice(s, params, slots, nozzles)
+        self._json(res)
+
+    @staticmethod
+    def _turn(body: dict[str, Any]) -> list[float] | None:
+        """A request's pose turn: [rx, ry(, rz)] degrees or null (400 when malformed)."""
+        t = body.get("turn")
+        if t is None:
+            return None
+        try:
+            return [float(v) for v in t]
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, f"bad turn: {exc}") from exc
+
+    def post_pose(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        params = _params(body)
+        turn = self._turn(body)
+        with lock:
+            try:
+                res = pose_estimate(s, params, turn, bool(body.get("quick")))
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from exc
+        self._json(res)
+
+    def post_pose_search(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        params = _params(body)
+        with lock:
+            try:
+                res = pose_search_start(s, params)
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from exc
+        self._json(res)
+
+    def post_pose_search_step(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        with lock:
+            res = pose_search_step(s, str(body.get("search") or ""))
+        self._json(res)
+
+    def post_pose_savings(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        params = _params(body)
+        turn = self._turn(body)
+        try:
+            slots = [int(x) for x in body["slots"]] if body.get("slots") is not None else None
+            nozzles = [int(x) for x in body["nozzles"]] if body.get("nozzles") else None
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, f"bad request: {exc}") from exc
+        with lock:
+            try:
+                res = pose_savings(s, params, turn, slots, nozzles)
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from exc
         self._json(res)
 
     def post_colour_pieces(self, q: dict[str, str]) -> None:

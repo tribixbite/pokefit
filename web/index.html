@@ -493,15 +493,53 @@
             <label>Brim
               <select id="brimSelect"><option value="">project's</option><option value="auto_brim">auto</option><option value="outer_only">outside only</option><option value="no_brim">none</option></select>
             </label>
-            <label title="How the print lies on the bed. The figure stands the same in the ball; only the print turns, so that fewer layers mix colours (each mix is a filament change). Automatic turns it only when that saves time and needs no more support than upright.">Lies on the bed
-              <select id="poseSelect"><option value="">automatic</option><option value="0,0">upright</option><option value="30,0">tipped forward 30°</option><option value="45,0">tipped forward 45°</option><option value="60,0">tipped forward 60°</option><option value="75,0">tipped forward 75°</option><option value="90,0">on its front</option><option value="-30,0">tipped back 30°</option><option value="-45,0">tipped back 45°</option><option value="-60,0">tipped back 60°</option><option value="-90,0">on its back</option><option value="0,90">on its left side</option><option value="0,-90">on its right side</option></select>
-            </label>
             <label title="The build plate the print is sliced for (its bed temperature and first-layer settings)">Plate
               <select id="plateSelect"><option value="">project's</option><option value="Cool Plate">Cool Plate</option><option value="Engineering Plate">Engineering Plate</option><option value="High Temp Plate">Smooth PEI / High Temp</option><option value="Textured PEI Plate">Textured PEI</option><option value="Supertack Plate">Cool Plate SuperTack</option></select>
             </label>
           </div>
           <p id="layerNote" class="hint" hidden></p>
           <p class="hint">Used by the next Slice and in exported files. Which nozzle prints each filament is chosen after slicing, under Send to printer.</p>
+        </details>
+        <details id="poseBlock" class="pose-block">
+          <summary title="How the print lies on the bed. The figure stands the same in the ball; only the print turns, so that fewer layers mix colours (each mix is a filament change).">Lies on the bed <span id="poseSum" class="muted"></span></summary>
+          <div id="posePresets" class="pose-chips" role="group" aria-label="Presets">
+            <button type="button" class="chip" data-turn="auto" title="Turned only when that saves at least 10 % and needs no more support than upright">Automatic</button>
+            <button type="button" class="chip" data-turn="0,0,0">Upright</button>
+            <button type="button" class="chip" data-turn="90,0,0">Belly down</button>
+            <button type="button" class="chip" data-turn="-90,0,0">On its back</button>
+            <button type="button" class="chip" data-turn="0,90,0">Left side</button>
+            <button type="button" class="chip" data-turn="0,-90,0">Right side</button>
+            <button type="button" class="chip" id="poseFastest" title="Try every direction and list the fastest few">Fastest…</button>
+            <button type="button" class="chip" id="poseFace" aria-pressed="false" title="Tap a face of the figure on the view: it lies on the bed">Lay a face down</button>
+          </div>
+          <div class="pose-axes">
+            <div class="pose-axis">
+              <label id="poseRxL" for="poseRx" title="About the figure's left-right axis: + tips the front down. Double-tap to set it back to 0.">Tip forward / back</label>
+              <input id="poseRx" type="range" min="-180" max="180" step="5" value="0" />
+              <span class="unit"><input id="poseRxN" type="number" min="-180" max="180" step="0.1" inputmode="decimal" aria-label="Tip forward / back, degrees" /> °</span>
+            </div>
+            <div class="pose-axis">
+              <label id="poseRyL" for="poseRy" title="About the figure's front-back axis: + lays it on its left side. Double-tap to set it back to 0.">Lean left / right</label>
+              <input id="poseRy" type="range" min="-180" max="180" step="5" value="0" />
+              <span class="unit"><input id="poseRyN" type="number" min="-180" max="180" step="0.1" inputmode="decimal" aria-label="Lean left / right, degrees" /> °</span>
+            </div>
+            <div class="pose-axis">
+              <label id="poseRzL" for="poseRz" title="Turns it on the plate; changes no layer, so not the time. Double-tap to set it back to 0.">Spin on the bed</label>
+              <input id="poseRz" type="range" min="-180" max="180" step="5" value="0" />
+              <span class="unit"><input id="poseRzN" type="number" min="-180" max="180" step="0.1" inputmode="decimal" aria-label="Spin on the bed, degrees" /> °</span>
+            </div>
+          </div>
+          <p id="poseReadout" class="pose-readout" aria-live="polite"></p>
+          <ul id="poseWarn" class="pose-warn"></ul>
+          <div id="poseSearch" class="pose-search" hidden>
+            <progress id="poseProgress"></progress>
+            <button type="button" id="poseCancel" class="btn">Cancel</button>
+            <p id="poseSearchText" class="muted" aria-live="polite"></p>
+          </div>
+          <ol id="poseShortlist" class="pose-list" hidden></ol>
+          <h3 class="pose-sub">Ways to cut the time</h3>
+          <ul id="poseSavings" class="pose-list"></ul>
+          <p class="hint">Estimated from the paint and the settings (filament changes, nozzle switches, layers, supports); the slice gives the real time. Nothing here changes the print until you pick it.</p>
         </details>
         <div id="beambamRow" class="beambam-row" hidden>
           <p class="hint">To slice and print from this page, run <a href="https://github.com/tribixbite/beambam" rel="noopener">beambam</a> on this phone or computer (on the printer's network). New to it? On a computer, once: <code>uvx beambam init</code> (finds the printer) and <code>uvx beambam slicer install</code> (Bambu Studio, for slicing). Then start it with:</p>

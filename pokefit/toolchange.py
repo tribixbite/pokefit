@@ -198,7 +198,34 @@ def simulate(use: np.ndarray, nozzle_of: list[int], flush: np.ndarray, n_nozzles
             if m != n and loaded[m] >= 0 and inlet_of[loaded[m]] == inlet_of[f]:
                 loaded[m] = -1
 
-    for li in range(len(layers)):
+    # Runs of layers with the same filaments (and the same next layer) repeat a short cycle of states: once a
+    # state comes back within a run, whole cycles are added at once (exact: the walk is deterministic).
+    n_layers = len(layers)
+    pair = [(layers[i], layers[i + 1] if i + 1 < n_layers else None) for i in range(n_layers)]
+    seen: dict[tuple, tuple[int, list[int], float, int, int]] = {}
+    li = 0
+    while li < n_layers:
+        if li == 0 or pair[li] != pair[li - 1]:
+            seen = {}
+        state = (tuple(colour), tuple(loaded), active)
+        if state in seen:
+            at, per0, purge0, reloads0, switches0 = seen[state]
+            period = li - at
+            end = li
+            while end < n_layers and pair[end] == pair[li]:
+                end += 1
+            cycles = (end - li) // period
+            if cycles:
+                per = [a + cycles * (a - b) for a, b in zip(per, per0)]
+                purge += cycles * (purge - purge0)
+                reloads += cycles * (reloads - reloads0)
+                switches += cycles * (switches - switches0)
+                li += cycles * period
+            seen = {}
+            if li >= n_layers:
+                break
+        else:
+            seen[state] = (li, list(per), purge, reloads, switches)
         here = [n for n in range(n_nozzles) if mine[n][li]]
         if len(here) > 1:
             switches += 1              # a nozzle switch on every layer that prints from more than one nozzle
@@ -216,6 +243,7 @@ def simulate(use: np.ndarray, nozzle_of: list[int], flush: np.ndarray, n_nozzles
                     reloads += 1
                     take(n, f)
             active = n
+        li += 1
     changes = sum(per)
     secs = changes * CHANGE_S + switches * SWITCH_S + reloads * RELOAD_S
     return Estimate(list(nozzle_of), changes, switches, purge, secs, per, reloads)

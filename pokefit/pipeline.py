@@ -18,7 +18,7 @@ import sys
 import time
 import uuid
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -50,7 +50,8 @@ from .printer import AmsSlot
 from .remap import NEW_SLOT_DELTA_E, SlotMatch, delta_e, match_slots, remap_parts, used_filaments
 from .report import Check, Status, worst
 from . import toolchange as tc
-from .printpose import PrintPose, choose as choose_pose, rotation as turn_matrix, turned
+from .printpose import (Candidate, PoseModel, PrintPose, SearchProgress, angle_between_turns, choose as choose_pose,
+                        normal_turn, pose_name, rotation as turn_matrix, search as pose_search_gen, turned)
 from .shell import flat_spot, from_manifold, to_manifold
 from .repair import repaired
 from .stlcolour import write_coloured_stl
@@ -152,7 +153,7 @@ class Params:
     # into it, `Report.object.pieces`). One piece per print, by layer with the prime tower.
     print_piece: int = 0
     # How the print lies on the bed (printpose.py), not how the figure stands in the ball: None = turned so fewer
-    # layers mix colours when that pays (`printpose.choose`), else [rx, ry] degrees ([0, 0] = upright).
+    # layers mix colours when that pays (`printpose.choose`), else [rx, ry, rz] degrees ([0, 0, 0] = upright).
     print_turn: list[float] | None = None
     slot: int | None = None                      # reference filament slot for slicing/export
     settings_source: str = "reference"           # "reference" (user's printer) or "original"
@@ -345,13 +346,12 @@ class Params:
             if not self.fill_circle["d"] > 0 or not all(np.isfinite(v) for v in self.fill_circle.values()):
                 raise ValueError("fill_circle needs a diameter > 0")
         if self.print_turn is not None:
+            # [rx, ry] (older pages, prefs and exports) or [rx, ry, rz] degrees, wrapped into (-180, 180].
             try:
-                rx, ry = (float(v) for v in self.print_turn)
+                self.print_turn = list(normal_turn(list(self.print_turn)))
             except (TypeError, ValueError) as exc:
-                raise ValueError("print_turn must be [rx, ry] in degrees, or null for automatic") from exc
-            if not (abs(rx) <= 180 and abs(ry) <= 180):
-                raise ValueError("print_turn angles must be within -180..180 degrees")
-            self.print_turn = [rx, ry]
+                raise ValueError("print_turn must be [rx, ry] or [rx, ry, rz] in degrees (finite numbers), or null "
+                                 "for automatic") from exc
         if self.paint_depth is not None:
             self.paint_depth = float(self.paint_depth)
             if not 0 <= self.paint_depth <= 10:
@@ -472,7 +472,13 @@ class Session:
     _textured: dict[tuple, list[Part]] = field(default_factory=dict)    # (orientation, count) -> parts
     _settings: dict[tuple, dict] = field(default_factory=dict)          # (presets version, process) -> settings
     _tc_table: dict[tuple, list[dict[str, Any]]] = field(default_factory=dict)   # palette-size cost tables
-    _poses: dict[tuple, PrintPose] = field(default_factory=dict)                 # print poses (`print_pose`)
+    _poses: dict[tuple, tuple[PoseModel, PrintPose]] = field(default_factory=dict)   # print poses (`print_pose`)
+    _pose_models: dict[tuple, PoseModel] = field(default_factory=dict)     # pose estimators (`pose_model`)
+    _pose_final: tuple[str, list[Part]] | None = None   # parts the pose calls turn, per params (`_pose_final`)
+    _searches: dict[str, tuple[Iterator[SearchProgress], PoseModel]] = field(default_factory=dict)  # Fastest
+    _shortlist: tuple[PoseModel, list[Candidate]] | None = None   # the last finished search's poses
+    _pose_digest: tuple[list[Part], bytes] | None = None   # `_paint_digest` of the parts `_pose_final` gave
+    _pose_current: PoseModel | None = None                 # the model of the newest pose call (stale searches)
     _auto_count: dict[tuple, int | None] = field(default_factory=dict)     # glTF auto palette size per setup
     _printing: dict[tuple, list[Check]] = field(default_factory=dict)      # geometry -> printability checks
     _solved: dict[str, tuple] = field(default_factory=dict)                # shape_key -> `_solve` result
@@ -568,7 +574,11 @@ class Session:
         self.input_checks.clear()
         for f in fields(self):
             if f.name.startswith("_"):
-                getattr(self, f.name).clear()
+                v = getattr(self, f.name)
+                if hasattr(v, "clear"):
+                    v.clear()
+                else:                            # a single cached result (`_pose_final`, `_shortlist`)
+                    setattr(self, f.name, None)
 
     def _orientation(self, params: Params) -> tuple[str, float, float, float]:
         """Object id and the three angles (degrees, mod 360)."""
@@ -1878,6 +1888,8 @@ def toolchange_info(session: Session, params: Params, final: list[Part], scale: 
     piece = apart_piece(session, params, final, scale)
     if piece is not None:               # printed apart: what THIS print's layers mix (`print_piece`)
         final = piece[1]
+    # The pose readout's parts (`_pose_final`): kept from this analysis, so its first estimate is not another one.
+    session._pose_final = (_pose_key(params), final)
     pose = print_pose(session, params, final)
     use = _layer_use(turned(final, pose.turn), session.extruder(params), len(colours), st)
     info = _tc_estimate(use, colours, st, params.nozzles)
@@ -1948,6 +1960,16 @@ def inlet_advice(session: Session, params: Params, slots: list[int], nozzles: li
         final = piece[1]
     use = _layer_use(turned(final, print_pose(session, params, final).turn), session.extruder(params),
                      len(colours), st)
+    return _inlet_options(session, params, use, st, slots, nozzles)
+
+
+def _inlet_options(session: Session, params: Params, use: np.ndarray, st: dict, slots: list[int],
+                   nozzles: list[int] | None) -> dict[str, Any]:
+    """`inlet_advice` for a print's layer use (`use`, the pose it prints in): shared by the send panel and
+    `pose_savings` (which prices the same ways before slicing)."""
+    if not session.track_switch or not session.ams:
+        return {}
+    colours = session.colours(params)
     n = use.shape[1]
     printed = [f for f in range(n) if use[:, f].any()]
     trays = {a.slot: a for a in session.ams if 0 <= a.slot <= 15}
@@ -2552,25 +2574,253 @@ def _paint_digest(parts: list[Part]) -> bytes:
     return h.digest()
 
 
-def print_pose(session: Session, params: Params, final: list[Part]) -> PrintPose:
-    """How `final` (the figure, or the piece printed apart) lies on the bed: `Params.print_turn`, or chosen by
-    `printpose.choose` for fewer colour changes. A flexi stays upright unless turned by hand (its joints are made
-    for the way it was designed to print). Cached per geometry, paint and printer settings."""
+def _spool_inlets(session: Session, params: Params, n: int, settings: dict) -> list[int | None] | None:
+    """The track-switch inlet each filament's spool feeds, as pokefit would print it (`spool_plan`), when a track
+    switch feeds both nozzles; else None (no reloads to count)."""
+    if not session.track_switch or tc.nozzle_count(settings) < 2:
+        return None
+    plan = session.spool_plan(params)
+    if plan is None or len(plan.spools) < n:
+        return None
+    return [a.inlet for a in plan.spools[:n]]
+
+
+def pose_model(session: Session, params: Params, final: list[Part]) -> PoseModel:
+    """The pose estimator of `final` (the figure, or the piece printed apart): one per geometry, paint, nozzle pins,
+    loaded spools' inlets and the settings layers and supports read. The two most recent are kept."""
     st = export_settings(session, params) or {}
     n = len(session.colours(params))
     allowed = None
     if params.nozzles and tc.nozzle_count(st) >= 2:
         allowed = [{params.nozzles[f] if f < len(params.nozzles) else 1} for f in range(n)]
-    requested = (params.print_turn[0], params.print_turn[1]) if params.print_turn is not None else None
-    key = (_paint_digest(final), session.extruder(params), n, requested, repr(allowed),
+    inlets = _spool_inlets(session, params, n, st)
+    supports = params.supports != "off"
+    # Hashing every painted triangle took ~110 ms on a 330k-triangle figure: once per parts list.
+    if session._pose_digest is None or session._pose_digest[0] is not final:
+        session._pose_digest = (final, _paint_digest(final))
+    key = (session._pose_digest[1], session.extruder(params), n, repr(allowed), repr(inlets), supports,
            json.dumps({k: st.get(k) for k in ("layer_height", "initial_layer_print_height", "support_threshold_angle",
-                                              "flush_volumes_matrix", "nozzle_diameter")}, sort_keys=True))
-    if key not in session._poses:
+                                              "flush_volumes_matrix", "flush_multiplier", "nozzle_diameter")},
+                      sort_keys=True))
+    models = session._pose_models
+    if key not in models:
+        while len(models) >= 2:
+            models.pop(next(iter(models)))
+        models[key] = PoseModel(final, session.extruder(params), n, st, allowed, inlets, supports)
+        # A pose of a model no longer kept is never asked again: drop it (each pins its model's soup).
+        live = [id(m) for m in models.values()]
+        for k in [k for k, (m, _) in session._poses.items() if id(m) not in live]:
+            del session._poses[k]
+    session._pose_current = models[key]
+    return models[key]
+
+
+def print_pose(session: Session, params: Params, final: list[Part]) -> PrintPose:
+    """How `final` (the figure, or the piece printed apart) lies on the bed: `Params.print_turn`, or the automatic
+    pose (`printpose.choose`: the fastest needing no more support than upright, when it saves enough). A flexi stays
+    upright unless turned by hand (its joints are made for the way it was designed to print). Cached per pose
+    model and request."""
+    model = pose_model(session, params, final)
+    requested = tuple(params.print_turn) if params.print_turn is not None else None
+    key = (id(model), requested, session.obj(params).flexi is not None)
+    if key not in session._poses or session._poses[key][0] is not model:
         if len(session._poses) > 8:
             session._poses.clear()
-        session._poses[key] = choose_pose(final, session.extruder(params), n, st, requested, allowed,
-                                          upright_only=session.obj(params).flexi is not None)
-    return session._poses[key]
+        session._poses[key] = (model, choose_pose(model, requested, upright_only=key[2]))
+    return session._poses[key][1]
+
+
+def _pose_key(params: Params) -> str:
+    """What the parts a pose turns depend on: every setting but the pose itself."""
+    return json.dumps({k: v for k, v in asdict(params).items() if k != "print_turn"}, sort_keys=True, default=str)
+
+
+def _pose_final(session: Session, params: Params) -> list[Part]:
+    """The parts a print pose turns (the figure, or the piece printed apart) for `params`, reusing the last
+    analysis when only the pose differs (the UI asks for estimates while a slider moves)."""
+    key = _pose_key(params)
+    hit = session._pose_final
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    rep, final = analyse(session, replace(params, print_turn=[0.0, 0.0, 0.0]), printing=False)
+    scale = float(rep.fit["scale"])
+    piece = apart_piece(session, params, final, scale) if scale > 0 else None
+    out = piece[1] if piece is not None else final
+    session._pose_final = (key, out)
+    return out
+
+
+def pose_estimate(session: Session, params: Params, turn: list[float] | None = None,
+                  quick: bool = False) -> dict[str, Any]:
+    """The predicted print time of a pose (`printpose.PoseEstimate`, dict) for the live readout: `turn` (None: the
+    pose `params` prints with: `print_turn`, else the automatic one), with upright's for comparison. `quick`: the
+    thinned soup (while a slider moves); exact otherwise. {} for a figure that does not fit."""
+    final = _pose_final(session, params)
+    if not final:
+        return {}
+    model = pose_model(session, params, final)
+    upright = model.estimate((0.0, 0.0, 0.0))
+    auto = turn is None and params.print_turn is None
+    if turn is None:
+        est = print_pose(session, params, final).estimate
+    else:
+        est = model.estimate(normal_turn(turn), quick)
+    return {"estimate": est.to_dict(), "upright": upright.to_dict(), "auto": auto,
+            "more_support": _pose_more_support(est, upright), "layer_height": model.lh,
+            "flexi": session.obj(params).flexi is not None, "model": model.serial}
+
+
+def _pose_more_support(est: Any, upright: Any) -> bool:
+    from .printpose import SUPPORT_SLACK
+    return bool(est.support_mm2 > upright.support_mm2 * SUPPORT_SLACK[0] + SUPPORT_SLACK[1])
+
+
+SEARCH_KEEP = 2         # pose searches a session keeps (the newest)
+
+
+def pose_search_start(session: Session, params: Params) -> dict[str, Any]:
+    """Start the "Fastest" search (`printpose.search` over SEARCH_DIRECTIONS up directions) for the pose model of
+    `params`; the page then calls `pose_search_step` until it finishes, so other calls interleave and Cancel is
+    just not calling again. Returns {"search": id}."""
+    final = _pose_final(session, params)
+    if not final:
+        raise ValueError("the figure does not fit: nothing to turn")
+    model = pose_model(session, params, final)
+    sid = uuid.uuid4().hex[:12]
+    while len(session._searches) >= SEARCH_KEEP:
+        session._searches.pop(next(iter(session._searches)))
+    session._searches[sid] = (pose_search_gen(model, current=params.print_turn), model)
+    return {"search": sid}
+
+
+def pose_search_step(session: Session, search_id: str) -> dict[str, Any]:
+    """Advance a search by about `printpose.STEP_SECONDS`: {"done", "total", "finished", "best", "shortlist"}
+    (shortlist on the last step). An unknown or finished id answers finished with no result."""
+    entry = session._searches.get(search_id)
+    if entry is None:
+        return {"done": 0, "total": 0, "finished": True, "best": None, "shortlist": None, "unknown": True}
+    gen, model = entry
+    if session._pose_current is not None and session._pose_current is not model:
+        # The paint, a setting or the spools changed since it started: its times are for another print.
+        session._searches.pop(search_id, None)
+        return {"done": 0, "total": 0, "finished": True, "best": None, "shortlist": None, "stale": True}
+    try:
+        prog = next(gen)
+    except StopIteration:
+        session._searches.pop(search_id, None)
+        return {"done": 0, "total": 0, "finished": True, "best": None, "shortlist": None, "unknown": True}
+    out = {**prog.to_dict(), "model": model.serial}
+    if prog.shortlist is not None:
+        session._searches.pop(search_id, None)
+        session._shortlist = (model, prog.shortlist)
+    return out
+
+
+MERGE_DELTA_E = NEW_SLOT_DELTA_E   # pose_savings offers printing two colours this close as one
+FASTER_LAYERS = (0.24, 0.28)       # pose_savings: thicker layers it prices
+
+
+def pose_savings(session: Session, params: Params, turn: list[float] | None = None,
+                 slots: list[int] | None = None, nozzles: list[int] | None = None) -> dict[str, Any]:
+    """What would make the print of `turn` (None: the pose it prints with) faster, each way with its predicted
+    time: {"now": PoseEstimate dict, "options": [{"kind", "title", "detail", "seconds" (total with it), "saves_s",
+    "apply" (Params fields to set; None for something done by hand), "moves", "slots", "nozzles"}]} sorted by
+    saving, only ways saving at least INLET_SAVE_S. Kinds:
+      - spools / nozzles / move: the track-switch ways of `inlet_advice` (other loaded spools, another nozzle split,
+        moving a spool by hand), for the spools `slots` (None: those pokefit would print from) and `nozzles`
+        (None: the estimated split);
+      - merge: print filament f in filament g's colour (CIE76 within MERGE_DELTA_E, same material): one colour
+        fewer. Changes how the figure looks, so it is offered, never applied for the user (the UI lists it last);
+      - layer: thicker layers (FASTER_LAYERS above the current height);
+      - pose: the fastest pose a finished "Fastest" search found, when it is not this one.
+    Nothing here changes the print: the user picks."""
+    final = _pose_final(session, params)
+    if not final:
+        return {"now": None, "options": []}
+    model = pose_model(session, params, final)
+    t = normal_turn(turn) if turn is not None else print_pose(session, params, final).turn
+    now = model.estimate(t)
+    use = model.layer_use(t)
+    options: list[dict[str, Any]] = []
+    st = export_settings(session, params) or {}
+    colours = session.colours(params)
+    n = use.shape[1]
+    printed = [f for f in range(n) if use[:, f].any()]
+
+    def add(kind: str, title: str, detail: str, total: float, apply: dict[str, Any] | None,
+            **extra: Any) -> None:
+        saves = now.seconds - total
+        if saves >= INLET_SAVE_S:
+            options.append({"kind": kind, "title": title, "detail": detail, "seconds": round(total),
+                            "saves_s": round(saves), "apply": apply, "moves": [], "slots": None, "nozzles": None,
+                            **extra})
+
+    # Track-switch ways, for the spools as they would print.
+    if slots is None and session.ams:
+        plan = session.spool_plan(params)
+        slots = [a.slot for a in plan.spools] if plan is not None else None
+    if slots is not None and session.track_switch and tc.nozzle_count(st) >= 2:
+        advice = _inlet_options(session, params, use, st, slots, nozzles if nozzles is not None else now.nozzle_of)
+        for o in advice.get("options", []):
+            if o["kind"] == "keep":
+                continue
+            # The option's colour-change time against the estimate's (same model): the total moves by the difference.
+            total = now.seconds - (advice["seconds"] - o["seconds"])
+            apply = None
+            if o["kind"] == "spools":
+                apply = {"slots": o["slots"], "nozzles": o["nozzles"]}
+            elif o["kind"] == "nozzles":
+                apply = {"nozzles": o["nozzles"]}
+            add(o["kind"], o["title"], o["detail"], total, apply, moves=o["moves"], slots=o["slots"],
+                nozzles=o["nozzles"])
+
+    # One colour fewer: filament f printed in filament g's colour (same material, close colour).
+    kinds = _filament_kinds(session, params, n)
+    for f in printed:
+        for g in printed:
+            if f == g or kinds[f] != kinds[g]:
+                continue
+            cf = colours[f] if f < len(colours) else "#808080"
+            cg = colours[g] if g < len(colours) else "#808080"
+            de = delta_e(cf, cg)
+            # Offered one way round: the filament printing fewer layers takes the other's colour.
+            if de > MERGE_DELTA_E or (int(use[:, f].sum()), f) > (int(use[:, g].sum()), g):
+                continue
+            merged = use.copy()
+            merged[:, g] |= merged[:, f]
+            merged[:, f] = False
+            est = model.time_of_use(merged)
+            add("merge", f"Print filament {f + 1} in filament {g + 1}'s colour",
+                f"{cf} becomes {cg} (ΔE {de:.0f}): one colour fewer to change between. Changes how it looks.",
+                now.seconds - now.change_s - now.switch_s - now.reload_s + est, {"merge": [f + 1, g + 1]},
+                delta_e=round(de, 1), colour_from=cf, colour_to=cg)
+
+    # Thicker layers.
+    for lh in FASTER_LAYERS:
+        if lh > model.lh + 1e-6:
+            e = model.estimate_at_layer(t, lh)
+            add("layer", f"{lh:.2f} mm layers",
+                f"{e.layers} layers instead of {now.layers}: fewer layers mixing colours, steps show more on a small "
+                "figure.", e.seconds, {"layer_height": lh})
+
+    # The fastest pose a finished search found for this model.
+    if session._shortlist is not None and session._shortlist[0] is model and session._shortlist[1]:
+        best = session._shortlist[1][0].estimate
+        if angle_between_turns(best.turn, t) > 1.0:
+            add("pose", "Lay it the fastest way",
+                f"{pose_name(best.turn)}: {best.changes} filament changes, {best.layers} layers"
+                + (" (needs more support than upright)" if session._shortlist[1][0].more_support else "") + ".",
+                best.seconds, {"print_turn": list(best.turn)})
+    options.sort(key=lambda o: (o["kind"] == "merge", -o["saves_s"]))
+    return {"now": now.to_dict(), "options": options}
+
+
+def _filament_kinds(session: Session, params: Params, n: int) -> list[str]:
+    """The material each filament prints in: its spool's when the printer was read, else the same for all."""
+    plan = session.spool_plan(params) if session.ams else None
+    if plan is None:
+        return ["?"] * n
+    return [plan.spools[f].type if f < len(plan.spools) else "?" for f in range(n)]
 
 
 def _obj_info(session: Session, obj: FigureObject, params: Params) -> dict[str, Any]:

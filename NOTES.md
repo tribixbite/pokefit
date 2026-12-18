@@ -446,88 +446,52 @@ exist only on the original Windows machine (ask the user for the files).
    Open: reinforce now grades weak points on every export (llms.txt: ~18 s in the browser engine) — not timed in the
    browser with the default on. The white highlights cost ~6.7 g and 20 min (a third colour on the right nozzle in
    the eye layers forces purges): pokefit could warn when a small detail colour shares a nozzle in the same layers.
-31. **Two-piece figures: joined** (Cyndaquil, 2026-12-17; file in `printed/cyndaquil/`, git-ignored). Body (object
-   4, 11.4 mm square socket on its back) + flame (object 2, peg). First print (by object, no tower) failed at layer
-   46: `filament_self_index` copied, PLA at 255 °C (fixed 261bcd6, then the filament audit e25e8c0: per-filament keys
-   by name `pokefit/filkeys.py`, one spool decision `Session.spool_plan`, main material = what most loaded trays
-   hold). User: "why is it separate parts with no prime tower, fix that" -> `pokefit/joinpieces.py` +
-   `Params.join` (None = auto for files of <= 4 objects): a peg seated in its socket, the socket's piece stays put,
-   joined as one `FigureObject` ("4+2"), Figure card checkbox "Join ...". Cyndaquil joined: 21.6 mm (74.9 %), 2
-   magnets, ~14 s native to find the joint. Slice of the joined figure by layer + tower (before the main-material
-   fix: red on PETG B3): 94 g, 7.1 h, 287 tool changes, 64 g purge + 26 g tower — the price of 5 colours every
-   layer. The user chose separate parts (2026-12-17): `Params.join_apart` ("print the pieces apart" in the Figure
-   card): same fit, two objects by object, flame on its narrowed peg (Cyndaquil: 20.9 g, body + 2 pockets). Live
-   site: joins in ~85 s in Pyodide. **Printed from the live site 2026-12-17** (user's OK; no CLI): apart, 2
-   magnets, spools red A4 / blue C1 / eyes C2 PETG / khaki C3 cream / yellow C4; beambam slice 2 h 07, 19.9 g, 263
-   layers; gcode checked: PLA 220 °C, PETG (tool 2) 255, by object, tower off, self_index 1..5. **It failed
-   (spaghetti) at layer 68 / z 10.9 mm of the body; cancelled with the user's OK** (daemon `/control/stop`: the
-   site had no stop button: added, Printer card Pause/Resume/Stop). **Root cause (Fable agent, gcode + daemon log;
-   scripts in the session scratchpad `fable/`)**: "by object" has no prime tower; Bambu put blue/khaki on different
-   nozzles, but all 5 spools share one track-switch inlet, so each of the 67 switches was a full unload + reload
-   (median 55 s) followed by a 2 mm prime straight onto a 0.2 mm outer wall (152/155 switches): walls starved.
-   Temperatures were right (216-224 C on resume), PETG first used at layer 89 (died by 68), per-variant arrays sound.
-   Print #1 had the same defect (144 unprimed changes). Also the site sliced figures with the bundled shell process
-   (0.16 mm, 0.2 mm outer wall first). Fixed: apart = one print per piece (`print_piece`), every figure print by
-   layer with the tower (`with_tower`), figures default to Bambu 0.20mm Standard X2D (`figure_process`), slice
-   warning `slicer.unprimed_changes` (failed files 184/144, every good print 0). Open: a better attachment than the friction peg (user). **Print 3 (2026-12-18, live site,
-   user's OK "you can start a new print")**: piece 1 of 2 (the body, `Cyndaquil 4.obj_2`), 0.20mm Standard X2D,
-   inner wall first, by layer + tower, 3 walls / 15 % (remembered prefs), blue D1 (other inlet) / eyes C2 PETG /
-   khaki C3; 2 h 00, 27.0 g, 112 layers; file checked: 0 unprimed changes, PLA 220 / PETG 255, self_index 1..5.
-   **Result (user): "came out looking good"** even with the blue a PLA silk; fine stringing/hairs, easily removed
-   (open: if it recurs, try more retraction or a lower nozzle temperature for silk). **Print 4 = the flame (piece 2,
-   user's OK 2026-12-18)**, same fit, auto pose kept it upright (peg vertical), live site. First slice put the red
-   on red PETG B3 (no red PLA loaded: `spool_plan` keeps another material when no main-material spool is within
-   NEW_SLOT_DELTA_E) sharing layers 35-58 with yellow PLA; not sent. User chose orange PLA A4 ("Prints from" 1 -> A4,
-   sliced again): 98 layers, 19.6 mm, 28 min, 4.9 g, PLA 220 only, red right nozzle / yellow C4 left, tower, 0
-   unprimed; plate checked clear on the camera (`/camera.mjpeg` frame) before Start. Fixed then: the send panel's
-   spool notes / guessed list named filaments the piece never prints (body's PETG eyes, unmatched blue):
-   `printed_filaments` scopes them. Open: a PETG spool chosen for a colour that shares layers with PLA could be a
-   stronger warning (or a question) before slicing, not only a note in the send panel.
-   Print 4 paused at layer 36/98, the first orange layer (print_error 0x07008007, HMS 0700_2000_0002_0004, unknown
-   to beambam; 07FF_2000_0002_0004 = pull filament back out of the toolhead). Daemon log (scratch `flame_times.py`):
-   paused 8 times at layers 36, 38, 42 (each at an A4 reload), the user resumed each; still PAUSE at 42 at 12:10.
-   Two-colour layers took 70-84 s each (one-colour layers ~7 s; the slice's 28 min averages 17 s a layer): Bambu's
-   estimate leaves the reloads out (firmware, not G-code), so the send panel adds them (`inlet_advice.reload_s`).
-   **Cause of the reloads (user: "why is it fully unloading a filament each layer")**: orange A4 and yellow C4 both
-   feed track-switch inlet 0 (unit `info` bits 24-27: A/C 10001E03 = 0, B/D 11001E03 = 1; `device.fila_switch.in`
-   read [515, -1] = C4 parked on inlet 0, inlet 1 empty), so only one stays loaded and every nozzle switch pulled
-   one back to feed the other; B1 (yellow FFF144, inlet 1) would have kept both loaded. The pause came during such
-   a swap. **Built (user 2026-12-18: "the most important piece"; warn and ask, never pick silently, time per
-   choice, suggest moving a spool between AMS units)**: `AmsSlot.inlet`; `toolchange.simulate(inlet_of=)` walks both
-   nozzles together and counts reloads (RELOAD_S = 55 - 18 s, from print 2's median; untested on more prints);
-   `pipeline.inlet_advice` (any number of filaments): keep / other loaded spools (same material, ΔE <= 25, other
-   inlet; sliced nozzles kept when that clears the reloads) / other nozzles (inlet-aware `tc.plan`, re-slice) /
-   move a spool (when neither reaches the best split: fewest moves into a free slot or swapped with an unused spool,
-   then sliced for that split); send panel box with a time each (sliced time - estimate now + option), Start waits
-   for a choice; Colours estimate line warns before slicing (`toolchange.inlets`). Live site checked 2026-12-18
-   (flame, red -> A4, sliced on the daemon, not printed): estimate line "1 (A4) and 5 (C4) ... about 26 reloads
-   (+16 min)"; send panel box with "Print as it is" and "Use other loaded spools: filament 5 from B1 rather than
-   C4 (ΔE 17)", Start print held until a choice; after the time fix "Print as it is ≈ 44 min (the slicer's 28 min
-   leaves the reloads out)" / "≈ 28 min (−16 min)"; "Use this" -> filament 5 row B1, box gone, Start enabled
-   (beambam warns profile GFA00 vs loaded: C4's PLA Basic profile, B1 generic PLA; same material); panel cancelled,
-   nothing sent. **Print 5 = the flame again (user cancelled print 4 at layer 42, loaded red PLA in D1, OK to
-   reslice/print 2026-12-18)**: live site, red D1 (inlet 1) right nozzle, yellow C4 (inlet 0) left, no inlet
-   question (different inlets); file: 98 layers, 28 min, PLA 220 only, tower, 0 unprimed; plate clear on camera.
-   `fila_switch.in` [515, 768] (C4 and D1) from layer 36 on, both extruders loaded and never pulled back:
-   two-colour layers ~30 s each (37-40) against 70-84 s with the reloads; layer 36 (first red load) 2 min.
-   PAUSED at layer 58/98 13:36 (last two-colour layer, after ~25 two-colour layers without a pause): HMS
-   0703_2000_0002_0025 "AMS D Slot 1 feed resistance is too high", print_error 0x07038010 = AMS D assist motor
-   overloaded (spool stuck / tangled): D1 unloaded. Not an inlet reload. Resumed at the printer 13:42, FINISH
-   13:51 (98/98; camera: red flame on the yellow peg). User: looks good and the peg fits.
-   NEXT (user 2026-12-18): the whole Cyndaquil joined, on its side, with supports. Sliced on the live site, left
-   side (0,90; 73 vs 81 reloads for the right), supports auto: 5h 58m, 82.7 g. Send panel asks: A2/A3/C2/C4 share
-   inlet 0, 75 reloads, as is ~6h 44m; B1 for filament 5 ~5h 52m; other nozzle split ~5h 51m; move A3<->B1 and
-   C2<->B2 by hand ~5h 49m. User: "none acceptable, too long, cut it further". Where it goes (slice file):
-   247 tool changes (Bambu auto map put filaments 1-4 on one nozzle, "Auto For Flush"), slicer load+unload
-   2.74 h, firmware flush 19 m of filament (~46 g, SYNC 18 min), tower 20 cm3, model 7.6 cm3. Joined, all 5
-   colours share nearly every layer. Layer height (live site, same pose): 0.24 mm 4h 58m / 70.8 g, 0.28 mm
-   4h 15m / 61.3 g (+ reloads either way). Apart (prints 3 + 5): 2h 00 + 28 min. Joined at 0.20 by pose:
-   upright 6h 34m / 96.7 g (+100 reloads); belly down ("on its front", 90,0; flames up, 33 mm tall, overhang
-   137 vs 153 mm2) 4h 23m / 65.2 g, 90 changes + 144 switches, 117 reloads -> panel: as is 5h 35m, move A3<->B1
-   by hand 4h 23m. Left side 5h 58m. Answered the user; waiting on their pick.
-   (Print 4's 0x07008007 = 0700-8007 "extrusion failed" on AMS A: it came with the reloads but is its own fault.)
-   D1 reads GFSNL04 (no local profile): sliced as Generic PLA GFL99, beambam warns "profile". Open: the reload
-   time model (RELOAD_S 37 s; print 4 vs 5 says ~40-50 s per two-colour layer: re-fit when more prints log it);
-   the Colours card's "Prints from" is not redrawn when the panel changes `filament_map` (it is on the next
-   analysis); the automatic match shows red -> B3 PETG in "Prints from" although the print would take D1 PLA
-   (`spool_plan`'s main-material rule): the card should show what prints.
+31. **Cyndaquil, joined and apart** (2026-12-17/18; `printed/cyndaquil/`, git-ignored; full story in `git log`
+   around cecf3b8). Apart prints worked: body (print 3, 2 h 00) and flame (print 5, 28 min, red D1 inlet 1 / yellow
+   C4 inlet 0: no reloads; one pause, HMS 0703_2000_0002_0025 = AMS D1 feed resistance, not a reload). The user
+   then wanted the whole figure joined, on its side, faster than ~6 h: that led to item 32. Bambu slices of the
+   joined figure at 0.20 mm (live site): upright 6h 34m / 96.7 g; belly down (90,0; flames up) 4h 23m / 65.2 g +
+   117 reloads as loaded (move A3<->B1 by hand: none); left side 5h 58m; 0.28 mm layers on its side 4h 15m.
+   **Waiting on the user's pick** (now with the pose tool: Fastest found tipped forward ~58° at ~4h 24m model time,
+   Bambu 264 min for 60,0, the fastest sliced). Open: a better attachment than the friction peg; RELOAD_S 37 s
+   (re-fit when more prints log reloads); "Prints from" not redrawn when the send panel changes `filament_map`;
+   the automatic match shows red -> B3 PETG in "Prints from" although the print takes D1 PLA (`spool_plan`'s
+   main-material rule): the card should show what prints; a PETG spool sharing layers with PLA deserves a question
+   before slicing; D1 reads GFSNL04 (sliced as Generic PLA, beambam warns "profile").
+32. **Print orientation: "Lies on the bed"** (2026-12-18; user: "add the orient-for-fastest-print capability ...
+   arbitrary rotations in any axis with live update of print time estimates and ... what a filament
+   swap/substitution would save"; spec by a Fable agent: `docs/superpowers/specs/2026-12-18-print-orientation.md`).
+   Built: `printpose.py` rewritten (turn [rx, ry, rz], `PoseModel` exact + quick thinned estimates with reloads,
+   stepped `search`), `pipeline.pose_estimate/pose_search_start/pose_search_step/pose_savings`, server
+   `/api/pose*`, worker latest-wins (`web/src/latest.ts`), `web/src/printpose.ts` (presets, 3 sliders, readout,
+   Fastest…, Lay a face down, Ways to cut the time with "Use this"), scene bed view (`setPrintPose`, overhang
+   tint), colorize `mergeColour`. Calibration (`scripts/pose_calibrate.py`, Cyndaquil joined, 2 magnets, supports
+   auto = off: nothing needed support):
+
+   | pose | Bambu min | model min (LAYER_S 35) | model changes / switches / layers | T in gcode |
+   |---|---|---|---|---|
+   | 0,0 | 404 | 412 | 186 / 97 / 108 | 283 |
+   | 60,0 | 264 | 257 | 80 / 108 / 147 | 202 |
+   | 90,0 | 316 | 335 | 112 / 144 / 166 | 258 |
+   | 0,90 | 367 | 379 | 170 / 86 / 98 | 248 |
+   | -124,0 | 292 | 259 | 84 / 101 / 142 | 210 |
+
+   Order of the five kept; -124,0 is 11 % low (the model counts ~25 fewer changes on that tipped pose). Measured:
+   native search 2.2 s, exact estimate ~50 ms, quick ~6-12 ms; Pyodide (engine smoke critter) estimate + search +
+   savings 0.8 s; local UI quick readouts follow a slider drag (60 ms throttle). Open: SUPPORT_S_PER_MM3 and
+   VOLUME_S_PER_MM3 are 0 (needs a figure whose poses need support, sliced supports on/off); the tipped-pose
+   change undercount; "Lay a face down" uses the tapped triangle's normal (spec: average coplanar neighbours in the
+   engine, `pose_for_face`: not built); the bed view's support tint uses a fixed 30° (the engine reads the
+   project's angle); the in-browser (Pyodide) UI was covered by the engine smoke only, not clicked through;
+   spool/nozzle savings rows only appear once the printer's AMS has been read (none in the local UI check).
+   Fable audit (2026-12-18) fixed: the automatic pose now picks from the best poses needing no more support
+   (`SearchProgress.calm`; the fastest five all needing more left it upright: painted cone 318 -> 116 min), supports
+   off drops such poses from the shortlist, savings priced on the estimate's own (pinned) split, paint digest once per
+   parts list (~110 ms a call on 330k triangles), stale searches (`model` serial in replies), `_poses` eviction,
+   picking hand-off between pose/paint/reshape, slider -180 jump, savings asked once per model + turn, precise bed
+   box (tipped figures floated), overhang tint rebuilt 150 ms after the turn rests, card collapse leaves the bed
+   view. Still open from the audit: slice anchoring ("from your slice" totals), engine `budget_ms`, export check
+   "Print pose" + upright fallback, merge rows' swatches/area, "connect the printer for spool options", bed view
+   chip/front arrow/contact tint/hover preview, real-file Cyndaquil + 200k-sphere tests, engine-smoke time limits,
+   calibration on two more figures, camera save/restore shared by the paint dock and the bed view (not traced).
+

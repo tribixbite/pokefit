@@ -9,7 +9,7 @@
  */
 import type {
   WeakReport,
-  InletAdvice,
+  InletAdvice, PoseReply, PoseSearchProgress, SavingsReply, Turn,
   ColourPiece, Config, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintMapping, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
 } from "./types";
 import { versioned } from "./version";
@@ -372,6 +372,35 @@ export async function inletAdvice(session: string, params: Params, slots: number
   nozzles: number[] | null): Promise<InletAdvice> {
   if (mode === "local") return postJson<InletAdvice>("/api/inlets", { session, params, slots, nozzles });
   return json<InletAdvice>(await call("inlets", [session, JSON.stringify(params), JSON.stringify({ slots, nozzles })]));
+}
+
+/** The predicted time of a print pose (pokefit/pipeline.py `pose_estimate`): `turn` null = the pose the params
+ *  print with. `quick`: the thinned estimate for a moving slider. In the browser engine a quick call replaced by a
+ *  newer one while it waited resolves null (the worker's latest-wins queue). */
+export async function poseEstimate(session: string, params: Params, turn: Turn | null,
+  quick = false): Promise<PoseReply | null> {
+  if (mode === "local") return postJson<PoseReply>("/api/pose", { session, params, turn, quick });
+  const r = await call<string | null>("pose", [session, JSON.stringify(params), JSON.stringify({ turn, quick })]);
+  return r === null ? null : json<PoseReply>(r);
+}
+
+/** Start the "Fastest" pose search; then call `poseSearchStep` until it finishes (each step ~0.15 s of work). */
+export async function poseSearchStart(session: string, params: Params): Promise<{ search: string }> {
+  if (mode === "local") return postJson<{ search: string }>("/api/pose/search", { session, params });
+  return json<{ search: string }>(await call("poseSearch", [session, JSON.stringify(params)]));
+}
+
+export async function poseSearchStep(session: string, search: string): Promise<PoseSearchProgress> {
+  if (mode === "local") return postJson<PoseSearchProgress>("/api/pose/search/step", { session, search });
+  return json<PoseSearchProgress>(await call("poseSearchStep", [session, search]));
+}
+
+/** Ways to make a pose print faster, each with its predicted time (pokefit/pipeline.py `pose_savings`). */
+export async function poseSavings(session: string, params: Params, turn: Turn | null,
+  slots: number[] | null = null, nozzles: number[] | null = null): Promise<SavingsReply> {
+  if (mode === "local") return postJson<SavingsReply>("/api/pose/savings", { session, params, turn, slots, nozzles });
+  return json<SavingsReply>(await call("poseSavings", [session, JSON.stringify(params),
+    JSON.stringify({ turn, slots, nozzles })]));
 }
 
 export async function colourPieces(session: string, params: Params, filament: number): Promise<ColourPiece[]> {

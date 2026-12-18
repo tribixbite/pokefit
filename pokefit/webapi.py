@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .pipeline import (Params, Session, analyse, app_config, auto_simplify, export, inlet_advice, limb_region, open_session, pick, pieces_of_colour, weak_points,
+                       pose_estimate, pose_savings, pose_search_start, pose_search_step,
                        print_project as _print_project, reopened,
                        prepare_paint, preview_faces, preview_glb, safe_stem, steel_table)
 from .presets import PresetLibrary, load_settings_file
@@ -219,6 +220,33 @@ def inlets(sid: str, params_json: str, req_json: str) -> str:
     return _dump(inlet_advice(_session(sid), Params.from_dict(json.loads(params_json)),
                               [int(x) for x in req.get("slots") or []],
                               [int(x) for x in req["nozzles"]] if req.get("nozzles") else None))
+
+
+def pose(sid: str, params_json: str, req_json: str) -> str:
+    """The predicted time of a print pose (`pipeline.pose_estimate`): req = {turn: [rx, ry, rz] | null, quick}."""
+    req = json.loads(req_json)
+    turn = [float(v) for v in req["turn"]] if req.get("turn") is not None else None
+    return _dump(pose_estimate(_session(sid), Params.from_dict(json.loads(params_json)), turn, bool(req.get("quick"))))
+
+
+def pose_search(sid: str, params_json: str) -> str:
+    """Start the "Fastest" pose search (`pipeline.pose_search_start`): {search: id}."""
+    return _dump(pose_search_start(_session(sid), Params.from_dict(json.loads(params_json))))
+
+
+def pose_search_next(sid: str, search_id: str) -> str:
+    """One step of a pose search (`pipeline.pose_search_step`)."""
+    return _dump(pose_search_step(_session(sid), search_id))
+
+
+def pose_save(sid: str, params_json: str, req_json: str) -> str:
+    """What would make a pose print faster, each way with its time (`pipeline.pose_savings`):
+    req = {turn, slots, nozzles} (each may be null)."""
+    req = json.loads(req_json)
+    turn = [float(v) for v in req["turn"]] if req.get("turn") is not None else None
+    slots = [int(x) for x in req["slots"]] if req.get("slots") is not None else None
+    nozzles = [int(x) for x in req["nozzles"]] if req.get("nozzles") else None
+    return _dump(pose_savings(_session(sid), Params.from_dict(json.loads(params_json)), turn, slots, nozzles))
 
 
 def colour_pieces(sid: str, params_json: str, req_json: str) -> str:

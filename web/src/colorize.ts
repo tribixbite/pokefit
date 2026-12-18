@@ -676,11 +676,21 @@ export class ColorizePanel {
     const k = this.filament;
     const cols = this.colours();
     if (this.busy || k < 1 || cols.length < 2) return;
-    const before = this.snapshot();
     let j = k === 1 ? 2 : 1;
     for (let n = 1; n <= cols.length; n++) {
       if (n !== k && deltaE(cols[n - 1], cols[k - 1]) < deltaE(cols[j - 1], cols[k - 1])) j = n;
     }
+    this.mergeColour(k, j, "the closest colour left");
+  }
+
+  /**
+   * Print filament `k` in filament `j` (1-based) and drop `k` from the palette: "Remove colour" with the closest
+   * colour, or a "Ways to cut the time" merge the user picked. Undoable like a removal. False when it cannot.
+   */
+  mergeColour(k: number, j: number, why = "as chosen"): boolean {
+    const cols = this.colours();
+    if (this.busy || k < 1 || j < 1 || k === j || k > cols.length || j > cols.length || cols.length < 2) return false;
+    const before = this.snapshot();
     const renumber = (n: number): number => {
       const m = n === k ? j : n;
       return m > k ? m - 1 : m;
@@ -702,13 +712,14 @@ export class ColorizePanel {
     this.filament = renumber(j);
     this.removals.push({ before, after: this.stateKey() });
     $("paintInfo").textContent = `Removed filament ${k}: it prints in filament ${renumber(j)} (${cols[j - 1]}), ` +
-      "the closest colour left.";
+      `${why}.`;
     $("paintInfo").dataset.sticky = "1";
     window.setTimeout(() => { delete $("paintInfo").dataset.sticky; }, 4000);
     this.host.changed();
     this.host.coloursChanged();
     void this.reload();
     this.render();
+    return true;
   }
 
   /** How many steps at the end were made together with the last one (a split's), else 1 (0 when there are none). */

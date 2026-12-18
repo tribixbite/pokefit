@@ -85,6 +85,29 @@ console.log(`[${secs()} s] colorize: region ${side.faces} faces, piece ${leg.fac
   `painted ${rep3.object.parts.map((x: { painted: number }) => x.painted).join("+")} faces; regions preview ${regionBytes} B`);
 const [paintedJson] = api.run_export(loaded.session, painted).toJs({ create_proxies: false });
 
+// "Lies on the bed": a pose estimate (exact and quick), the stepped Fastest search, and the ways to cut the time.
+const poseFrom = secs();
+const poseUp = JSON.parse(api.pose(loaded.session, painted, JSON.stringify({ turn: [0, 0, 0] })));
+const poseSide = JSON.parse(api.pose(loaded.session, painted, JSON.stringify({ turn: [0, 90, 30], quick: true })));
+if (!(poseUp.estimate?.seconds > 0) || poseUp.estimate.turn.join() !== "0,0,0" || poseSide.estimate.turn.join() !== "0,90,30") {
+  throw new Error(`pose estimate: ${JSON.stringify(poseUp).slice(0, 200)} / ${JSON.stringify(poseSide).slice(0, 200)}`);
+}
+const searchId = JSON.parse(api.pose_search(loaded.session, painted)).search;
+let poseStep = { finished: false, done: 0, total: 0, shortlist: [] as { turn: number[]; seconds: number }[] };
+let poseSteps = 0;
+while (!poseStep.finished && poseSteps < 400) {
+  poseStep = JSON.parse(api.pose_search_next(loaded.session, searchId));
+  poseSteps++;
+}
+const saves = JSON.parse(api.pose_save(loaded.session, painted, JSON.stringify({ turn: [0, 0, 0] })));
+if (!poseStep.finished || !poseStep.shortlist?.length || !Array.isArray(saves.options)) {
+  throw new Error(`pose search: ${JSON.stringify(poseStep).slice(0, 300)}; savings ${JSON.stringify(saves).slice(0, 200)}`);
+}
+console.log(`[${secs()} s] pose (from ${poseFrom} s): upright ${Math.round(poseUp.estimate.seconds / 60)} min, side ` +
+  `${Math.round(poseSide.estimate.seconds / 60)} min (quick); fastest ${poseStep.shortlist[0].turn.join(",")} ` +
+  `${Math.round(poseStep.shortlist[0].seconds / 60)} min in ${poseSteps} steps; ${saves.options.length} ways to cut ` +
+  `the time (${saves.options.map((o: { kind: string }) => o.kind).join(", ")})`);
+
 // The site printing through beambam: the daemon's state report in (two loaded spools near the two colours,
 // a track switch), the print project out — the file the daemon's POST /slice turns into the print file.
 const printerState = { print: { device: { fila_switch: { in: [0, 1] } }, ams: { ams: [{ id: "0", info: "10001E03", tray: [

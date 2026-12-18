@@ -4,6 +4,7 @@ import { makeCollapsible, sectionToggle } from "./collapse";
 import { Reshape } from "./reshape";
 import { carriedOver, modelChanges } from "./changes";
 import { WeakPanel } from "./weak";
+import { PosePanel } from "./printpose";
 import { ColorizePanel } from "./colorize";
 import { textOn } from "./colour";
 import { formatDuration, pct } from "./geometry";
@@ -104,7 +105,13 @@ const colorize = new ColorizePanel({
       ...(stampAxes ? { stamp_axes: stampAxes } : {}) }),
   prepare: (mode, angle, mirror) => api.preparePaint(state.session ?? "", state.params, { mode, angle, mirror }),
   pieces: (filament) => api.colourPieces(state.session ?? "", state.params, filament),
-  setPicking: (fn) => { if (fn) reshape.stop(); viewer.setPickHandler(fn); },
+  setPicking: (fn) => {
+    if (fn) {
+      reshape.stop();
+      pose.released();                          // "Lay a face down" loses the taps
+    }
+    viewer.setPickHandler(fn);
+  },
   setStroking: (fn) => viewer.setStrokeHandler(fn),
   setStamping: (fn) => viewer.setStampHandler(fn),
   setViewInset: (px) => viewer.setBottomInset(px),
@@ -145,7 +152,10 @@ const reshape = new Reshape({
   params: () => state.params,
   limb: (req, angle) => api.limb(state.session ?? "", state.params,
     "hit" in req ? { point: req.hit.point, normal: req.hit.normal, angle } : { ...req, angle }),
-  setPicking: (fn) => viewer.setPickHandler(fn),
+  setPicking: (fn) => {
+    if (fn) pose.released();
+    viewer.setPickHandler(fn);
+  },
   highlight: (part, faces) => viewer.highlightFaces(part, faces),
   stopOthers: () => colorize.stopPainting(),
   apply: () => void runAnalyse(),
@@ -159,6 +169,33 @@ const weak = new WeakPanel({
   highlight: (part, faces) => viewer.highlightFaces(part, faces),
   apply: () => void runAnalyse(),
   busy: (on, text) => busy(on, text),
+  toast: (msg) => toast(msg),
+});
+
+/** "Lies on the bed" (Print card): the print's pose with its predicted time, Fastest…, and ways to cut the time. */
+const pose = new PosePanel({
+  params: () => state.params,
+  ready: () => state.session !== null && state.report !== null && state.report.fit.scale > 0,
+  estimate: (turn, quick) => api.poseEstimate(state.session ?? "", state.params, turn, quick),
+  searchStart: () => api.poseSearchStart(state.session ?? "", state.params),
+  searchStep: (id) => api.poseSearchStep(state.session ?? "", id),
+  savings: (turn) => api.poseSavings(state.session ?? "", state.params, turn),
+  // Bambu's default support threshold (the engine reads the project's own; the tint is a guide).
+  showPose: (turn) => viewer.setPrintPose(turn, 30),
+  setPicking: (fn) => {
+    if (fn) {
+      colorize.stopPainting();
+      reshape.stop();
+    }
+    viewer.setPickHandler(fn);
+  },
+  changed: () => {
+    sliceStale("How it lies on the bed changed: Slice again to print it that way.");
+    showPrintSettings(state.params, state.config);
+    if (state.session) void runAnalyse();
+  },
+  mergeColour: (k, j) => colorize.mergeColour(k, j),
+  useSpools: (slots) => useSpoolsFor(state.params, slots),
   toast: (msg) => toast(msg),
 });
 
@@ -398,6 +435,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
     state.params = fresh;
     carried = readPrefs(prefStore);
     weak.reset();
+    pose.reset();
     syncControls();
     $("fileName").textContent = res.file;
     reference.figureOpened();
@@ -758,16 +796,13 @@ function inletLine(inl: ToolchangeInfo["inlets"]): string {
     `(+${formatDuration(inl.minutes * 60)}). Send to printer shows other ways, with their times.`;
 }
 
-/** The estimate's note on how the print lies on the bed (Print settings → Lies on the bed). */
-function poseLine(pose: PrintPose | undefined): string {
-  if (!pose) return "";
-  const turned = pose.turn[0] !== 0 || pose.turn[1] !== 0;
-  if (!turned) return pose.auto ? " Printed upright: turning it would not save time." : "";
-  // Changes only: the pose's minutes also count the taller print's extra layers, so they are not the "+…" above.
-  return ` Printed ${poseText(pose.turn)}${pose.auto ? " (automatic)" : ""}: upright it would be ` +
-    `${pose.upright_changes} filament changes, ` +
-    `${Math.round(pose.upright_support_mm2)} vs ${Math.round(pose.support_mm2)} mm² over the support angle, ` +
-    `${pose.upright_height_mm.toFixed(0)} vs ${pose.height_mm.toFixed(0)} mm tall. The figure still stands upright in the ball.`;
+/** The estimate's one sentence on how the print lies on the bed; the detail is in "Lies on the bed" (printpose.ts). */
+function poseLine(p: PrintPose | undefined): string {
+  if (!p) return "";
+  const turned = p.turn[0] !== 0 || p.turn[1] !== 0;
+  if (!turned) return p.auto ? " Printed upright: turning it would not save time (Lies on the bed, below)." : "";
+  return ` Printed ${poseText(p.turn)}${p.auto ? " (automatic)" : ""}, ${p.upright_changes - p.changes} filament ` +
+    "changes fewer than upright; the figure still stands upright in the ball. Lies on the bed, below, has the times.";
 }
 
 function show(rep: Report): void {
@@ -791,6 +826,7 @@ function show(rep: Report): void {
     " Fewer colours cut this most." + poseLine(tcv.pose) + inletLine(tcv.inlets);
   $("tcInfo").textContent = tcText;
   $("tcInfo").hidden = !tcText;
+  pose.refresh(tcv?.pose);
   // What the conform step did (bend / flat base), or why it left the figure alone.
   const shaped = rep.checks.find((c) => c.id === "conform")?.message ?? f.conform?.note ?? "";
   $("conformInfo").textContent = shaped;
@@ -1435,16 +1471,20 @@ function inletHooks(session: string | null): Pick<ConfirmSource, "inlets" | "use
     inlets: (slots, nozzles) => api.inletAdvice(session, p, slots, nozzles),
     // Trays the user chose in the panel become their colour -> spool choices (positions in the AMS list), so a
     // slice again (other nozzles) prints from the same spools and with their profiles.
-    useSpools: (slots) => {
-      const ams = state.config?.ams ?? [];
-      const map = { ...(p.filament_map ?? {}) };
-      slots.forEach((slot, i) => {
-        const at = ams.findIndex((a) => a.slot === slot);
-        if (slot >= 0 && at >= 0) map[String(i + 1)] = at + 1;
-      });
-      p.filament_map = Object.keys(map).length ? map : null;
-    },
+    useSpools: (slots) => useSpoolsFor(p, slots),
   };
+}
+
+/** Print `p`'s filaments from these trays (file order; -1 keeps a filament's choice): its colour -> spool choices
+ *  (positions in the AMS list), so a slice again prints from the same spools and with their profiles. */
+function useSpoolsFor(p: Params, slots: number[]): void {
+  const ams = state.config?.ams ?? [];
+  const map = { ...(p.filament_map ?? {}) };
+  slots.forEach((slot, i) => {
+    const at = ams.findIndex((a) => a.slot === slot);
+    if (slot >= 0 && at >= 0) map[String(i + 1)] = at + 1;
+  });
+  p.filament_map = Object.keys(map).length ? map : null;
 }
 
 /** The site: confirm and print a file the beambam daemon sliced. Choosing other nozzles slices it again there. */
@@ -1965,6 +2005,8 @@ function bind(): void {
   /** Printed apart: which piece the next slice / export / print is (the fit and paint stay as they are). */
   $<HTMLSelectElement>("pieceSelect").addEventListener("change", (e) => {
     state.params.print_piece = +(e.target as HTMLSelectElement).value;
+    state.params.print_turn = null;           // a turn chosen for one piece is not the other's
+    pose.reset();
     $("sliceOut").replaceChildren();          // a slice of the other piece
     $("exportOut").replaceChildren();
     void runAnalyse();

@@ -1,11 +1,13 @@
 /**
  * Web Worker running the pokefit Python engine in the browser (Pyodide), so the
  * static site (pokefit.party) needs no server. Messages:
- *   in:  { id, fn, args }        fn ∈ config | load | setReference | setBallModel | analyse | steels | preview | faces | pick | paintPrepare | limb | colourPieces | weak | inlets | export | setPrinter | adoptPrinter | updatedProject | printProgress | printProject
+ *   in:  { id, fn, args }        fn ∈ config | load | setReference | setBallModel | analyse | steels | preview | faces | pick | paintPrepare | limb | colourPieces | weak | inlets | pose | poseSearch | poseSearchStep | poseSavings | export | setPrinter | adoptPrinter | updatedProject | printProgress | printProject
+ *   `pose` calls are latest-wins (`LatestOnly`): one replaced while waiting is answered with result null.
  *   out: { id, ok: true, result } | { id, ok: false, error } | { status: string }
  */
 import Module from "manifold-3d";
 import { bootPokefit, fetchWheels, PYODIDE_CDN, type WebApi } from "./engine/boot";
+import { LatestOnly } from "./latest";
 import { versioned } from "./version";
 
 /** The worker's global scope (typed here: the project compiles against the DOM lib, not WebWorker). */
@@ -43,11 +45,31 @@ const ready = start();
 ready.catch((e: unknown) => status(`failed: ${e instanceof Error ? e.message : String(e)}`));
 
 type Call = { id: number; fn: string; args: unknown[] };
+type Engine = WebApi;
+
+/** Pose estimates while a slider moves: only the newest waiting one runs (latest.ts). */
+const poseQueue = new LatestOnly<{ call: Call; api: Engine }>(
+  ({ call, api }) => {
+    try {
+      const result = api.pose(call.args[0] as string, call.args[1] as string, call.args[2] as string);
+      scope.postMessage({ id: call.id, ok: true, result });
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      const last = text.trim().split("\n").filter(Boolean).pop() ?? text;
+      scope.postMessage({ id: call.id, ok: false, error: last.replace(/^\w+Error: /, "") });
+    }
+  },
+  ({ call }) => scope.postMessage({ id: call.id, ok: true, result: null }),
+);
 
 scope.onmessage = async (ev: MessageEvent<Call>): Promise<void> => {
   const { id, fn, args } = ev.data;
   try {
     const api = await ready;
+    if (fn === "pose") {
+      poseQueue.push({ call: ev.data, api });
+      return;
+    }
     let result: unknown;
     const transfer: Transferable[] = [];
     switch (fn) {
@@ -72,6 +94,9 @@ scope.onmessage = async (ev: MessageEvent<Call>): Promise<void> => {
       case "colourPieces": result = api.colour_pieces(args[0] as string, args[1] as string, args[2] as string); break;
       case "weak": result = api.weak(args[0] as string, args[1] as string); break;
       case "inlets": result = api.inlets(args[0] as string, args[1] as string, args[2] as string); break;
+      case "poseSearch": result = api.pose_search(args[0] as string, args[1] as string); break;
+      case "poseSearchStep": result = api.pose_search_next(args[0] as string, args[1] as string); break;
+      case "poseSavings": result = api.pose_save(args[0] as string, args[1] as string, args[2] as string); break;
       case "setPrinter": result = api.set_printer(args[0] as string); break;
       case "adoptPrinter": result = api.adopt_printer((args[0] as string | undefined) ?? ""); break;
       case "updatedProject": {

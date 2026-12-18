@@ -64,8 +64,9 @@ export interface Params {
   join_apart?: boolean;
   /** Printed apart: which piece this print is (index into `object.pieces`). */
   print_piece?: number;
-  /** How the print lies on the bed (pokefit/printpose.py): null = automatic, else [rx, ry] degrees. */
-  print_turn?: [number, number] | null;
+  /** How the print lies on the bed (pokefit/printpose.py): null = automatic, else [rx, ry, rz] degrees (an older
+   *  [rx, ry] means rz 0). */
+  print_turn?: Turn | [number, number] | null;
   slot: number | null;
   settings_source: "reference" | "original";
   /** An imported process preset's name; null = the project's own process. */
@@ -453,11 +454,99 @@ export interface ToolchangeInfo extends ToolchangeCost {
   inlets?: { reloads: number; minutes: number; shared: string[] };
 }
 
+/** A print turn: [rx, ry, rz] degrees about the figure's X (+ = front down, back up), then Y, then the bed's
+ *  vertical (spins it on the plate; changes no layer). */
+export type Turn = [number, number, number];
+
+/** pokefit/printpose.PoseEstimate: the predicted time of one pose (seconds; `seconds` is the sum of the parts). */
+export interface PoseEstimate {
+  turn: Turn;
+  seconds: number;
+  /** Layers x a time per layer (+ the model's volume). */
+  model_s: number;
+  change_s: number;
+  switch_s: number;
+  /** Track-switch reloads for the spools as loaded (Bambu's estimate leaves them out). */
+  reload_s: number;
+  support_s: number;
+  changes: number;
+  switches: number;
+  reloads: number;
+  layers: number;
+  purge_g: number;
+  height_mm: number;
+  support_mm2: number;
+  support_mm3: number;
+  bed_mm2: number;
+  floating: number;
+  gaps: boolean;
+  nozzle_of: number[];
+  /** False: scored on the thinned soup (a quick estimate while a slider moves). */
+  exact: boolean;
+  warnings: string[];
+}
+
+/** `pipeline.pose_estimate`: a pose's estimate with upright's; {} when the figure does not fit. */
+export interface PoseReply {
+  estimate: PoseEstimate;
+  upright: PoseEstimate;
+  /** The automatic pose (no turn chosen). */
+  auto: boolean;
+  /** Needs more support than upright (printpose.SUPPORT_SLACK). */
+  more_support: boolean;
+  layer_height: number;
+  flexi: boolean;
+  /** The pose model's serial: another one (paint, settings or spools changed) makes a found shortlist stale. */
+  model?: number;
+}
+
+/** A pose the "Fastest" search offers. */
+export type PoseCandidate = PoseEstimate & { more_support: boolean };
+
+/** `pipeline.pose_search_step`. */
+export interface PoseSearchProgress {
+  done: number;
+  total: number;
+  finished: boolean;
+  best: PoseCandidate | null;
+  /** Set when finished: up to 5 distinct poses, fastest first. */
+  shortlist: PoseCandidate[] | null;
+  unknown?: boolean;
+  /** The print changed since the search started (its times are for another one): finished with no result. */
+  stale?: boolean;
+  model?: number;
+}
+
+/** One way to cut the print time (`pipeline.pose_savings`). Nothing is applied until the user picks it. */
+export interface SavingOption {
+  kind: "spools" | "nozzles" | "move" | "merge" | "layer" | "pose";
+  title: string;
+  detail: string;
+  /** The predicted total with it (s). */
+  seconds: number;
+  saves_s: number;
+  /** Params fields to set; merge = [filament, into]; slots/nozzles for spools; null: done by hand (move). */
+  apply: { slots?: number[] | null; nozzles?: number[] | null; merge?: [number, number]; layer_height?: number;
+    print_turn?: Turn } | null;
+  moves: InletOption["moves"];
+  slots: number[] | null;
+  nozzles: number[] | null;
+  delta_e?: number;
+  colour_from?: string;
+  colour_to?: string;
+}
+
+export interface SavingsReply {
+  now: PoseEstimate | null;
+  options: SavingOption[];
+}
+
 /** pokefit/printpose.PrintPose: the print's turn, and its cost against printing upright. */
 export interface PrintPose {
-  /** [rx, ry] degrees: about the figure's X (+ = front down, back up), then Y. */
-  turn: [number, number];
+  turn: Turn;
   auto: boolean;
+  estimate?: PoseEstimate;
+  upright?: PoseEstimate;
   changes: number;
   minutes: number;
   support_mm2: number;

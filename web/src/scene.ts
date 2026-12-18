@@ -85,6 +85,17 @@ export class Viewer {
   private stampHandler: ((hit: FigureHit, axes: number[]) => void) | null = null;
   private stampDrag: { id: number; x: number; y: number; box: HTMLDivElement } | null = null;
   private raycaster = new THREE.Raycaster();
+  /** "Lies on the bed" view: the print turn shown (null = the figure in the ball), the bed under it, the faces over
+   * the support angle tinted, and what to put back when it ends. */
+  private printTurn: number[] | null = null;
+  private supportAngle = 30;
+  private bed: THREE.Group | null = null;
+  private overhangs: THREE.Mesh[] = [];
+  private frameOffset = new THREE.Vector3();
+  private ballWasVisible = true;
+  /** Where the camera was before the bed view framed the figure (`restoreView` on leaving). */
+  private viewBeforeBed: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  private overhangTimer = 0;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -398,6 +409,8 @@ export class Viewer {
       }
     });
     this.figureScaled.add(this.figure);
+    this.overhangs = [];                 // they were children of the old figure's meshes, disposed with it
+    if (this.printTurn) this.applyPrintPose();
     this.figureUrl = url;
     this.figureSignature = signature;
     this.buildHighlight();
@@ -487,10 +500,151 @@ export class Viewer {
     this.ballRadius = rep.ball.r_outer;
     this.figureFrame.visible = true;
     const s = rep.fit.scale || rep.fit.max_scale;
-    this.figureFrame.position.set(rep.fit.offset[0], rep.fit.offset[1], rep.ball.floor_z);
+    this.frameOffset.set(rep.fit.offset[0], rep.fit.offset[1], rep.ball.floor_z);
+    this.figureFrame.position.copy(this.frameOffset);
     this.figureScaled.scale.setScalar(s);
     this.buildMarkers(rep, focus);
+    if (this.printTurn) this.applyPrintPose();
     this.requestFrame();
+  }
+
+  /** True while the print pose is shown on the bed (`setPrintPose`). */
+  get showingPrintPose(): boolean {
+    return this.printTurn !== null;
+  }
+
+  /**
+   * Show the figure as it lies on the bed for printing (`turn`: [rx, ry, rz] degrees, pokefit/printpose.py: about
+   * the figure's X, then Y, then the vertical; this scene is Z-up like the engine, so the matrix is the same), on a
+   * bed grid, with faces steeper than `supportAngle` (Bambu's support threshold) tinted. null: back to the figure
+   * standing in the ball, exactly as before.
+   */
+  setPrintPose(turn: number[] | null, supportAngle = 30): void {
+    if (turn === null) {
+      if (this.printTurn === null) return;
+      this.printTurn = null;
+      window.clearTimeout(this.overhangTimer);
+      this.clearBed();
+      this.figureFrame.quaternion.identity();
+      this.figureFrame.position.copy(this.frameOffset);
+      this.ballGroup.visible = this.ballWasVisible;
+      this.markers.visible = true;
+      if (this.viewBeforeBed) this.restoreView(this.viewBeforeBed);
+      this.viewBeforeBed = null;
+      this.requestFrame();
+      return;
+    }
+    const entering = this.printTurn === null;
+    if (entering) this.ballWasVisible = this.ballGroup.visible;
+    this.printTurn = [...turn];
+    this.supportAngle = supportAngle;
+    this.applyPrintPose();
+    // Entering: frame the figure on the bed (the ball view frames the ball, centred above the floor).
+    if (entering && this.figure) this.viewBeforeBed = this.focusFigure(true);
+  }
+
+  private applyPrintPose(): void {
+    const turn = this.printTurn;
+    if (!turn) return;
+    this.ballGroup.visible = false;
+    this.markers.visible = false;
+    this.figureFrame.quaternion.setFromRotationMatrix(turnMatrix(turn));
+    this.figureFrame.position.set(0, 0, 0);
+    this.figureFrame.updateMatrixWorld(true);
+    this.clearBed();
+    if (!this.figure) {
+      this.requestFrame();
+      return;
+    }
+    // Stand it on the bed, centred over the origin (the engine does the same: lowest point at z = 0).
+    // Precise: the box of the turned vertices (the default is the box of the turned bounding box, which floats a
+    // tipped figure above the plate).
+    const box = new THREE.Box3().setFromObject(this.figure, true);
+    this.figureFrame.position.set(-(box.min.x + box.max.x) / 2, -(box.min.y + box.max.y) / 2, -box.min.z);
+    this.figureFrame.updateMatrixWorld(true);
+    const size = box.getSize(new THREE.Vector3());
+    const span = Math.max(20, Math.ceil((Math.max(size.x, size.y, size.z) * 2.5) / 10) * 10);
+    const bed = new THREE.Group();
+    bed.name = "printBed";
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(span, span),
+      new THREE.MeshStandardMaterial({ color: 0x1b2230, roughness: 0.9, transparent: true, opacity: 0.85 }));
+    plate.position.z = -0.02;
+    plate.raycast = () => undefined;
+    const grid = new THREE.GridHelper(span, span / 2, 0x3a4658, 0x262f3d);
+    grid.rotation.x = Math.PI / 2;               // GridHelper lies in XZ (Y-up): turn it into the XY bed plane
+    grid.raycast = () => undefined;
+    bed.add(plate, grid);
+    this.scene.add(bed);
+    this.bed = bed;
+    // The tint walks every triangle: rebuilt once the turn has rested, not on every slider step.
+    window.clearTimeout(this.overhangTimer);
+    this.overhangTimer = window.setTimeout(() => {
+      this.clearOverhangs();
+      if (this.printTurn) this.buildOverhangs();
+      this.requestFrame();
+    }, OVERHANG_REST_MS);
+    this.requestFrame();
+  }
+
+  /** Tint the faces that need support in this pose: facing down steeper than the support angle, off the bed. */
+  private buildOverhangs(): void {
+    if (!this.figure) return;
+    const steep = Math.cos(THREE.MathUtils.degToRad(this.supportAngle));
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+    this.figure.updateMatrixWorld(true);
+    this.figure.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || mesh === this.highlightMesh || mesh.name === "overhang" || mesh.userData.pick) return;
+      const pos = mesh.geometry.getAttribute("position");
+      const idx = mesh.geometry.index;
+      const n = idx ? idx.count / 3 : pos.count / 3;
+      const keep: number[] = [];
+      for (let f = 0; f < n; f++) {
+        const i0 = idx ? idx.getX(3 * f) : 3 * f, i1 = idx ? idx.getX(3 * f + 1) : 3 * f + 1, i2 = idx ? idx.getX(3 * f + 2) : 3 * f + 2;
+        a.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
+        b.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
+        c.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+        e1.subVectors(b, a);
+        e2.subVectors(c, a);
+        e1.cross(e2);
+        const len = e1.length();
+        if (!(len > 0)) continue;
+        if (e1.z / len < -steep && (a.z + b.z + c.z) / 3 > ON_BED_MM) keep.push(i0, i1, i2);
+      }
+      if (!keep.length) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", pos);
+      geo.setIndex(keep);
+      const overlay = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: 0xff9f43, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide,
+        depthFunc: THREE.LessEqualDepth,
+      }));
+      overlay.name = "overhang";
+      overlay.raycast = () => undefined;
+      overlay.renderOrder = 2;
+      mesh.add(overlay);
+      this.overhangs.push(overlay);
+    });
+  }
+
+  private clearBed(): void {
+    if (this.bed) {
+      this.scene.remove(this.bed);
+      disposeTree(this.bed);
+      this.bed = null;
+    }
+    this.clearOverhangs();
+  }
+
+  private clearOverhangs(): void {
+    for (const m of this.overhangs) {
+      m.removeFromParent();
+      m.geometry.setIndex(null);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+    this.overhangs = [];
   }
 
   /** Scale preview while the slider moves (before the server answers). */
@@ -542,7 +696,9 @@ export class Viewer {
 
   /** Show or hide the whole ball: shell, connector ring, usable space, steel and its seat (the figure stays). */
   setBallVisible(on: boolean): void {
-    this.ballGroup.visible = on;
+    // On the bed the ball stays hidden; the choice applies when the bed view ends.
+    if (this.printTurn) this.ballWasVisible = on;
+    else this.ballGroup.visible = on;
     this.requestFrame();
   }
 
@@ -567,6 +723,12 @@ export class Viewer {
     };
     this.camera.position.set(...pos[kind]);
     this.controls.target.set(0, 0, 0);
+    // On the bed the figure stands above z = 0, not round the ball's centre: look at it instead.
+    if (this.printTurn && this.figure) {
+      const c = new THREE.Box3().setFromObject(this.figure).getCenter(new THREE.Vector3());
+      this.camera.position.add(c);
+      this.controls.target.copy(c);
+    }
     this.controls.update();
     this.requestFrame();
   }
@@ -728,6 +890,21 @@ function dot(p: number[], colour: number, r: number): THREE.Mesh {
   m.position.set(p[0], p[1], p[2]);
   m.renderOrder = 10;
   return m;
+}
+
+/** The bed view's overhang tint is rebuilt this long after the turn last changed (ms). */
+const OVERHANG_REST_MS = 150;
+
+/** Faces within this of the bed rest on it (printpose.ON_BED). */
+const ON_BED_MM = 0.3;
+
+/** The rotation of a print turn [rx, ry, rz] degrees: Rz · Ry · Rx (pokefit/printpose.rotation). */
+export function turnMatrix(turn: number[]): THREE.Matrix4 {
+  const [rx, ry, rz = 0] = turn.map((v) => THREE.MathUtils.degToRad(v));
+  const mx = new THREE.Matrix4().makeRotationX(rx);
+  const my = new THREE.Matrix4().makeRotationY(ry);
+  const mz = new THREE.Matrix4().makeRotationZ(rz);
+  return mz.multiply(my).multiply(mx);
 }
 
 function disposeTree(root: THREE.Object3D): void {

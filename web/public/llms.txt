@@ -89,10 +89,17 @@
   alone, or tick "print the pieces apart" to keep the joined fit but print each piece as its own print ("Piece to
   print"; by layer with the prime tower, far fewer filament changes since no layer mixes the pieces' colours; the
   peg is made 0.12 mm thinner a side, plug it in after printing).
-- A multi-colour print is turned on the bed so fewer layers mix colours (Print settings -> "Lies on the bed":
-  automatic, upright, tipped forward/back, on a side). The figure stands the same in the ball; only the print file's
-  placement turns. Automatic tries turns with the colour-change estimate and takes the best when it saves at least
-  10 % and needs no more support than upright (a Cyndaquil tipped forward 60 degrees: 6 h 45 -> 4 h 27, 94 -> 63 g).
+- A multi-colour print is turned on the bed so fewer layers mix colours (Print card -> "Lies on the bed"). The
+  figure stands the same in the ball; only the print file's placement turns. Presets (automatic, upright, belly
+  down, on its back, left/right side), three sliders for any turn (tip forward/back, lean left/right, spin on the
+  bed), "Lay a face down" (tap a face), and "Fastest…" (tries every direction in steps, Cancel, a shortlist of
+  distinct poses with their times). The predicted time updates while a slider moves (filament changes, nozzle
+  switches, track-switch reloads for the spools as loaded, layers, supports) and is compared with upright; the 3D
+  view shows the figure on the bed with the faces needing support tinted. "Ways to cut the time" lists what other
+  spools, another nozzle split, moving a spool by hand, printing two close colours as one, thicker layers or the
+  fastest pose would save, each with its time; nothing changes until you pick one. Automatic takes the fastest
+  pose when it saves at least 10 % and needs no more support than upright (the joined Cyndaquil: 6 h 56 upright,
+  4 h 18 tipped forward 60 degrees, estimated; Bambu sliced them at 6 h 44 and 4 h 24).
 - Figures slice with Bambu's "0.20mm Standard @BBL X2D" process on an X2D (the Process picker can choose the
   project's own instead), and always by layer with the prime tower: a nozzle must be primed after each switch.
 - Flexi (print-in-place) figures: links hooked into each other with a clearance (an articulated tail) are found as
