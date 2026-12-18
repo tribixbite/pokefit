@@ -513,7 +513,11 @@ exist only on the original Windows machine (ask the user for the files).
    PAUSED at layer 58/98 13:36 (last two-colour layer, after ~25 two-colour layers without a pause): HMS
    0703_2000_0002_0025 "AMS D Slot 1 feed resistance is too high", print_error 0x07038010 = AMS D assist motor
    overloaded (spool stuck / tangled): D1 unloaded. Not an inlet reload. Resumed at the printer 13:42, FINISH
-   13:51 (98/98; camera: red flame on the yellow peg). Ask the user: flame quality, peg fit in the body's socket.
+   13:51 (98/98; camera: red flame on the yellow peg). User: looks good and the peg fits.
+   NEXT (user 2026-12-18): the whole Cyndaquil joined, on its side, with supports. Sliced on the live site, left
+   side (0,90; 73 vs 81 reloads for the right), supports auto: 5h 58m, 82.7 g. Send panel asks: A2/A3/C2/C4 share
+   inlet 0, 75 reloads, as is ~6h 44m; B1 for filament 5 ~5h 52m; other nozzle split ~5h 51m; move A3<->B1 and
+   C2<->B2 by hand ~5h 49m. Waiting on the user's choice; plate clear (camera 13:5x).
    (Print 4's 0x07008007 = 0700-8007 "extrusion failed" on AMS A: it came with the reloads but is its own fault.)
    D1 reads GFSNL04 (no local profile): sliced as Generic PLA GFL99, beambam warns "profile". Open: the reload
    time model (RELOAD_S 37 s; print 4 vs 5 says ~40-50 s per two-colour layer: re-fit when more prints log it);
