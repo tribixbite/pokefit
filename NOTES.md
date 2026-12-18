@@ -470,7 +470,11 @@ exist only on the original Windows machine (ask the user for the files).
    (0.16 mm, 0.2 mm outer wall first). Fixed: apart = one print per piece (`print_piece`), every figure print by
    layer with the tower (`with_tower`), figures default to Bambu 0.20mm Standard X2D (`figure_process`), slice
    warning `slicer.unprimed_changes` (failed files 184/144, every good print 0). Open: inlet-aware spool choice
-   (TODO in `spool_plan`); a better attachment than the friction peg (user). Colour mixing measured with
+   (TODO in `spool_plan`); a better attachment than the friction peg (user). **Print 3 (2026-12-18, live site,
+   user's OK "you can start a new print")**: piece 1 of 2 (the body, `Cyndaquil 4.obj_2`), 0.20mm Standard X2D,
+   inner wall first, by layer + tower, 3 walls / 15 % (remembered prefs), blue D1 (other inlet) / eyes C2 PETG /
+   khaki C3; 2 h 00, 27.0 g, 112 layers; file checked: 0 unprimed changes, PLA 220 / PETG 255, self_index 1..5. The
+   flame (piece 2) is a separate print: needs the user's OK. Ask: how the body came out (walls, eyes). Colour mixing measured with
    `toolchange` (`orient_sweep.py`): joined 115/135 layers 3+ colours, 242 changes; body alone 0; flame alone 30;
    rotating the joined figure helps little (best on its side 367 -> 284 min). Ask also: peg fit,
    PETG eyes, flame supports. Open: the Send-to-printer panel overflows the card sideways
