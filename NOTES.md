@@ -481,7 +481,10 @@ exist only on the original Windows machine (ask the user for the files).
      nozzles L R L L R so each nozzle draws from one inlet (0 reloads; as loaded it was 74). 140/141 changes on a
      pillar + 1 flushed, extrusion identical to Bambu's, 62.4 mm apart. ASK THE USER how it came out (pillars
      standing? walls after changes? supports?). During it AMS A3 (the purple) logged HMS 0700_2200_0002_0025 (feed
-     resistance, like D1's on the flame print); the print went on.
+     resistance, like D1's on the flame print); the print went on. D1 logged it again at 02:26; at 02:43 the print
+     PAUSED at layer 46/191 (28 %), print_error 0x07038006 (AMS D feed, HMS 0703_7100_0002_0002), D2 magenta in
+     inlet 1; body and pillar intact on camera. Waiting for the user to clear the spool and resume (not resumed by
+     an agent).
    - BUILT, NOT PRINTED: spliced plates (`splice.py`, `Params.one_plate` "spliced", the user's other route): each
      piece by layer round its own tower, two slices joined. Same Cyndaquil settings: Bambu 130 + 33 = 163 min,
      33.2 g; `check` clean (it caught a 59 mm gap from supports -> `SPLICE_MARGIN` 10, and a Z1 travel from the
