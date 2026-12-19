@@ -18,6 +18,7 @@ import re
 import sys
 import time
 import uuid
+import zipfile
 from collections import Counter
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -90,6 +91,11 @@ POSE_MODELS_KEPT = 4        # pose models a session keeps (a plate of pieces + e
 ALL_PIECES = -1             # `Params.print_piece`: every piece of a figure printed apart on one plate, one print
 BY_OBJECT = "by object"     # Params.one_plate: each piece in turn, primed on its own pillar (seqprint.py)
 BY_LAYER = "by layer"       # Params.one_plate: all pieces layer by layer round one prime tower
+SPLICED = "spliced"         # Params.one_plate: each piece in turn round its own prime tower, two slices joined
+TOWER_GAP = 8.0             # mm between a piece and its own prime tower behind it (spliced plates)
+# mm added to the extruder clearance between spliced pieces: their supports, brims and the towers' brims reach past
+# the models (the tipped Cyndaquil body's supports 3 mm: 59 mm between printed extents at a 62 mm model gap).
+SPLICE_MARGIN = 10.0
 PIECE_GAP = 8.0             # mm between pieces printed apart on one plate
 PLATE_EDGE = 8.0      # mm kept clear at each end of a row of pieces (`_row_positions`), whatever their gap
 JOIN_PEG_TAPER = (0.45, 0.05)   # mm below the peg's shoulder where the narrowing starts to ease off / is gone
@@ -164,7 +170,8 @@ class Params:
     # One plate of pieces: BY_OBJECT (default) = each piece finished before the next, spaced for the extruder and
     # primed on a pillar of its own (seqprint.py: Bambu prints no prime tower by object), so the plate takes about
     # as long as the pieces printed one at a time; BY_LAYER = all pieces layer by layer round one prime tower (their
-    # colours share layers: the Cyndaquil 297 min against 145 + pillars).
+    # colours share layers: the Cyndaquil 297 min against 145 + pillars); SPLICED = each piece in turn by layer
+    # round its own prime tower, the pieces' slices joined into one job (splice.py; not yet printed).
     one_plate: str = BY_OBJECT
     # How the print lies on the bed (printpose.py), not how the figure stands in the ball: None = turned so fewer
     # layers mix colours when that pays (`printpose.choose`), else [rx, ry, rz] degrees ([0, 0, 0] = upright).
@@ -2535,6 +2542,8 @@ def plate_layout(session: Session, params: Params, final: list[Part], scale: flo
     assert joined is not None
     names = [p.name for p in session.figure_parts(params)]
     gap = seqprint.clearance(export_settings(session, params))[0] if plate_by_object(params) else PIECE_GAP
+    if plate_by_object(params) and params.one_plate == SPLICED:
+        gap += SPLICE_MARGIN
     out = []
     for mv, (name, _, move) in zip(joined.moved, laid[1:]):
         m = move @ np.diag([scale, scale, scale, 1.0])
@@ -2602,12 +2611,15 @@ class PrintParts(list[Part]):
     (`ALL_PIECES`): the base turns, each moved piece stands on its peg. The pose model, the layer use, the printed
     filaments and the print file all read `fixed` (`fixed_pieces`)."""
 
-    def __init__(self, parts: list[Part], fixed: list[tuple[str, list[Part]]], sequential: bool = False) -> None:
+    def __init__(self, parts: list[Part], fixed: list[tuple[str, list[Part]]], sequential: bool = False,
+                 towers: bool = False) -> None:
         super().__init__(parts)
         self.fixed = fixed
-        # Printed by object (`Params.one_plate` BY_OBJECT where this engine can slice it so: `plate_by_object`):
-        # each piece finished before the next, primed on its own pillar (seqprint.py).
+        # Printed piece after piece (`Params.one_plate` BY_OBJECT or SPLICED where this engine can slice it so:
+        # `plate_by_object`): each piece finished before the next, primed on its own pillar (seqprint.py) or, spliced,
+        # round its own prime tower (`towers`, splice.py).
         self.sequential = sequential and bool(fixed)
+        self.towers = self.sequential and towers
 
 
 def fixed_pieces(parts: list[Part]) -> list[tuple[str, list[Part]]]:
@@ -2627,7 +2639,7 @@ def plate_by_object(params: Params) -> bool:
     Bambu happens to print them first for, so those print by layer round the prime tower."""
     # TODO: the site slices through beambam (`print_project`); re-ordering its print file in the browser engine
     # (seqprint is pure Python) would let the site print by object too.
-    return params.one_plate == BY_OBJECT and find_slicer() is not None
+    return params.one_plate in (BY_OBJECT, SPLICED) and find_slicer() is not None
 
 
 def apart_piece(session: Session, params: Params, final: list[Part], scale: float
@@ -2638,7 +2650,8 @@ def apart_piece(session: Session, params: Params, final: list[Part], scale: floa
     if pieces is None:
         return None
     if params.print_piece < 0:
-        return pieces[0][0], PrintParts(pieces[0][1], pieces[1:], plate_by_object(params))
+        return pieces[0][0], PrintParts(pieces[0][1], pieces[1:], plate_by_object(params),
+                                        towers=params.one_plate == SPLICED)
     return pieces[min(params.print_piece, len(pieces) - 1)]
 
 
@@ -2653,14 +2666,17 @@ def piece_names(session: Session, params: Params) -> list[str]:
 def _write_print(session: Session, params: Params, final: list[Part], scale: float, out_path: Path,
                  settings: dict | None, made: dict | None = None, matches: list[SlotMatch] | None = None,
                  positions: list[tuple[float, float]] | None = None, by_object: bool = False,
-                 pillar_tools: list[dict[float, set[int]] | None] | None = None) -> Path:
+                 pillar_tools: list[dict[float, set[int]] | None] | None = None,
+                 splice_piece: int | None = None) -> Path:
     """The Bambu 3MF printing `final` (cored and reinforced: `_print_parts`), by layer with the prime tower
     (`with_tower`): the figure, or printed apart the one piece `Params.print_piece` (`apart_piece`). `matches`:
     filaments renumbered to the user's slots (the import file). `positions`: copies (a plate of 10).
     `by_object`: a plate of pieces (`ALL_PIECES`) printed one piece after another (`seqprint`: spaced for the
     extruder, shortest first), each with a prime pillar built from `pillar_tools` (per piece in that order: the
     filaments of each layer, from a first slice: `seqprint.layer_tools`; None or missing = no pillar). Only the local
-    slice asks for it (`slice_variants`): it re-orders the sliced G-code so every change primes on a pillar."""
+    slice asks for it (`slice_variants`): it re-orders the sliced G-code so every change primes on a pillar.
+    `splice_piece`: that piece of the plate alone, at its place in the by-object row, by layer with its own prime
+    tower behind it (`_splice_tower`); `_slice_spliced` joins the pieces' slices into one job (splice.py)."""
     name = session.obj(params).name
     piece = apart_piece(session, params, final, scale)
     if piece is not None:
@@ -2686,6 +2702,20 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
         if matches:
             w, e = remap_parts(w, e, matches)
         objects.append(PlateObject(piece_name, e, w, [(0.0, 0.0)]))
+    if splice_piece is not None:
+        # Spliced: the plate laid out as by object, then only this piece written, its tower behind it.
+        st = with_tower(settings) if settings is not None else with_tower(session.project.settings)
+        assert st is not None
+        gap, rod = seqprint.clearance(st)
+        gap += SPLICE_MARGIN
+        objects = _sequence_order(objects, rod)
+        for o, xy in zip(objects, _row_positions(objects, st, gap)):
+            o.positions = [xy]
+        one = objects[splice_piece]
+        tx, ty = _splice_tower(objects, splice_piece, st, gap)
+        st = {**st, "wipe_tower_x": [f"{tx:.2f}", *list(st.get("wipe_tower_x") or [])[1:]],
+              "wipe_tower_y": [f"{ty:.2f}", *list(st.get("wipe_tower_y") or [])[1:]]}
+        return write_objects(session.project, one.name, [one], out_path, st, made)
     if by_object:
         st = {**(settings if settings is not None else session.project.settings or {}), "print_sequence": "by object"}
         gap, rod = seqprint.clearance(st)
@@ -2701,6 +2731,43 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
     for o, xy in zip(objects, _row_positions(objects, tower)):
         o.positions = [xy]
     return write_objects(session.project, name, objects, out_path, front_wipe_tower(tower), made)
+
+
+def _plate_box(o: PlateObject) -> tuple[float, float, float, float]:
+    """(x0, y0, x1, y1) an object covers on the plate at its first position (`item_transform`: a turned item is
+    centred on its position, one placed as it stands sits at its own origin)."""
+    lo, hi = _bed_extent(o)
+    x, y = o.positions[0]
+    if o.turn is not None:
+        w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
+        return x - w / 2, y - d / 2, x + w / 2, y + d / 2
+    return x + float(lo[0]), y + float(lo[1]), x + float(hi[0]), y + float(hi[1])
+
+
+def _splice_tower(objects: list[PlateObject], k: int, settings: dict, gap: float) -> tuple[float, float]:
+    """Where piece `k`'s prime tower stands when the plate is spliced (front-left corner, `wipe_tower_x/y`): behind
+    the piece (the next piece's nozzle load line runs along the front edge), and, across the row, never nearer the
+    other pieces than the piece itself: within its own x span, or past its far edge (the first piece's tower
+    reaches left, the others' right). ValueError when it does not fit on the plate."""
+    tw = float(settings.get("prime_tower_width", 35) or 35)
+    x0, _, x1, y1 = _plate_box(objects[k])
+    width, depth = plate_size(settings)
+    left = min(x0, x1 - tw) if k == 0 else x0
+    if k > 0:
+        prev = _plate_box(objects[k - 1])
+        left = max(left, prev[2] + gap)
+    # The X2D's right nozzle cannot reach x < 20.5 (`extruder_printable_area`): keep the tower within both.
+    reach = 0.0
+    for area in settings.get("extruder_printable_area") or []:
+        try:
+            reach = max(reach, min(float(p.split("x")[0]) for p in str(area).split(",")))
+        except ValueError:
+            continue
+    y = y1 + TOWER_GAP
+    if left < reach + PLATE_EDGE / 2 or left + tw > width - PLATE_EDGE / 2 or y + tw > depth - PLATE_EDGE / 2:
+        raise ValueError(f"no room on the plate for {objects[k].name}'s prime tower behind it: print the plate by "
+                         "object or by layer instead")
+    return left, y
 
 
 def _bed_extent(o: PlateObject) -> tuple[np.ndarray, np.ndarray]:
@@ -2804,7 +2871,7 @@ def pose_model(session: Session, params: Params, final: list[Part]) -> PoseModel
     if session._pose_digest is None or session._pose_digest[0] is not final:
         session._pose_digest = (final, _paint_digest(list(final) + fixed))
     key = (session._pose_digest[1], session.extruder(params), n, repr(allowed), repr(inlets), supports,
-           is_sequential(final),
+           is_sequential(final), isinstance(final, PrintParts) and final.towers,
            json.dumps({k: st.get(k) for k in ("layer_height", "initial_layer_print_height", "support_threshold_angle",
                                               "flush_volumes_matrix", "flush_multiplier", "nozzle_diameter")},
                       sort_keys=True))
@@ -2813,7 +2880,7 @@ def pose_model(session: Session, params: Params, final: list[Part]) -> PoseModel
         while len(models) >= POSE_MODELS_KEPT:
             models.pop(next(iter(models)))
         models[key] = PoseModel(list(final), session.extruder(params), n, st, allowed, inlets, supports, fixed,
-                                is_sequential(final))
+                                is_sequential(final), isinstance(final, PrintParts) and final.towers)
         # A pose of a model no longer kept is never asked again: drop it (each pins its model's soup).
         live = [id(m) for m in models.values()]
         for k in [k for k, (m, _) in session._poses.items() if id(m) not in live]:
@@ -2899,8 +2966,8 @@ def _one_plate_note(session: Session, params: Params, final: list[Part], scale: 
         return ""
     each = " + ".join(_hours(t) for t in times)
     if plate_by_object(params):
-        return (f" The {len(names)} pieces print one after another, each primed on a pillar beside it (pieces alone:"
-                f" {each}).")
+        how = "round its own prime tower" if params.one_plate == SPLICED else "primed on a pillar beside it"
+        return f" The {len(names)} pieces print one after another, each {how} (pieces alone: {each})."
     return (f" All {len(names)} pieces print together; one print per piece would take {each}"
             f" ({_hours(sum(times))} in all, {_hours(abs(seconds - sum(times)))} "
             f"{'less' if sum(times) < seconds else 'more'}).")
@@ -3926,6 +3993,10 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     sequential = piece is not None and is_sequential(piece[1])
     for name, sup in variants:
         label = name if params.supports == "auto" else params.supports
+        if sequential and params.one_plate == SPLICED:
+            out[name] = _slice_spliced(session, params, final, scale, root / name,
+                                       _slice_settings(session, params, sup), f"{stem}_{label}.gcode.3mf")
+            continue
         if sequential:
             out[name] = _slice_by_object(session, params, final, scale, root / name,
                                          _slice_settings(session, params, sup), f"{stem}_{label}.gcode.3mf")
@@ -4004,6 +4075,70 @@ def _slice_by_object(session: Session, params: Params, final: list[Part], scale:
         res["warnings"] = [*res.get("warnings", []), "the prime pillars changed which filaments some layers print "
                            "(extra tool changes): print the plate by layer instead"]
     return res
+
+
+def _slice_spliced(session: Session, params: Params, final: list[Part], scale: float, root: Path,
+                   settings: dict | None, export_name: str) -> dict[str, Any]:
+    """Slice a plate of pieces as one job of pieces printed in turn, each by layer round its own prime tower
+    (splice.py): each piece sliced alone at its place in the row (`_write_print(splice_piece=)`), the later pieces
+    with the first piece's nozzle per filament, the G-code joined, checked (no move after the first piece near it
+    below its top), and written into the first piece's print file. The result is the first slice's with the joined
+    time, weight and file, plus `splice`: {pieces, seconds, problems}."""
+    from . import splice
+
+    root.mkdir(parents=True, exist_ok=True)
+    piece = apart_piece(session, params, final, scale)
+    assert piece is not None
+    count = 1 + len(fixed_pieces(piece[1]))
+    results: list[SliceResult] = []
+    maps: list[str] | None = None
+    st = settings
+    for k in range(count):
+        if maps is not None and st is not None:
+            # The later pieces keep the first's nozzle per filament: the printer's nozzles hold what it left there.
+            st = {**st, "filament_map_mode": "Manual", "filament_map": maps}
+        f = _write_print(session, params, final, scale, root / f"piece{k}.3mf", st, splice_piece=k)
+        res = slice_3mf(f, work_dir=root / f"piece{k}", export_name=f"piece{k}.gcode.3mf")
+        if not res.ok or not res.print_file:
+            out = res.to_dict()
+            out["error"] = f"piece {k + 1} of {count}: {res.error or 'no print file'}"
+            return out
+        results.append(res)
+        if maps is None:
+            with zipfile.ZipFile(res.print_file) as z:
+                info = z.read("Metadata/slice_info.config").decode("utf-8")
+            m = re.search(r'<metadata key="filament_maps" value="([\d ]+)"', info)
+            maps = m.group(1).split() if m else None
+    # TODO: more than two pieces: join piece by piece (each later piece's labels after all before it).
+    if count != 2:
+        out = results[0].to_dict()
+        out["ok"] = False
+        out["error"] = "splicing joins two pieces; print this plate by object"
+        return out
+    a, b = results
+    assert a.print_file and b.print_file
+    _, ga = seqprint.print_file_gcode(a.print_file)
+    _, gb = seqprint.print_file_gcode(b.print_file)
+    joined = splice.splice(ga, gb, a.seconds, b.seconds)
+    box = splice.extent(ga)                    # piece A with its supports and its prime tower
+    radius = seqprint.clearance(settings)[0] - seqprint.CLEARANCE_MARGIN
+    problems = splice.check(joined.gcode, box, joined.safe_z - splice.SAFE_LIFT, radius)
+    dst = Path(a.print_file).with_name(Path(export_name).name)
+    splice.rewrite_file(a.print_file, b.print_file, dst, joined.gcode, 1)
+    out = a.to_dict()
+    out["print_file"] = str(dst)
+    out["seconds"] = a.seconds + b.seconds
+    out["grams"] = a.grams + b.grams
+    if a.grams_per_filament and b.grams_per_filament:
+        out["grams_per_filament"] = [x + y for x, y in zip(a.grams_per_filament, b.grams_per_filament)]
+    out["warnings"] = [w for w in [*a.warnings, *b.warnings] if UNPRIMED_WARNING not in w]
+    out["warnings"].append("Spliced print (two slices joined): not yet tested on the printer.")
+    if problems:
+        out["ok"] = False
+        out["error"] = "the joined print moves near the finished piece: " + "; ".join(problems[:3])
+    out["splice"] = {"pieces": count, "seconds": [a.seconds, b.seconds], "layers": joined.layers,
+                     "safe_z": joined.safe_z, "problems": problems}
+    return out
 
 
 def _print_slots(session: Session, params: Params, used: Collection[int] | None = None

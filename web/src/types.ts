@@ -69,8 +69,9 @@ export interface Params {
    *  print is (index into `object.pieces`). */
   print_piece?: number;
   /** One plate of pieces: "by object" (default: each piece finished before the next, primed on a pillar of its
-   *  own; only where pokefit slices it locally) or "by layer" (all pieces round one prime tower). */
-  one_plate?: "by object" | "by layer";
+   *  own; only where pokefit slices it locally), "spliced" (each piece in turn round its own prime tower, two
+   *  slices joined: pokefit/splice.py, untested on a printer) or "by layer" (all pieces round one prime tower). */
+  one_plate?: "by object" | "by layer" | "spliced";
   /** How the print lies on the bed (pokefit/printpose.py): null = automatic, else [rx, ry, rz] degrees (an older
    *  [rx, ry] means rz 0). */
   print_turn?: Turn | [number, number] | null;

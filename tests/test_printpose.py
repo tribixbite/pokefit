@@ -541,6 +541,10 @@ def test_a_plate_printed_by_object_stacks_the_pieces_layers_and_primes_on_pillar
     # Both pieces mix colours on every layer: the pillars (3 cells of CELL² mm each) print up to their tops.
     cell = pp.PILLAR_CELL ** 2 * 0.2 * 3
     assert apart.tower_s == pytest.approx(2 * together.layers * cell * pp.VOLUME_S_PER_MM3, rel=0.05)
+    # Spliced (splice.py): each piece round its own tower, as tall as that piece's colour changes.
+    spliced = model([column], fixed=[beside], sequential=True, towers=True).estimate((0.0, 0.0, 0.0))
+    assert spliced.layers == apart.layers
+    assert spliced.tower_s == pytest.approx(2 * together.tower_layers * pp.TOWER_S)
     # Without fixed pieces "sequential" means nothing.
     assert model([column], sequential=True).estimate((0.0, 0.0, 0.0)).tower_s == model([column]).estimate(
         (0.0, 0.0, 0.0)).tower_s

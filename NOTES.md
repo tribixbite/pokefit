@@ -480,8 +480,14 @@ exist only on the original Windows machine (ask the user for the files).
      red D1, blue -> A3 purple, eye black -> D2 magenta, body -> B4 white, flame yellow C4, all PLA 220 °C, pinned
      nozzles L R L L R so each nozzle draws from one inlet (0 reloads; as loaded it was 74). 140/141 changes on a
      pillar + 1 flushed, extrusion identical to Bambu's, 62.4 mm apart. ASK THE USER how it came out (pillars
-     standing? walls after changes? supports?). While it prints: the splice route (two by-layer tower slices joined into one job,
-     ~172 min) as the alternative the user asked for. Open: CELL 10 mm (~20 mm³ a layer, Bambu's tower primes
+     standing? walls after changes? supports?). During it AMS A3 (the purple) logged HMS 0700_2200_0002_0025 (feed
+     resistance, like D1's on the flame print); the print went on.
+   - BUILT, NOT PRINTED: spliced plates (`splice.py`, `Params.one_plate` "spliced", the user's other route): each
+     piece by layer round its own tower, two slices joined. Same Cyndaquil settings: Bambu 130 + 33 = 163 min,
+     33.2 g; `check` clean (it caught a 59 mm gap from supports -> `SPLICE_MARGIN` 10, and a Z1 travel from the
+     load line past A -> travel at the safe height first). Evidence: scratchpad `splice2/`, `splice_recheck.py`.
+     To learn on a print: whether the mid-job load (M620/T/M621) and the G130 load line behave as at the start.
+     Open: CELL 10 mm (~20 mm³ a layer, Bambu's tower primes
      45 mm³) is untested in print; the bed view orders pieces as the plate, not as `_sequence_order` when the rod
      forces the tallest last; the site (beambam slice) prints the plate by layer (`plate_by_object` false there).
    - NEXT: Bambu prints 1-4 filaments from BOTH nozzles per slice (`group_id="0,1"`); the model gives each one

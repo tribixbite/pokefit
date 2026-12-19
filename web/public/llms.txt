@@ -93,7 +93,9 @@
   print head, primed after every colour change on a small pillar beside it, since Bambu prints no prime tower by
   object; about as fast as the pieces printed one at a time) or together layer by layer round one prime tower
   (slower: the pieces' colours share layers). One after another needs the local app's own slice (it re-orders the
-  G-code so every change primes on the pillar); the site and Bambu Studio print the plate layer by layer.
+  G-code so every change primes on the pillar); the site and Bambu Studio print the plate layer by layer. A third
+  choice, "each round its own prime tower", slices each piece by layer with its own tower and joins the two print
+  files into one job (untested on a printer; two pieces only).
 - A multi-colour print is turned on the bed so fewer layers mix colours (Print card -> "Lies on the bed"). The
   figure stands the same in the ball; only the print file's placement turns. Presets (automatic, upright, belly
   down, on its back, left/right side), three sliders for any turn (tip forward/back, lean left/right, spin on the

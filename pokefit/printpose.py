@@ -315,11 +315,13 @@ class PoseModel:
     print mm on z = 0: their layers share the print's layer grid from the bed up, so their colours join every layer
     they reach whatever the turn. `sequential`: the plate prints by object (seqprint.py): the fixed pieces' layers
     follow the turned piece's instead of joining them, and each piece is primed on its own pillar (its time in place
-    of the tower's: `pillar_seconds`)."""
+    of the tower's: `pillar_mm3`); `towers` (spliced, splice.py): each piece round a prime tower of its own instead
+    of a pillar."""
 
     def __init__(self, parts: list[Part], object_extruder: int, n_filaments: int, settings: dict,
                  allowed: list[set[int]] | None = None, inlet_of: list[int | None] | None = None,
-                 supports: bool = True, fixed: list[Part] | None = None, sequential: bool = False) -> None:
+                 supports: bool = True, fixed: list[Part] | None = None, sequential: bool = False,
+                 towers: bool = False) -> None:
         corners, state = tc.colour_soup(parts, object_extruder)
         self.corners = corners.astype(np.float32)
         self.state = state
@@ -358,6 +360,7 @@ class PoseModel:
         self.serial = next(_SERIALS)       # names this model to the page (a reply from another model: new shortlist)
         self.total_area = float(self.area.sum())
         self.sequential = sequential and bool(fixed)
+        self.towers = self.sequential and towers      # spliced (splice.py): each piece round its own prime tower
         self._fixed(fixed or [], object_extruder)
 
     def _fixed(self, fixed: list[Part], object_extruder: int) -> None:
@@ -549,7 +552,11 @@ class PoseModel:
         if self.sequential:
             # By object there is no tower: each piece primes on its pillar (seqprint.py), printed like the model.
             fu = self.fixed_use(lh)
-            tower_s = (pillar_mm3(own, lh) + (pillar_mm3(fu, lh) if fu is not None else 0.0)) * VOLUME_S_PER_MM3
+            if self.towers:
+                tower = tower_layers(tc.layer_lists(own)) + (tower_layers(tc.layer_lists(fu)) if fu is not None else 0)
+                tower_s = tower * TOWER_S
+            else:
+                tower_s = (pillar_mm3(own, lh) + (pillar_mm3(fu, lh) if fu is not None else 0.0)) * VOLUME_S_PER_MM3
         else:
             tower_s = tower * TOWER_S
         support_s = support_mm2 * SUPPORT_S_PER_MM2 if self.supports else 0.0

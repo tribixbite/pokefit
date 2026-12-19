@@ -948,7 +948,7 @@ function renderObjects(rep: Report): void {
   const onePlate = pieces.length >= 2 && chosen < 0;
   $("plateRow").hidden = !onePlate;
   $<HTMLSelectElement>("plateSelect").value = rep.params.one_plate ?? "by object";
-  const fallback = onePlate && (rep.params.one_plate ?? "by object") === "by object" && !o.plate_by_object;
+  const fallback = onePlate && (rep.params.one_plate ?? "by object") !== "by layer" && !o.plate_by_object;
   $("plateNote").hidden = !fallback;
   $("plateNote").textContent = fallback
     ? "Here the plate prints layer by layer round the prime tower: one piece after another needs pokefit's own slice " +
@@ -2071,7 +2071,7 @@ function bind(): void {
   });
   /** A plate of pieces: one after another (by object) or together by layer. The pose model and slice follow. */
   $<HTMLSelectElement>("plateSelect").addEventListener("change", (e) => {
-    state.params.one_plate = (e.target as HTMLSelectElement).value as "by object" | "by layer";
+    state.params.one_plate = (e.target as HTMLSelectElement).value as "by object" | "by layer" | "spliced";
     pose.reset();
     $("sliceOut").replaceChildren();          // sliced the other way
     void runAnalyse();
