@@ -98,6 +98,12 @@ beforeEach(async () => {
 });
 
 describe("PosePanel", () => {
+  test("before its first estimate the readout says it is working, not to open a figure", () => {
+    $("poseReadout").textContent = "Open a figure to see how long each way takes.";
+    panel.refresh(undefined);
+    expect($("poseReadout").textContent).toBe("Working out how long each way takes…");
+  });
+
   test("a preset sets the turn, asks an exact estimate and analyses again", async () => {
     const belly = $("posePresets").querySelector<HTMLButtonElement>('button[data-turn="90,0,0"]');
     belly?.click();

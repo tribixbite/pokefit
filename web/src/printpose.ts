@@ -235,6 +235,8 @@ export class PosePanel {
       this.render();
       return;
     }
+    // A figure is open now: the "Open a figure" placeholder from before its analysis would be wrong.
+    if (!this.reply) $("poseReadout").textContent = this.waitingText();
     if (this.open) {
       void this.ask(this.chosenTurn(), false);
       return;
@@ -242,6 +244,11 @@ export class PosePanel {
     this.renderControls();
     const e = pose?.estimate;
     if (e) $("poseSum").textContent = `${pose.auto ? `automatic: ${poseText(e.turn)}` : poseText(e.turn)} · ${formatDuration(e.seconds)}`;
+  }
+
+  /** The readout before the first estimate: what is missing (a figure) or that it is being worked out. */
+  private waitingText(): string {
+    return this.host.ready() ? "Working out how long each way takes…" : "Open a figure to see how long each way takes.";
   }
 
   /** The chosen turn, or null for Automatic. */
@@ -490,7 +497,7 @@ export class PosePanel {
   private render(): void {
     this.renderControls();
     if (!this.reply) {
-      $("poseReadout").textContent = this.host.ready() ? "" : "Open a figure to see how long each way takes.";
+      $("poseReadout").textContent = this.waitingText();
       $("poseWarn").replaceChildren();
       $("poseSum").textContent = "";
       $("poseSavings").replaceChildren();
