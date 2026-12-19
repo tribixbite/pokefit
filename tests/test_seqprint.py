@@ -49,6 +49,33 @@ def test_pillar_parts_are_full_infill_boxes_per_run() -> None:
         assert trimesh.Trimesh(p.vertices, p.faces).is_watertight
 
 
+def test_cells_hold_bambus_prime_and_are_solid_only_where_a_change_primes() -> None:
+    # 45 mm³ of prime in one 0.2 mm layer: 15 mm cells; the settings' prime volume rules, within CELL_RANGE.
+    assert sq.cell_size(None, 0.2) == pytest.approx(15.0)
+    assert sq.cell_size({"filament_prime_volume": ["20", "30"]}, 0.2) == pytest.approx(30 ** 0.5 / 0.2 ** 0.5)
+    assert sq.cell_size({"filament_prime_volume": ["200"]}, 0.2) == sq.CELL_RANGE[1]
+    assert sq.grid_shape(5) == (3, 2) and sq.grid_shape(4) == (2, 2) and sq.grid_shape(1) == (1, 1)
+    # Layer orders (0-based T): 0.2 prints T0 then T3, 0.4 T3 then T0, 0.6 T0, 0.8 T3.
+    orders = {0.2: [0, 3], 0.4: [3, 0], 0.6: [0], 0.8: [3]}
+    # Changes switch to: the first layer's start filament and T3; at 0.4 only T0 (T3 carried over); then T3 at 0.8.
+    assert sq.primed_into(orders) == {0.2: {0, 3}, 0.4: {0}, 0.6: set(), 0.8: {3}}
+    tools = {z: set(v) for z, v in orders.items()}
+    cells, bands = sq.pillar_bands(tools, 0.2, orders)
+    assert cells == [1, 4]
+    assert [b.primed for b in bands] == [[True, True], [True, False], [False, False], [False, True]]
+    parts = sq.pillar_parts(cells, bands, np.array([0.0, 0.0, 0.0]), 15.0)
+    solid = [p for p in parts if p.settings == sq.PILLAR_SETTINGS]
+    sparse = [p for p in parts if p.settings == sq.PILLAR_SPARSE]
+    assert len(solid) + len(sparse) == len(parts) and solid and sparse
+    # Cell 2 (filament 4 = T3): primed at 0.2 (solid), carried over at 0.4 (sparse), the filler T0 at 0.6 (sparse,
+    # another filament: a new run), primed again at 0.8 (solid): 4 runs.
+    assert len([p for p in parts if p.name.startswith(f"{sq.PILLAR_NAME} 2.")]) == 4
+    v = np.vstack([p.vertices for p in parts])
+    assert v.max(axis=0)[:2] == pytest.approx([30.0, 15.0])      # two cells side by side, 15 mm each
+    assert sq.pillar_depth(5, 15.0) == 30.0
+    assert sq.pillar_corner(np.array([4.0, 50.0, 0.0]), 0.0, 30.0) == pytest.approx([4.0, 50.0 - sq.OFFSET - 30.0, 0.0])
+
+
 # A layer after a tool change: the piece's island, then the pillar's. Units retract differently (0.8 and 0.6 mm).
 _LAYER = """; CHANGE_LAYER
 ; Z_HEIGHT: 0.4

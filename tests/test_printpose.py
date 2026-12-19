@@ -538,9 +538,14 @@ def test_a_plate_printed_by_object_stacks_the_pieces_layers_and_primes_on_pillar
     apart = model([column], fixed=[beside], sequential=True).estimate((0.0, 0.0, 0.0))
     assert apart.layers == 2 * together.layers               # 30 mm each, one after the other
     assert together.tower_layers > 0
-    # Both pieces mix colours on every layer: the pillars (3 cells of CELL² mm each) print up to their tops.
-    cell = pp.PILLAR_CELL ** 2 * 0.2 * 3
-    assert apart.tower_s == pytest.approx(2 * together.layers * cell * pp.VOLUME_S_PER_MM3, rel=0.05)
+    # Both pieces mix colours on every layer: each pillar (3 cells, sparse) rises to its top, and every layer primes
+    # two changes solid on it (the third filament carries over from the layer below; the first layer primes all 3).
+    side = pp.pillar_cell(SETTINGS, 0.2)
+    inner = (side - 2 * pp.PILLAR_WALLS_MM) ** 2
+    sparse = side * side - inner + pp.PILLAR_SPARSE_FILL * inner
+    n = together.layers
+    one = 0.2 * (n * 3 * sparse + (2 * n + 1) * (side * side - sparse))
+    assert apart.tower_s == pytest.approx(2 * one * pp.VOLUME_S_PER_MM3, rel=0.05)
     # Spliced (splice.py): each piece round its own tower, as tall as that piece's colour changes.
     spliced = model([column], fixed=[beside], sequential=True, towers=True).estimate((0.0, 0.0, 0.0))
     assert spliced.layers == apart.layers

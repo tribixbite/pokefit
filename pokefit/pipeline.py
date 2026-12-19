@@ -86,7 +86,12 @@ _HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 SHAPE_CACHE = 4             # fit / underside / printability results kept per session (recent shapes)
 # Params that change only colours, never the figure's shape, fit or pockets: editing them reuses those results.
 JOIN_AUTO_MAX = 4      # files with at most this many objects join fitting pieces unless told not to (Params.join)
-JOIN_PEG_CLEARANCE = 0.12   # mm a side a peg printed apart is narrowed by (print size): printed peg in printed socket
+# mm a side a peg printed apart is narrowed by (print size), for a socket printed with its axis upright, plus
+# JOIN_PEG_TILT x sin(the socket's tilt on the bed): a tilted socket's walls step at every layer and its upper wall
+# overhangs and sags. The first value, 0.12 for any pose, was never tried on a print: the Cyndaquil's flame did not
+# go into its body printed tipped 50° without cutting (2026-12-19). Estimates, to correct from the next fit.
+JOIN_PEG_CLEARANCE = 0.15
+JOIN_PEG_TILT = 0.15
 POSE_MODELS_KEPT = 4        # pose models a session keeps (a plate of pieces + each piece alone: `_one_plate_note`)
 ALL_PIECES = -1             # `Params.print_piece`: every piece of a figure printed apart on one plate, one print
 BY_OBJECT = "by object"     # Params.one_plate: each piece in turn, primed on its own pillar (seqprint.py)
@@ -161,7 +166,7 @@ class Params:
     # None = every piece found to fit (files of up to JOIN_AUTO_MAX objects); [] = none; else these object ids.
     join: list[str] | None = None
     # A joined figure printed as its pieces (`print_piece`): fitted, cut and painted as joined, a moved piece stood on
-    # its peg (narrowed JOIN_PEG_CLEARANCE a side). Plug it in after printing.
+    # its peg (narrowed `peg_clearance` a side). Plug it in after printing.
     join_apart: bool = False
     # Printed apart: ALL_PIECES (-1, the default) = every piece on one plate in ONE print (the base takes the print
     # pose, each other piece stands on its peg); else which piece this print is alone (0 = the base, the piece with
@@ -1124,10 +1129,13 @@ class Session:
             st = adapt_settings(ref, colours, self.slot(params), supports)
             return st, list(st.get("filament_settings_id", []))
         system = self.presets.system if self.presets else None
-        # Every filament has a real tray here (a guessed one too): it is sliced with THAT tray's preset.
+        # Every filament has a real tray here (a guessed one too): it is sliced with THAT tray's preset, and coloured
+        # as that tray so the purges are Bambu's for the colours that print (`flush.matrix`): the figure's own colours
+        # flushed red to white 215 mm³ on a test print with other spools, where Bambu gives 612 (pink body).
         ref2, src, names = ams_filaments(ref, system, [(a.filament_id, a.type) for a in plan.spools],
                                          self.slot(params))
-        return adapt_settings(ref2, colours, self.slot(params), supports, src), names
+        printing = [a.colour or c for a, c in zip(plan.spools, colours)] + colours[len(plan.spools):]
+        return adapt_settings(ref2, printing, self.slot(params), supports, src), names
 
     def import_settings(self) -> dict | None:
         """The settings the import file is written with: the user's project, with filament i = the i-th loaded AMS
@@ -2521,7 +2529,8 @@ def _pieces_laid(session: Session, params: Params, final: list[Part], scale: flo
     for mv in joined.moved:
         own = [q for q in final if q.name in mv.names]
         rest = [q for q in rest if q.name not in mv.names]
-        parts, move = _stand_on_peg(own, mv.peg, figure @ mv.to_base, scale)
+        parts, move = _stand_on_peg(own, mv.peg, figure @ mv.to_base, scale,
+                                    peg_clearance(params, (figure @ mv.to_base)[:3, :3] @ mv.peg.normal))
         pieces.append((mv.obj.name, parts, move))
     to_plate = _plate_move(rest)
     return [(joined.base.name, [p.transformed(to_plate) for p in rest], to_plate)] + pieces
@@ -2552,11 +2561,27 @@ def plate_layout(session: Session, params: Params, final: list[Part], scale: flo
     return out
 
 
-def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: float
-                  ) -> tuple[list[Part], np.ndarray]:
-    """A moved piece's parts (print size) turned to stand on its peg's end, the peg narrowed by JOIN_PEG_CLEARANCE
-    a side (vertex moves: paint and triangles stay), eased off just below its shoulder so the shoulder keeps its
-    shape; and the rigid move that stood it there. `to_final` maps the piece's world frame (where `peg` was found)
+def peg_clearance(params: Params, axis: np.ndarray) -> float:
+    """mm a side a peg is narrowed by so it goes into its socket in the base as the base is printed: `axis` is the
+    socket's direction in the figure's frame, turned by the base's print pose (`Params.print_turn`); the more the
+    socket lies over, the more its layer steps and its sagging upper wall narrow it (`JOIN_PEG_TILT`)."""
+    a = np.asarray(axis, float)
+    a = a / max(float(np.linalg.norm(a)), 1e-12)
+    if params.print_turn is None:
+        # TODO: the automatic pose is chosen from these pieces (`safe_pose`), so it is not known here: counted as
+        # lying on its side, the loosest fit.
+        lean = 1.0
+    else:
+        up = float((turn_matrix(params.print_turn) @ a)[2])
+        lean = float(np.sqrt(max(0.0, 1.0 - up * up)))
+    return JOIN_PEG_CLEARANCE + JOIN_PEG_TILT * lean
+
+
+def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: float,
+                  clearance: float = JOIN_PEG_CLEARANCE) -> tuple[list[Part], np.ndarray]:
+    """A moved piece's parts (print size) turned to stand on its peg's end, the peg narrowed by `clearance` a side
+    (`peg_clearance`; vertex moves: paint and triangles stay), eased off just below its shoulder so the shoulder keeps
+    its shape; and the rigid move that stood it there. `to_final` maps the piece's world frame (where `peg` was found)
     to these parts' frame."""
     r = to_final[:3, :3] / scale
     centre = to_final[:3, :3] @ peg.centre + to_final[:3, 3]
@@ -2569,7 +2594,7 @@ def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: 
     ay = np.array([-ax[1], ax[0]])
     half = np.array(peg.size) * scale / 2
     depth = peg.depth * scale
-    keep = (half - JOIN_PEG_CLEARANCE) / half                  # scale of the peg across, per axis
+    keep = (half - clearance) / half                           # scale of the peg across, per axis
     ease, gone = JOIN_PEG_TAPER
     out = []
     for p in parts:
@@ -2666,14 +2691,15 @@ def piece_names(session: Session, params: Params) -> list[str]:
 def _write_print(session: Session, params: Params, final: list[Part], scale: float, out_path: Path,
                  settings: dict | None, made: dict | None = None, matches: list[SlotMatch] | None = None,
                  positions: list[tuple[float, float]] | None = None, by_object: bool = False,
-                 pillar_tools: list[dict[float, set[int]] | None] | None = None,
+                 pillar_tools: list[dict[float, list[int]] | None] | None = None,
                  splice_piece: int | None = None) -> Path:
     """The Bambu 3MF printing `final` (cored and reinforced: `_print_parts`), by layer with the prime tower
     (`with_tower`): the figure, or printed apart the one piece `Params.print_piece` (`apart_piece`). `matches`:
     filaments renumbered to the user's slots (the import file). `positions`: copies (a plate of 10).
     `by_object`: a plate of pieces (`ALL_PIECES`) printed one piece after another (`seqprint`: spaced for the
     extruder, shortest first), each with a prime pillar built from `pillar_tools` (per piece in that order: the
-    filaments of each layer, from a first slice: `seqprint.layer_tools`; None or missing = no pillar). Only the local
+    filaments of each layer in print order, from a first slice: `seqprint.layer_orders`; None or missing = no
+    pillar). Only the local
     slice asks for it (`slice_variants`): it re-orders the sliced G-code so every change primes on a pillar.
     `splice_piece`: that piece of the plate alone, at its place in the by-object row, by layer with its own prime
     tower behind it (`_splice_tower`); `_slice_spliced` joins the pieces' slices into one job (splice.py)."""
@@ -2721,9 +2747,10 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
         gap, rod = seqprint.clearance(st)
         objects = _sequence_order(objects, rod)
         lh = float(st.get("layer_height", 0.2) or 0.2)
-        for o, tools in zip(objects, pillar_tools or []):
-            if tools:
-                o.parts = list(o.parts) + _pillar(o, tools, lh)
+        cell = seqprint.cell_size(st, lh)
+        for o, orders in zip(objects, pillar_tools or []):
+            if orders:
+                o.parts = list(o.parts) + _pillar(o, orders, lh, cell)
         for o, xy in zip(objects, _row_positions(objects, st, gap)):
             o.positions = [xy]
         return write_objects(session.project, name, objects, out_path, st, made)
@@ -2797,16 +2824,20 @@ def _sequence_order(objects: list[PlateObject], rod: float) -> list[PlateObject]
     return ordered
 
 
-def _pillar(o: PlateObject, tools: dict[float, set[int]], layer_height: float) -> list[Part]:
+def _pillar(o: PlateObject, orders: dict[float, list[int]], layer_height: float,
+            cell: float = seqprint.CELL) -> list[Part]:
     """The prime pillar of a piece printed by object (`seqprint`), as parts of its object: in front of it on the
     bed, from the bed up (a turned item is lifted onto the bed by its lowest point; one placed as it stands is not,
-    so its bed is z = 0), turned back into the object's own frame."""
-    cells, bands = seqprint.pillar_bands(tools, layer_height)
+    so its bed is z = 0), turned back into the object's own frame. `orders`: the piece's filaments per layer in
+    print order (solid where a change primes, sparse between)."""
+    tools = {z: {t for t in seq if t >= 0} for z, seq in orders.items()}
+    cells, bands = seqprint.pillar_bands(tools, layer_height, orders)
     if not cells:
         return []
     lo, _ = _bed_extent(o)
     bed = float(lo[2]) if o.turn is not None else 0.0
-    parts = seqprint.pillar_parts(cells, bands, seqprint.pillar_corner(lo, bed))
+    corner = seqprint.pillar_corner(lo, bed, seqprint.pillar_depth(len(cells), cell))
+    parts = seqprint.pillar_parts(cells, bands, corner, cell)
     if o.turn is None:
         return parts
     return [replace(p, vertices=p.vertices @ o.turn) for p in parts]
@@ -4045,16 +4076,20 @@ def _slice_by_object(session: Session, params: Params, final: list[Part], scale:
         return first.to_dict()
     _, g1 = seqprint.print_file_gcode(first.print_file)
     tools = seqprint.layer_tools(g1)
+    orders = seqprint.layer_orders(g1)
     ids = sorted(tools)                  # label ids follow the objects' order in the file (`_write_print`'s order)
     with_pillars = _write_print(session, params, final, scale, root / "pillars.3mf", settings, by_object=True,
-                                pillar_tools=[tools[k] for k in ids])
+                                pillar_tools=[orders.get(k) for k in ids])
     second = slice_3mf(with_pillars, work_dir=root / "pillars", export_name=export_name)
     res = second.to_dict()
     if not second.ok or not second.print_file:
         return res
     _, g2 = seqprint.print_file_gcode(second.print_file)
     pillared = [k for k in ids if seqprint.needs_pillar(tools[k])]
-    boxes = seqprint.pillar_boxes(g2, pillared)
+    lh = float((settings or {}).get("layer_height", 0.2) or 0.2)
+    cell = seqprint.cell_size(settings, lh)
+    depths = {k: seqprint.pillar_depth(len({t for s in tools[k].values() for t in s}), cell) for k in pillared}
+    boxes = seqprint.pillar_boxes(g2, pillared, depths)
     g3, _, _ = seqprint.reorder(g2, boxes)
     changes, on_pillar, flushed = seqprint.primed(g3, boxes)
     same = seqprint.layer_orders(g1) == seqprint.layer_orders(g3)

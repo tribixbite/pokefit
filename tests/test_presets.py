@@ -226,7 +226,8 @@ def test_export_slices_each_filament_as_its_spool(tmp_path: Path) -> None:
     s.ams = [AmsSlot(0, "A1", "#E52222", "ABS", "", None, "GFB99"), AmsSlot(5, "B2", "#2222E5", "PLA", "", None, "GFL99")]
     assert [a.label if a else None for a in s.ams_spools(p)] == ["A1", "B2"]
     st = export_settings(s, p)
-    assert st["filament_type"] == ["ABS", "PLA"] and st["filament_colour"] == ["#E02020", "#2020E0"]
+    # Coloured as the spools that print, so the purges are Bambu's for those colours (flush.matrix).
+    assert st["filament_type"] == ["ABS", "PLA"] and st["filament_colour"] == ["#E52222", "#2222E5"]
     assert st["filament_settings_id"] == ["Generic ABS @BBL X2D 0.4 nozzle", "Generic PLA @BBL X2D 0.4 nozzle"]
     # A colour no loaded spool is close to: that filament prints from the nearest loaded spool (here the only one)
     # and is sliced as that spool's material, never as the project slot's (sliced PETG, fed ABS).

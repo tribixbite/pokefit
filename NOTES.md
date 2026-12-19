@@ -475,23 +475,29 @@ exist only on the original Windows machine (ask the user for the files).
      164 min / 40.4 g (131 min without pillars; by layer with the tower 297), 158 changes: 157 extrude on a pillar
      first after the re-order, 1 (onto the next piece's first layer) has a 126 mm firmware flush; filament order per
      layer identical to the pillar-less slice. Evidence: session scratchpad `real3/` (`seq_real.py`, `seq_verify.py`).
-     PRINTING (started 2026-12-19, user's OK): `printed/cyndaquil/byobject1/Cyndaquil_byobject_pillars.gcode.3mf`,
-     body tipped 50° with supports, Bambu 158 min / 34.0 g; test colours by the user ("just use different colors"):
-     red D1, blue -> A3 purple, eye black -> D2 magenta, body -> B4 white, flame yellow C4, all PLA 220 °C, pinned
-     nozzles L R L L R so each nozzle draws from one inlet (0 reloads; as loaded it was 74). 140/141 changes on a
-     pillar + 1 flushed, extrusion identical to Bambu's, 62.4 mm apart. ASK THE USER how it came out (pillars
-     standing? walls after changes? supports?). During it AMS A3 (the purple) logged HMS 0700_2200_0002_0025 (feed
-     resistance, like D1's on the flame print); the print went on. D1 logged it again at 02:26; at 02:43 the print
-     PAUSED at layer 46/191 (28 %), print_error 0x07038006 (AMS D feed, HMS 0703_7100_0002_0002), D2 magenta in
-     inlet 1; body and pillar intact on camera. Waiting for the user to clear the spool and resume (not resumed by
-     an agent).
+     PRINTED 2026-12-19 (`printed/cyndaquil/byobject1/Cyndaquil_byobject_pillars.gcode.3mf`, auto pose 49.8°
+     tipped, supports, test spools red D1 / A3 purple / D2 magenta / B4 white / C4 yellow; one pause on an AMS D feed
+     error the user cleared). User's verdict: pillars stood but were "overly solid and compact"; red and magenta bled
+     into the white (pink bands); detail poorer than the upright body print 3; the flame peg needed cutting to fit.
+     Causes found and fixed (2026-12-19):
+     - Bleed: the slice purged by the PAINT colours (body #887929), not the spools: red -> white 215 mm³ flushed
+       where Bambu gives 612, magenta -> white 367 vs 552. `flush.py` ports Bambu's purge calculation (exact on 4
+       projects, 1693 entries); `print_settings` colours filaments as their spools. Evidence: scratchpad
+       `flush_should.py`, `flush_validate.py`, `change_audit.py`.
+     - Pillar: 15 mm cells (Bambu's 45 mm³ prime per change, was 20), solid only on layers a change primes, sparse
+       (2 walls, 15 %) between, in a grid. Re-slice `real7/` (same spools, pose, supports): Bambu 176 min / 44.6 g
+       vs 158 / 34.0 printed; pillars 38 min / 14.6 g (were 31 / 10.7), bigger purges +12 min / +6.6 g; 140/141
+       changes on a pillar + 1 flushed; same filament order.
+     - Peg: 0.12 mm a side (never tried before) -> `peg_clearance` 0.15 + 0.15 x sin(socket tilt); auto pose counts
+       as on its side (0.30). Estimates: ASK THE USER how the next fit goes.
+     - Detail: the earlier body printed upright (before the pose feature); this one 49.8° tipped (layers across the
+       face, supported side) by the auto pose, which weighs time only. Open: offer upright / a quality weight.
    - BUILT, NOT PRINTED: spliced plates (`splice.py`, `Params.one_plate` "spliced", the user's other route): each
      piece by layer round its own tower, two slices joined. Same Cyndaquil settings: Bambu 130 + 33 = 163 min,
      33.2 g; `check` clean (it caught a 59 mm gap from supports -> `SPLICE_MARGIN` 10, and a Z1 travel from the
      load line past A -> travel at the safe height first). Evidence: scratchpad `splice2/`, `splice_recheck.py`.
      To learn on a print: whether the mid-job load (M620/T/M621) and the G130 load line behave as at the start.
-     Open: CELL 10 mm (~20 mm³ a layer, Bambu's tower primes
-     45 mm³) is untested in print; the bed view orders pieces as the plate, not as `_sequence_order` when the rod
+     Open: the 15 mm sparse pillars are untested in print; the bed view orders pieces as the plate, not as `_sequence_order` when the rod
      forces the tallest last; the site (beambam slice) prints the plate by layer (`plate_by_object` false there).
    - NEXT: Bambu prints 1-4 filaments from BOTH nozzles per slice (`group_id="0,1"`); the model gives each one
      nozzle (likely the remaining per-pose misses). Cause, read in BambuStudio master 2026-12-18: the user's project

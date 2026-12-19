@@ -6,6 +6,7 @@ import pytest
 import trimesh
 
 from conftest import write_inline_3mf
+from pokefit import flush
 from pokefit.model3mf import Part, read_project, write_project
 from pokefit.filkeys import filament_keys
 from pokefit.pipeline import BUNDLED_REFERENCE
@@ -41,10 +42,10 @@ def test_adapt_settings_shapes() -> None:
     assert out["different_settings_to_system"] == ["print", "fil1", "fil1", "printer"]
     assert out["filament_colour"] == ["#FF1010", "#0000EE"]
     assert out["printable_area"] == ref["printable_area"] and out["layer_height"] == "0.16"
-    # Flush: 2 extruders x 2 x 2; red-ish -> slot 0, blue-ish -> slot 2.
+    # Flush: 2 nozzles x 2 x 2, Bambu's volumes for the colours given (flush.matrix), not the reference's slots.
     m = np.array(out["flush_volumes_matrix"], float).reshape(2, 2, 2)
-    assert m[0, 0, 1] == 2 and m[0, 1, 0] == 20 and m[1, 0, 1] == 1002
-    assert m[0, 0, 0] == 0 and m[1, 1, 1] == 0
+    assert out["flush_volumes_matrix"] == flush.matrix(out, ["#FF1010", "#0000EE"])
+    assert m[0, 0, 0] == 0 and m[1, 1, 1] == 0 and m[0, 0, 1] >= 60 and m[0, 1, 0] >= 60
     assert out["enable_support"] == "1" and out["support_type"] == "normal(auto)"   # auto kept as chosen
     manual = adapt_settings({**ref, "support_type": "normal(manual)"}, ["#FF1010"], 1, supports=True)
     assert manual["support_type"] == "tree(auto)"

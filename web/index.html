@@ -137,12 +137,12 @@
         </label>
         <label class="check" id="joinRow" hidden><input type="checkbox" id="joinPieces" checked>
           <span id="joinText">Join the pieces</span></label>
-        <label class="check" id="apartRow" hidden title="Same fit and colours, printed as separate pieces: all on one plate in one print (by layer, with the prime tower), or one print per piece so no layer mixes the pieces' colours. A piece with a peg stands on it (made 0.12 mm thinner a side); plug it in after printing."><input type="checkbox" id="joinApart">
+        <label class="check" id="apartRow" hidden title="Same fit and colours, printed as separate pieces: all on one plate in one print (by layer, with the prime tower), or one print per piece so no layer mixes the pieces' colours. A piece with a peg stands on it (made 0.15 mm thinner a side, up to 0.3 mm when the socket prints lying over); plug it in after printing."><input type="checkbox" id="joinApart">
           print the pieces apart, then plug them together</label>
         <label id="pieceRow" hidden>Print
           <select id="pieceSelect"></select>
         </label>
-        <label id="plateRow" hidden title="One piece after another: each piece is finished before the next starts, so the plate takes about as long as the pieces printed one at a time; each is primed after every tool change on a small pillar beside it (Bambu prints no prime tower by object). Layer by layer: all pieces round one prime tower; their colours share layers, so it takes longer.">On the plate
+        <label id="plateRow" hidden title="One piece after another: each piece is finished before the next starts, so the plate takes about as long as the pieces printed one at a time; each is primed after every tool change on a pillar beside it, mostly hollow like Bambu's prime tower (Bambu prints no tower by object). Layer by layer: all pieces round one prime tower; their colours share layers, so it takes longer.">On the plate
           <select id="plateSelect">
             <option value="by object">one piece after another (primed on a pillar each)</option>
             <option value="spliced">one piece after another, each round its own prime tower (untested)</option>

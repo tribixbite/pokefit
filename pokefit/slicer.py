@@ -30,6 +30,7 @@ from typing import Any
 import numpy as np
 
 from .filkeys import per_filament
+from .flush import matrix as flush_matrix
 
 DEFAULT_EXE = Path(os.environ.get("POKEFIT_BAMBU", r"C:\Program Files\Bambu Studio\bambu-studio.exe"))
 TIMEOUT_S = 300
@@ -86,18 +87,11 @@ def default_slot(ref: dict, prefer: str = "PETG") -> int:
     return 0
 
 
-def _hex_rgb(c: str) -> np.ndarray:
-    c = c.lstrip("#")[:6].ljust(6, "0")
-    return np.array([int(c[i:i + 2], 16) for i in (0, 2, 4)], float)
-
-
 def adapt_settings(ref: dict, colours: list[str], slot: int, supports: bool, src: list[int] | None = None) -> dict:
     """Reference settings reduced to len(colours) filaments, all using material `slot` — or, with `src`,
-    filament i using material src[i] (the presets of the AMS spools they print from).
-
-    The flush matrix (extruders × n_ref × n_ref) keeps the reference's purge
-    volume between the slots whose colours are closest to each figure colour.
-    """
+    filament i using material src[i] (the presets of the AMS spools they print from), filament i coloured
+    colours[i] with Bambu's purge volumes for those colours (`flush.matrix`): pass the colours that PRINT (the
+    spools' once the printer was read), as Bambu Studio does after syncing with the AMS."""
     out = _filaments_from(ref, src if src else [slot] * max(1, len(colours)), colours)
     out["enable_support"] = "1" if supports else "0"
     if supports and not str(out.get("support_type", "")).endswith("(auto)"):
@@ -118,6 +112,8 @@ def _filaments_from(ref: dict, src: list[int], colours: list[str]) -> dict:
     Per-filament arrays (`filkeys.per_filament`) are filament-major blocks: length n_ref·k → n·k; every other array
     is kept as it is.
     `different_settings_to_system` / `inherits_group` are [print, filaments..., printer].
+    The purge matrix is Bambu's for `colours` (`flush.matrix`): the CLI never recomputes it, and purges kept from the
+    reference's nearest slots flushed red to white 215 mm³ where Bambu gives 612 (a pink Cyndaquil, 2026-12-19).
     """
     n_ref = len(ref["filament_settings_id"])
     n = len(src)
@@ -143,23 +139,9 @@ def _filaments_from(ref: dict, src: list[int], colours: list[str]) -> dict:
             k = len(val) // n_ref
             out[key] = [x for i in src for x in val[i * k:(i + 1) * k]]
 
-    ref_cols = np.array([_hex_rgb(c) for c in ref.get("filament_colour", ["#808080"] * n_ref)])
-    near = [int(np.argmin(np.linalg.norm(ref_cols - _hex_rgb(c), axis=1))) for c in colours] or src[:1]
-    mat = ref.get("flush_volumes_matrix", [])
-    n_ext = max(1, len(mat) // (n_ref * n_ref)) if mat else 0
-    if n_ext:
-        m = np.array(mat, float).reshape(n_ext, n_ref, n_ref)
-        off = m[:, ~np.eye(n_ref, dtype=bool)]
-        typical = float(np.median(off)) if off.size else 0.0
-        new = np.zeros((n_ext, n, n))
-        for e in range(n_ext):
-            for a in range(n):
-                for b in range(n):
-                    if a != b:
-                        v = m[e, near[a], near[b]]
-                        new[e, a, b] = v if near[a] != near[b] else typical
-        out["flush_volumes_matrix"] = [f"{v:g}" for v in new.ravel()]
     out["filament_colour"] = list(colours) if colours else out.get("filament_colour", [])[:n]
+    if "flush_volumes_matrix" in ref:
+        out["flush_volumes_matrix"] = flush_matrix(out, [str(c) for c in out["filament_colour"]])
     return out
 
 

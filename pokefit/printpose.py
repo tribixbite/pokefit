@@ -31,7 +31,7 @@ import numpy as np
 
 from . import toolchange as tc
 from .model3mf import Part
-from .seqprint import CELL as PILLAR_CELL
+from .seqprint import cell_size as pillar_cell
 
 Turn = tuple[float, float, float]
 
@@ -287,12 +287,25 @@ class PoseEstimate:
 _SERIALS = itertools.count(1)
 
 
-def pillar_mm3(use: np.ndarray, layer_height: float) -> float:
-    """The prime pillar of one piece printed by object (seqprint.py): a CELL mm square cell per filament it prints,
-    up to its last layer that changes filament."""
+PILLAR_WALLS_MM = 0.9      # two 0.45 mm walls round a sparse pillar cell (seqprint.PILLAR_SPARSE)
+PILLAR_SPARSE_FILL = 0.15  # its infill
+
+
+def pillar_mm3(use: np.ndarray, layer_height: float, cell: float | None = None) -> float:
+    """The prime pillar of one piece printed by object (seqprint.py): a cell per filament it prints, up to its last
+    layer that changes filament, sparse (two walls, 15 % infill) except a solid layer where a change primes on it."""
     layers = tc.layer_lists(use)
     used = int(use.any(axis=0).sum()) if use.size else 0
-    return tower_layers(layers) * layer_height * used * PILLAR_CELL ** 2
+    if not used:
+        return 0.0
+    cell = pillar_cell(None, layer_height) if cell is None else cell
+    inner = max(cell - 2 * PILLAR_WALLS_MM, 0.0) ** 2
+    sparse = (cell * cell - inner) + PILLAR_SPARSE_FILL * inner          # mm² a sparse cell prints a layer
+    rise = tower_layers(layers)
+    # Changes onto a cell: each layer's filaments after its first, and its first when no filament carries over.
+    primes = sum(max(len(cur) - 1, 0) + (0 if k and set(cur) & set(layers[k - 1]) else 1)
+                 for k, cur in enumerate(layers[:rise]) if cur)
+    return layer_height * (rise * used * sparse + primes * (cell * cell - sparse))
 
 
 def tower_layers(layers: list[tuple[int, ...]]) -> int:
@@ -334,6 +347,7 @@ class PoseModel:
         self.lh = float(settings.get("layer_height", 0.2) or 0.2)
         self.first = float(settings.get("initial_layer_print_height", self.lh) or self.lh)
         self.flush = tc.flush_matrix(settings, n_filaments)
+        self.cell = pillar_cell(settings, self.lh)         # a prime pillar's cell side (pieces printed by object)
         self.nozzles = tc.nozzle_count(settings)
         self.allowed = allowed
         self.inlet_of = inlet_of if inlet_of and any(i is not None for i in inlet_of) else None
@@ -556,7 +570,8 @@ class PoseModel:
                 tower = tower_layers(tc.layer_lists(own)) + (tower_layers(tc.layer_lists(fu)) if fu is not None else 0)
                 tower_s = tower * TOWER_S
             else:
-                tower_s = (pillar_mm3(own, lh) + (pillar_mm3(fu, lh) if fu is not None else 0.0)) * VOLUME_S_PER_MM3
+                tower_s = (pillar_mm3(own, lh, self.cell) +
+                           (pillar_mm3(fu, lh, self.cell) if fu is not None else 0.0)) * VOLUME_S_PER_MM3
         else:
             tower_s = tower * TOWER_S
         support_s = support_mm2 * SUPPORT_S_PER_MM2 if self.supports else 0.0

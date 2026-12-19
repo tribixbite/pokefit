@@ -5,11 +5,15 @@ Bambu Studio drops the prime tower when a plate of several objects prints by obj
 and without a tower the X2D goes from a tool change straight onto the part: a nozzle switch to a filament already in
 that nozzle flushes nothing (`M620.10 ... L0`), and two Cyndaquil prints like that turned to spaghetti (NOTES 31).
 
-So each object carries a prime pillar: a row of `CELL` mm square cells beside it, as parts OF THAT OBJECT (so Bambu
-prints it layer by layer with the piece). There is one cell per filament the piece prints; at a layer where that
-filament is not used the cell is printed in one the layer does use, so the pillar adds no tool change. The pillar
-rises to the piece's last layer that changes filament. Which filaments each layer uses is read from a first slice
-without pillars (`layer_tools`), so the bands match Bambu's own layers exactly (`pillar_bands`).
+So each object carries a prime pillar: a grid of square cells beside it, as parts OF THAT OBJECT (so Bambu prints it
+layer by layer with the piece). There is one cell per filament the piece prints; at a layer where that filament is not
+used the cell is printed in one the layer does use, so the pillar adds no tool change. The pillar rises to the piece's
+last layer that changes filament. Which filaments each layer uses, in which order, is read from a first slice without
+pillars (`layer_orders`), so the bands match Bambu's own layers exactly (`pillar_bands`).
+
+Like Bambu's tower, a cell is solid only on the layers where a change primes on it, sized so that layer holds Bambu's
+prime volume (`cell_size`: 45 mm³ at 0.2 mm = 15 mm), and sparse on the others (`PILLAR_SPARSE`). The first pillars
+were 10 mm cells solid on every layer: compact, heavy, and 20 mm³ of prime per change (the user, 2026-12-19).
 
 Bambu prints a layer's islands in travel order, so after a change it often goes to the piece before its pillar
 (measured: 29 of 143 changes primed). `reorder` moves each change's pillar unit (travel, unretract, extrusions,
@@ -33,10 +37,13 @@ import trimesh
 
 from .model3mf import Part
 
-CELL = 10.0            # mm, a pillar cell's side: ~20 mm3 of prime a layer at 100 % infill (Bambu's tower: 45 mm3)
+CELL = 10.0            # mm, a pillar cell's side when the settings give no prime volume (`cell_size`)
+CELL_RANGE = (10.0, 20.0)   # mm, the side `cell_size` keeps to
+PRIME_MM3 = 45.0       # Bambu's `filament_prime_volume` default: what its tower primes after a change
 OFFSET = 5.0           # mm between a piece and its pillar, as it lies on the bed
 PILLAR_NAME = "prime pillar"
-PILLAR_SETTINGS = {"sparse_infill_density": "100%"}
+PILLAR_SETTINGS = {"sparse_infill_density": "100%"}                      # a band where a change primes
+PILLAR_SPARSE = {"sparse_infill_density": "15%", "wall_loops": "2"}    # the bands between: mostly hollow, as a tower
 MAX_TOOL = 64          # T numbers at or above this are not filaments (T255, T1000, ...)
 BAND_LIFT = 0.25       # band edges sit this many layer heights above each layer's top (see `pillar_bands`)
 CLEARANCE_MARGIN = 2.0  # mm added to the printer's extruder clearance between pieces printed by object
@@ -99,9 +106,10 @@ def layer_orders(gcode: str) -> dict[int, dict[float, list[int]]]:
     return out
 
 
-def pillar_boxes(gcode: str, objects: list[int]) -> list[Box]:
+def pillar_boxes(gcode: str, objects: list[int], depth: float | dict[int, float] = CELL) -> list[Box]:
     """XY boxes of the pillars of the objects (label ids) that have one: each stands in front of its piece, so its
-    extrusions are the object's within CELL + OFFSET / 2 of the object's front edge."""
+    extrusions are the object's within the pillar's `depth` (per object, or one for all) + OFFSET / 2 of the
+    object's front edge."""
     ext = object_extents(gcode)
     pts: dict[int, list[tuple[float, float]]] = {k: [] for k in objects}
     obj: int | None = None
@@ -112,7 +120,8 @@ def pillar_boxes(gcode: str, objects: list[int]) -> list[Box]:
             obj = None
         elif obj in pts and (m := _EXTRUDE.match(ln)):
             y = float(m.group(2))
-            if y <= ext[obj][1] + CELL + OFFSET / 2:
+            d = depth.get(obj, CELL) if isinstance(depth, dict) else depth
+            if y <= ext[obj][1] + d + OFFSET / 2:
                 pts[obj].append((float(m.group(1)), y))
     out: list[Box] = []
     for v in pts.values():
@@ -154,19 +163,61 @@ def print_file_gcode(path: str | Path) -> tuple[str, str]:
 
 @dataclass
 class Band:
-    """One layer of a pillar: from z0 to z1 (print mm above the bed), the filament (1-based) of each cell."""
+    """One layer of a pillar: from z0 to z1 (print mm above the bed), the filament (1-based) of each cell, and whether
+    a tool change primes on it there (`primed`, per cell: printed solid; the others sparse). No `primed`: all solid."""
     z0: float
     z1: float
     fils: list[int]
+    primed: list[bool] | None = None
 
 
-def pillar_bands(tools_by_z: dict[float, set[int]], layer_height: float) -> tuple[list[int], list[Band]]:
+def cell_size(settings: dict | None, layer_height: float) -> float:
+    """A cell's side so that one solid layer of it holds what Bambu's tower primes after a change (the largest
+    `filament_prime_volume`, else `PRIME_MM3`): 15 mm at 0.2 mm layers; kept within `CELL_RANGE`."""
+    vols = []
+    for v in (settings or {}).get("filament_prime_volume") or []:
+        try:
+            vols.append(float(v))
+        except (TypeError, ValueError):
+            continue
+    prime = max(vols) if vols else PRIME_MM3
+    side = (prime / max(layer_height, 0.04)) ** 0.5
+    return float(min(max(side, CELL_RANGE[0]), CELL_RANGE[1]))
+
+
+def grid_shape(n: int) -> tuple[int, int]:
+    """(columns, rows) of a pillar of n cells: as square as it goes (5 cells: 3 x 2), so it stands like a tower."""
+    cols = max(1, int(np.ceil(np.sqrt(n))))
+    return cols, max(1, int(np.ceil(n / cols)))
+
+
+def primed_into(orders: dict[float, list[int]]) -> dict[float, set[int]]:
+    """Layer height -> the filaments (0-based) a tool change switches to on that layer: every one after the layer's
+    first, and the first when the layer below ended on another (or it is the first layer)."""
+    out: dict[float, set[int]] = {}
+    last: int | None = None
+    for z in sorted(orders):
+        seq = [t for t in orders[z] if t >= 0]
+        if not seq:
+            continue
+        into = set(seq[1:])
+        if last is None or seq[0] != last:
+            into.add(seq[0])
+        out[z] = into
+        last = seq[-1]
+    return out
+
+
+def pillar_bands(tools_by_z: dict[float, set[int]], layer_height: float,
+                 orders: dict[float, list[int]] | None = None) -> tuple[list[int], list[Band]]:
     """A piece's pillar from its first slice: the cells (one per filament it prints, 1-based) and the bands, up to its
     last layer that changes filament (two filaments, or other than the layer below); ([], []) when none does.
     A cell whose filament a layer does not use takes one the layer does use (no extra tool change). Band edges sit
     `BAND_LIFT` layers above each layer's top: Bambu's slicing plane for a layer then lies inside the layer's band
-    whether it slices at the layer's middle or its top (edges on the tops read one layer low)."""
+    whether it slices at the layer's middle or its top (edges on the tops read one layer low). With the layers'
+    filament `orders` (`layer_orders`), each band says which cells a change primes on (`Band.primed`)."""
     zs = sorted(tools_by_z)
+    into = primed_into(orders) if orders is not None else None
     last = -1
     for k, z in enumerate(zs):
         cur = tools_by_z[z]
@@ -181,7 +232,9 @@ def pillar_bands(tools_by_z: dict[float, set[int]], layer_height: float) -> tupl
         used = sorted(t + 1 for t in tools_by_z[z])
         filler = used[0]
         top = z + BAND_LIFT * layer_height
-        bands.append(Band(below, top, [f if f in used else filler for f in cells]))
+        fils = [f if f in used else filler for f in cells]
+        primed = None if into is None else [f in used and (f - 1) in into.get(z, set()) for f in cells]
+        bands.append(Band(below, top, fils, primed))
         below = top
     return cells, bands
 
@@ -192,28 +245,41 @@ def needs_pillar(tools_by_z: dict[float, set[int]]) -> bool:
     return any(len(tools_by_z[z]) >= 2 or (k and tools_by_z[z] != tools_by_z[zs[k - 1]]) for k, z in enumerate(zs))
 
 
-def pillar_parts(cells: list[int], bands: list[Band], corner: np.ndarray) -> list[Part]:
-    """The pillar as boxes in the bed's frame (x along the row of cells from `corner`, the pillar's -x -y bottom
-    corner): per cell, each run of bands of one filament is one part (a 100 % infill box)."""
+def pillar_parts(cells: list[int], bands: list[Band], corner: np.ndarray, cell: float = CELL) -> list[Part]:
+    """The pillar as boxes in the bed's frame (a `grid_shape` grid of `cell` mm cells from `corner`, the pillar's -x -y
+    bottom corner): per cell, each run of bands of one filament and one kind is one part, solid where a change primes
+    (`PILLAR_SETTINGS`), sparse between (`PILLAR_SPARSE`; bands without `primed` are solid)."""
+    cols, _ = grid_shape(len(cells))
     parts: list[Part] = []
+
+    def kind(b: Band, c: int) -> tuple[int, bool]:
+        return b.fils[c], True if b.primed is None else b.primed[c]
+
     for c in range(len(cells)):
+        x, y = (c % cols) * cell, (c // cols) * cell
         start = 0
         for k in range(1, len(bands) + 1):
-            if k < len(bands) and bands[k].fils[c] == bands[start].fils[c]:
+            if k < len(bands) and kind(bands[k], c) == kind(bands[start], c):
                 continue
             z0, z1 = bands[start].z0, bands[k - 1].z1
-            box = trimesh.creation.box([CELL, CELL, z1 - z0])
-            v = np.asarray(box.vertices, np.float64) + corner + [c * CELL + CELL / 2, CELL / 2, (z0 + z1) / 2]
-            parts.append(Part(f"{PILLAR_NAME} {c + 1}.{start}", bands[start].fils[c], v,
-                              np.asarray(box.faces, np.int64), settings=dict(PILLAR_SETTINGS)))
+            fil, solid = kind(bands[start], c)
+            box = trimesh.creation.box([cell, cell, z1 - z0])
+            v = np.asarray(box.vertices, np.float64) + corner + [x + cell / 2, y + cell / 2, (z0 + z1) / 2]
+            parts.append(Part(f"{PILLAR_NAME} {c + 1}.{start}", fil, v, np.asarray(box.faces, np.int64),
+                              settings=dict(PILLAR_SETTINGS if solid else PILLAR_SPARSE)))
             start = k
     return parts
 
 
-def pillar_corner(lo: np.ndarray, bed_z: float) -> np.ndarray:
+def pillar_depth(n: int, cell: float = CELL) -> float:
+    """How far the pillar of n cells reaches in y (its rows)."""
+    return grid_shape(n)[1] * cell
+
+
+def pillar_corner(lo: np.ndarray, bed_z: float, depth: float = CELL) -> np.ndarray:
     """Where a piece's pillar stands: in front of it (-y), from its left edge, on the bed (`lo`: the piece's
-    lowest corner as it lies on the bed, in the frame the pillar is built in)."""
-    return np.array([lo[0], lo[1] - OFFSET - CELL, bed_z])
+    lowest corner as it lies on the bed, in the frame the pillar is built in; `depth`: `pillar_depth`)."""
+    return np.array([lo[0], lo[1] - OFFSET - depth, bed_z])
 
 
 # ------------------------------------------------------------------------------------------------ re-ordering

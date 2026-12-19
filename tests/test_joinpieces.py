@@ -133,12 +133,12 @@ def test_the_pipeline_fits_the_joined_figure(tmp_path) -> None:
 
 def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
     """`join_apart`: the same fit, printed one piece at a time (`print_piece`) with the tower: the body as fitted,
-    the piece turned to stand on its peg's end, the peg JOIN_PEG_CLEARANCE thinner a side (print size)."""
+    the piece turned to stand on its peg's end, the peg `peg_clearance` thinner a side (print size)."""
     import json
     import zipfile
 
-    from pokefit.pipeline import (BUNDLED_REFERENCE, JOIN_PEG_CLEARANCE, Params, analyse, open_session, pieces_apart,
-                                  print_project)
+    from pokefit.pipeline import (BUNDLED_REFERENCE, JOIN_PEG_CLEARANCE, JOIN_PEG_TILT, Params, analyse, open_session,
+                                  peg_clearance, pieces_apart, print_project)
     pose = _rotation([1.0, 0.0, 0.0], 90.0)              # the piece lies on its side in the file
     pose[:3, 3] = [70.0, 0.0, 20.0]
     path = _two_object_3mf(tmp_path / "two.3mf", [(_body_with_socket(), np.eye(4)), (_piece_with_peg(), pose)])
@@ -154,7 +154,15 @@ def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
     v = np.vstack([q.vertices for q in pieces[1][1]]) / scale
     assert abs(np.ptp(v[:, 2]) - 14.8) < 1e-3 and abs(v[:, 2].min()) < 1e-9   # standing on the peg: 4.8 + 10
     end = v[v[:, 2] < 1e-6]                                           # the peg's end on the bed
-    assert np.allclose(np.ptp(end[:, :2], axis=0) * scale, 5.94 * scale - 2 * JOIN_PEG_CLEARANCE, atol=1e-6)
+    # The pose is automatic here (not known when the peg is narrowed): the socket counts as lying on its side.
+    narrow = JOIN_PEG_CLEARANCE + JOIN_PEG_TILT
+    assert np.allclose(np.ptp(end[:, :2], axis=0) * scale, 5.94 * scale - 2 * narrow, atol=1e-6)
+    # Posed upright with the socket's axis vertical, only the base clearance; tipped 50° about X, sin 50° of the tilt
+    # part (the socket here opens along the figure's Z).
+    assert peg_clearance(Params(print_turn=[0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])) == pytest.approx(
+        JOIN_PEG_CLEARANCE)
+    assert peg_clearance(Params(print_turn=[50.0, 0.0, 0.0]), np.array([0.0, 0.0, -1.0])) == pytest.approx(
+        JOIN_PEG_CLEARANCE + JOIN_PEG_TILT * np.sin(np.radians(50.0)))
     top = v[v[:, 2] > 4.8 + 1e-6]                                     # the block above keeps its size
     assert np.allclose(np.ptp(top[:, :2], axis=0), [12.0, 9.0], atol=1e-6)
     # One piece per print, by layer with the prime tower (never "by object": no tower then).
