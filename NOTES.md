@@ -459,30 +459,29 @@ exist only on the original Windows machine (ask the user for the files).
    main-material rule): the card should show what prints; a PETG spool sharing layers with PLA deserves a question
    before slicing; D1 reads GFSNL04 (sliced as Generic PLA, beambam warns "profile").
 32. **Print orientation: "Lies on the bed"** (2026-12-18; spec `docs/superpowers/specs/2026-12-18-print-orientation.md`,
-   built + Fable-audited; see AGENTS.md rows printpose.py / printpose.ts / focusstack.ts). Calibration
-   (`scripts/pose_calibrate.py`, Cyndaquil joined, 2 magnets; these slices had NO supports, see below):
-
-   | pose | Bambu min | model min (LAYER_S 35) | model changes / switches / layers | T in gcode |
-   |---|---|---|---|---|
-   | 0,0 | 404 | 412 | 186 / 97 / 108 | 283 |
-   | 60,0 | 264 | 257 | 80 / 108 / 147 | 202 |
-   | 90,0 | 316 | 335 | 112 / 144 / 166 | 258 |
-   | 0,90 | 367 | 379 | 170 / 86 / 98 | 248 |
-   | -124,0 | 292 | 259 | 84 / 101 / 142 | 210 |
-
-   Charmander (19-filament project, 5 used), no supports: Bambu / model min 0,0 178 / 210; 60,0 215 / 205;
-   90,0 169 / 159; -90,0 171 / 158; 0,90 270 / 258. The order holds except 0,0 vs 60,0 (model has them equal,
-   Bambu 37 min apart). Bambu prints 1-4 filaments from BOTH nozzles per slice (`group_id="0,1"`, AGENTS gotcha);
-   the model gives each one nozzle, which is the likely cause of the per-pose misses (-124,0 Cyndaquil 11 % low,
-   0,0 Charmander 18 % high).
+   built + Fable-audited; AGENTS rows printpose.py / printpose.ts / focusstack.ts / joinpieces.py).
+   Time model refit (`scripts/pose_refit.py` on 22 X2D 0.20 mm slices; rows file
+   `refit_rows.json` in the session scratchpad: Cyndaquil joined 5 poses x supports off/on, Charmander 4-5 poses x
+   off/on, Cyndaquil apart plate/body/flame): tower layer 5.5 s, volume 0.304 s/mm³, change 99.3 s, switch 46.7 s,
+   plain layer 0; supports 1.2 s/mm² (separate fit). Worst row 14 % (Cyndaquil -124,0 -13 %, Charmander 0,0 +14 %,
+   body alone -13 %), rms 18 min; the old LAYER_S 35 had the flame alone at +90 %.
+   Printed apart on ONE plate (`ALL_PIECES`, default; user 2026-12-18 "fix separate object printing ... in one
+   plate"): Cyndaquil Bambu 297 min / 68.5 g, 219 T, 0 unprimed, tower on; model 301. One print per piece: 131 +
+   35 min. The "Print pose" check gives both.
    Open:
-   - Support time is now SUPPORT_S_PER_MM2 1.2 s per mm² over the support angle (fitted on 11 supports on/off
-     slices; supports add 1-7 min on these figures, rms 87 s). The calibration script had sliced every "auto" run
-     with supports off (`export_settings`; fixed: `_slice_settings`), so the table above is supports off.
-     The model sees no support at 45° on the mushroom where Bambu adds 3.6 min (edge of the support angle).
-   - LAYER_S 35 s is a multi-colour figure's layer (prime tower each layer): a print of few colour layers reads far
-     long (mushroom whose paint did not reach the slice: model 85 min, Bambu 28).
-   - Model a filament on both nozzles (above), then refit CHANGE_S/LAYER_S on all three figures.
-   - Not built from the spec: engine `budget_ms`, the bed view's own chip and hover preview of a shortlist pose.
-   - In-browser (Pyodide) UI not clicked through (engine smoke covers the engine: exact 7 ms, search 0.9 s,
-     face-down; limits 1 s / 20 s). Spool/nozzle savings rows need the printer's AMS read (UI now says so).
+   - NEXT: Bambu prints 1-4 filaments from BOTH nozzles per slice (`group_id="0,1"`); the model gives each one
+     nozzle (likely the remaining per-pose misses). Cause, read in BambuStudio master 2026-12-18: the user's project
+     sets `enable_filament_dynamic_map` 1 ("Assign one filament to multiple nozzles", needs Auto For Flush + 2
+     nozzles; the bundled reference has it 0). `ToolOrdering::plan_filament_mapping_and_order_by_combo_ranges`
+     splits the print into runs of consecutive layers with the same filament set, re-solves the min-flush grouping
+     (`FilamentGroup::calc_min_flush_group`, brute force under 10k groupings, score flush*0.4536 + change time) per
+     run from the nozzles' current state, and relabels groups to the nozzle already holding the filament
+     (`refine_groups_by_Nozzle_State`). Within a layer each filament has one nozzle. With a filament switcher the
+     AMS-capacity limit is off. Model: per-run regrouping in `toolchange.plan` when the settings carry the key,
+     then refit (`scripts/pose_refit.py`). The agent's source copies were in the old session's scratchpad `bbs1/`.
+   - Support islands: a part whose lowest point starts in mid-air (mushroom cap at 45°: Bambu +3.6 min) is not seen
+     (only faces past the support angle and whole floating pieces are).
+   - One-colour prints are absent from the fit (the mushroom's paint never reached its slice): their pose time is
+     volume only, so they stay upright.
+   - In-browser (Pyodide) UI not clicked through (engine smoke covers the engine). Spool/nozzle savings rows need
+     the printer's AMS read.

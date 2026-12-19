@@ -641,7 +641,9 @@ class Handler(BaseHTTPRequestHandler):
         body = self._json_body()
         s, lock = _session(body.get("session"))
         with lock:
-            res = pose_search_step(s, str(body.get("search") or ""))
+            budget = body.get("budget_ms")
+            res = pose_search_step(s, str(body.get("search") or ""),
+                                   int(budget) if isinstance(budget, (int, float)) else None)
         self._json(res)
 
     def post_pose_savings(self, q: dict[str, str]) -> None:

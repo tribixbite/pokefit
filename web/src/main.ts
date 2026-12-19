@@ -25,6 +25,7 @@ import type {
   AmsSlot, Check, Config, FillArea, Params, PrintPlan, RegionView, Report, SliceResult, SliceVariants, SteelRow,
   PrintPose, ToolchangeInfo,
 } from "./types";
+import { ALL_PIECES } from "./types";
 import { browserStore, clearPrefs, readPrefs, REMEMBERED_KEYS, writePrefs } from "./prefs";
 import { UndersideEditor } from "./underside";
 
@@ -187,7 +188,7 @@ const pose = new PosePanel({
   sliced: () => (sliceAnchor && sliceAnchor.key === poseSliceKey() ? sliceAnchor : null),
   face: async (hit) => (state.session ? api.poseFace(state.session, state.params, hit.point, hit.normal) : null),
   // Bambu's default support threshold (the engine reads the project's own; the tint is a guide).
-  showPose: (turn, supportAngle) => viewer.setPrintPose(turn, supportAngle ?? 30),
+  showPose: (turn, supportAngle, plate) => viewer.setPrintPose(turn, supportAngle ?? 30, plate ?? []),
   setPicking: (fn) => {
     if (fn) {
       colorize.stopPainting();
@@ -428,7 +429,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
   busy(true, `Loading ${name}…`);
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
-    object_id: null, join: null, join_apart: false, print_piece: 0, print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
+    object_id: null, join: null, join_apart: false, print_piece: ALL_PIECES, print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
     texture_details: 0, limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
     fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
@@ -447,6 +448,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
     reference.figureOpened();
     $("drop").classList.add("hidden");
     $("paintViewBtn").hidden = false;
+    $("bedViewBtn").hidden = false;
     $("sliceOut").replaceChildren();
     $("exportOut").replaceChildren();
     $("steelTable").replaceChildren();
@@ -931,14 +933,17 @@ function renderObjects(rep: Report): void {
   $<HTMLInputElement>("joinPieces").checked = joins.some((j) => j.joined);
   $("apartRow").hidden = !joins.some((j) => j.joined);
   $<HTMLInputElement>("joinApart").checked = !!rep.params.join_apart;
-  // Printed apart: one print per piece; pick which one the slice / export / print is.
+  // Printed apart: every piece on one plate in one print (ALL_PIECES = -1, the default), or one piece per print.
   const pieces = o.pieces ?? [];
   $("pieceRow").hidden = pieces.length < 2;
   const ps = $<HTMLSelectElement>("pieceSelect");
-  ps.replaceChildren(...pieces.map((name, i) =>
-    h("option", { value: String(i),
-      textContent: `${i + 1} of ${pieces.length}: ${name} (${i === 0 ? "has the socket" : "stands on its peg"})` })));
-  ps.value = String(Math.min(rep.params.print_piece ?? 0, Math.max(pieces.length - 1, 0)));
+  ps.replaceChildren(
+    h("option", { value: String(ALL_PIECES), textContent: `All ${pieces.length} pieces on one plate (one print)` }),
+    ...pieces.map((name, i) =>
+      h("option", { value: String(i),
+        textContent: `Only ${i + 1} of ${pieces.length}: ${name} (${i === 0 ? "has the socket" : "stands on its peg"})` })));
+  const chosen = rep.params.print_piece ?? ALL_PIECES;
+  ps.value = String(chosen < 0 ? ALL_PIECES : Math.min(chosen, Math.max(pieces.length - 1, 0)));
   $("joinText").textContent = joins.length
     ? `Join ${joins.map((j) => j.name).join(", ")} (peg into its ${j0Size(joins[0].size)} socket): one piece to print`
     : "";
@@ -1780,6 +1785,22 @@ function bind(): void {
     else if (state.session) drop.classList.add("hidden");
   });
 
+  // "Bed": the print pose's bed view is the Print card's "Lies on the bed" block open: the chip opens or closes it
+  // (expanding the card first) and shows whether the bed view is on.
+  const bedBtn = $<HTMLButtonElement>("bedViewBtn");
+  const poseBlock = $<HTMLDetailsElement>("poseBlock");
+  const syncBed = (): void => bedBtn.setAttribute("aria-pressed", String(viewer.showingPrintPose));
+  poseBlock.addEventListener("toggle", () => window.setTimeout(syncBed));
+  bedBtn.addEventListener("click", () => {
+    const card = poseBlock.closest<HTMLElement>(".card");
+    if (card?.classList.contains("collapsed")) card.querySelector<HTMLButtonElement>(".card-toggle")?.click();
+    poseBlock.open = !viewer.showingPrintPose;
+    if (poseBlock.open) poseBlock.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    window.setTimeout(syncBed);
+  });
+  document.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest?.(".card-toggle")) window.setTimeout(syncBed);
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
     b.addEventListener("click", () => viewer.view(b.dataset.view as "iso")));
   // The ball on or off (remembered): off shows the figure alone; Cut and Space only matter while it shows.

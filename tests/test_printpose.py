@@ -254,7 +254,8 @@ def striped_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def test_session_estimates_search_and_savings(striped_file: Path, tmp_path: Path) -> None:
     s = open_session(striped_file, BALL_3MF, None, tmp_path)
-    params = Params(magnets=0)
+    # Its three colours (the file names one filament): on its side the bands lie flat, upright every layer mixes all.
+    params = Params(magnets=0, colours=RGB)
     rep, _ = analyse(s, params)
     assert rep.fit["scale"] > 0
     r = pose_estimate(s, params, [0, 90, 0])
@@ -275,6 +276,12 @@ def test_session_estimates_search_and_savings(striped_file: Path, tmp_path: Path
             break
     assert p["finished"] and p["shortlist"]
     assert pose_search_step(s, "nope")["unknown"]
+    # A longer step budget (`budget_ms`) finishes the same search in fewer steps.
+    sid = pose_search_start(s, params)["search"]
+    steps = 0
+    while not pose_search_step(s, sid, budget_ms=2000)["finished"]:
+        steps += 1
+    assert steps <= 2
 
     # Upright: thicker layers save time, and the finished search's pose is offered. Nothing is applied.
     before = copy.deepcopy(params)

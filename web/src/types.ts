@@ -12,6 +12,9 @@ export interface Check {
   highlight: number[][];
 }
 
+/** `Params.print_piece`: every piece of a figure printed apart on one plate, one print (pipeline.ALL_PIECES). */
+export const ALL_PIECES = -1;
+
 export interface Params {
   /** Print scale of the ball model (0.6 = the 60 % ball). */
   ball_scale: number;
@@ -59,10 +62,11 @@ export interface Params {
   /** Pieces of the file plugged into the figure (a peg seated in its socket: pokefit/joinpieces.py), printed as one
    *  piece. null = every piece found to fit; [] = none; else these object ids. */
   join?: string[] | null;
-  /** A joined figure printed as its pieces, "by object" (no prime tower): each piece stands on its peg, the peg
+  /** A joined figure printed as its pieces, by layer with the prime tower: each piece stands on its peg, the peg
    *  narrowed to plug in after printing (pipeline.pieces_apart). The fit and colours are the joined figure's. */
   join_apart?: boolean;
-  /** Printed apart: which piece this print is (index into `object.pieces`). */
+  /** Printed apart: `ALL_PIECES` (-1, default) = every piece on one plate in one print; else the one piece this
+   *  print is (index into `object.pieces`). */
   print_piece?: number;
   /** How the print lies on the bed (pokefit/printpose.py): null = automatic, else [rx, ry, rz] degrees (an older
    *  [rx, ry] means rz 0). */
@@ -464,6 +468,8 @@ export interface PoseEstimate {
   seconds: number;
   /** Layers x a time per layer (+ the model's volume). */
   model_s: number;
+  /** The prime tower: layers it rises through x the fitted time a layer (printpose.TOWER_S). */
+  tower_s?: number;
   change_s: number;
   switch_s: number;
   /** Track-switch reloads for the spools as loaded (Bambu's estimate leaves them out). */
@@ -502,6 +508,16 @@ export interface PoseReply {
   support_angle?: number;
   /** The exact estimate of the pose the user's slice was made in (asked with `sliced`): totals from the slice. */
   at_slice?: PoseEstimate;
+  /** Printed apart on one plate: the pieces standing beside the turned base (pipeline.plate_layout). */
+  plate?: PlatePiece[];
+}
+
+/** A piece printed beside the base on one plate: its preview meshes (`p<i>`) and the row-major 4x4 taking them
+ *  (preview frame, scale 1) to its own place on the bed (print mm, XY centred, z = 0). */
+export interface PlatePiece {
+  name: string;
+  parts: number[];
+  matrix: number[];
 }
 
 /** A pose the "Fastest" search offers. */

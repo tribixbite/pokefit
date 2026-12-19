@@ -14,7 +14,7 @@ import { MeshBVH, acceleratedRaycast } from "three-mesh-bvh";
 import { base64Bytes, groupFaces } from "./faces";
 import { FocusStack } from "./focusstack";
 import { allowedProfile, innerWallProfile, type RZ } from "./geometry";
-import type { Check, PreviewFaces, Report } from "./types";
+import type { Check, PlatePiece, PreviewFaces, Report } from "./types";
 
 /** A camera to go back to (`focusFigure`'s answer). */
 export type SavedView = { position: THREE.Vector3; target: THREE.Vector3 };
@@ -94,6 +94,10 @@ export class Viewer {
   private printTurn: number[] | null = null;
   private supportAngle = 30;
   private bed: THREE.Group | null = null;
+  // Printed apart on one plate: the pieces standing beside the turned base (`setPrintPose`'s `plate`), and the
+  // figure meshes hidden meanwhile (they are drawn as copies on the bed instead).
+  private plate: PlatePiece[] = [];
+  private plateHidden: THREE.Object3D[] = [];
   private overhangs: THREE.Mesh[] = [];
   private frameOffset = new THREE.Vector3();
   private ballWasVisible = true;
@@ -307,7 +311,9 @@ export class Viewer {
     this.raycaster.firstHitOnly = true;          // the BVH stops at the nearest triangle
     const hits = this.raycaster.intersectObjects(this.pickTargets(), false);
     // The cut view hides the front half of the ball only; the figure is whole, so the first hit is the one seen.
-    const h0 = hits.find((h) => (h.object as THREE.Mesh).isMesh && h.face);
+    // A pick copy sits under its figure mesh: one hidden meanwhile (a piece drawn beside the base on the bed,
+    // `platePieces`) is not where it shows, so its taps are skipped.
+    const h0 = hits.find((h) => (h.object as THREE.Mesh).isMesh && h.face && h.object.parent?.visible !== false);
     if (!h0 || !h0.face) return null;
     const inv = new THREE.Matrix4().copy(this.figure.matrixWorld).invert();
     const point = h0.point.clone().applyMatrix4(inv);
@@ -524,14 +530,16 @@ export class Viewer {
    * Show the figure as it lies on the bed for printing (`turn`: [rx, ry, rz] degrees, pokefit/printpose.py: about
    * the figure's X, then Y, then the vertical; this scene is Z-up like the engine, so the matrix is the same), on a
    * bed grid, with faces steeper than `supportAngle` (Bambu's support threshold) tinted. null: back to the figure
-   * standing in the ball, exactly as before.
+   * standing in the ball, exactly as before. `plate`: a figure printed apart on one plate, the pieces that stand
+   * beside the turned base (pipeline.plate_layout), laid out in a row as the print file has them.
    */
-  setPrintPose(turn: number[] | null, supportAngle = 30): void {
+  setPrintPose(turn: number[] | null, supportAngle = 30, plate: PlatePiece[] = []): void {
     if (turn === null) {
       if (this.printTurn === null) return;
       this.printTurn = null;
       window.clearTimeout(this.overhangTimer);
       this.clearBed();
+      this.showPlateHidden();
       this.figureFrame.quaternion.identity();
       this.figureFrame.position.copy(this.frameOffset);
       this.ballGroup.visible = this.ballWasVisible;
@@ -542,10 +550,12 @@ export class Viewer {
     }
     const entering = this.printTurn === null;
     if (entering) this.ballWasVisible = this.ballGroup.visible;
-    const same = !entering && this.supportAngle === supportAngle && turn.every((v, i) => v === this.printTurn?.[i]);
+    const same = !entering && this.supportAngle === supportAngle && turn.every((v, i) => v === this.printTurn?.[i])
+      && JSON.stringify(plate) === JSON.stringify(this.plate);
     if (same) return;                            // e.g. the exact reply confirming the turn on show
     this.printTurn = [...turn];
     this.supportAngle = supportAngle;
+    this.plate = plate;
     this.applyPrintPose();
     // Entering: frame the figure on the bed (the ball view frames the ball, centred above the floor).
     if (entering && this.figure) this.enterFocus("bed");
@@ -560,17 +570,28 @@ export class Viewer {
     this.figureFrame.position.set(0, 0, 0);
     this.figureFrame.updateMatrixWorld(true);
     this.clearBed();
+    this.showPlateHidden();
     if (!this.figure) {
       this.requestFrame();
       return;
     }
+    const pieces = this.platePieces();             // the pieces beside the base: their figure meshes hide
     // Stand it on the bed, centred over the origin (the engine does the same: lowest point at z = 0).
     // Precise: the box of the turned vertices (the default is the box of the turned bounding box, which floats a
     // tipped figure above the plate).
-    const box = new THREE.Box3().setFromObject(this.figure, true);
-    this.figureFrame.position.set(-(box.min.x + box.max.x) / 2, -(box.min.y + box.max.y) / 2, -box.min.z);
+    const box = visibleBox(this.figure);
+    // Side by side as the print file lays them (pipeline._row_positions): the base, then each piece, PLATE_GAP_MM
+    // apart, the row centred on the origin.
+    const widths = [box.max.x - box.min.x, ...pieces.map((g) => visibleBox(g).getSize(new THREE.Vector3()).x)];
+    const total = widths.reduce((a, b) => a + b, 0) + PLATE_GAP_MM * (widths.length - 1);
+    let x = -total / 2;
+    const centres = widths.map((w) => { const c = x + w / 2; x += w + PLATE_GAP_MM; return c; });
+    this.figureFrame.position.set(centres[0] - (box.min.x + box.max.x) / 2, -(box.min.y + box.max.y) / 2, -box.min.z);
     this.figureFrame.updateMatrixWorld(true);
-    const size = box.getSize(new THREE.Vector3());
+    pieces.forEach((g, i) => { g.position.x = centres[i + 1]; g.updateMatrixWorld(true); });
+    const all = new THREE.Box3().copy(visibleBox(this.figure));
+    for (const g of pieces) all.union(visibleBox(g));
+    const size = all.getSize(new THREE.Vector3());
     const span = Math.max(20, Math.ceil((Math.max(size.x, size.y, size.z) * 2.5) / 10) * 10);
     const bed = new THREE.Group();
     bed.name = "printBed";
@@ -581,15 +602,16 @@ export class Viewer {
     const grid = new THREE.GridHelper(span, span / 2, 0x3a4658, 0x262f3d);
     grid.rotation.x = Math.PI / 2;               // GridHelper lies in XZ (Y-up): turn it into the XY bed plane
     grid.raycast = () => undefined;
-    bed.add(plate, grid);
+    bed.add(plate, grid, ...pieces);
     // The figure's front (it faces -Y standing in the ball) as it lies: an arrow on the plate, unless it faces up
     // or down.
     const front = new THREE.Vector3(0, -1, 0).applyQuaternion(this.figureFrame.quaternion);
     front.z = 0;
     if (front.length() > 0.3) {
       front.normalize();
-      const reach = Math.max(size.x, size.y) / 2 + 2;
-      const arrow = new THREE.ArrowHelper(front, front.clone().multiplyScalar(reach).setZ(0.05),
+      const own = box.getSize(new THREE.Vector3());
+      const reach = Math.max(own.x, own.y) / 2 + 2;
+      const arrow = new THREE.ArrowHelper(front, front.clone().multiplyScalar(reach).setZ(0.05).setX(front.x * reach + centres[0]),
         Math.max(4, span * 0.12), 0x7cc4ff, Math.max(1.5, span * 0.04), Math.max(1, span * 0.025));
       arrow.name = "front";
       arrow.traverse((o) => { o.raycast = () => undefined; });
@@ -615,9 +637,12 @@ export class Viewer {
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
     const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
     this.figure.updateMatrixWorld(true);
-    this.figure.traverse((o) => {
+    // The figure, and the pieces standing beside it on one plate (their figure meshes are hidden: skipped).
+    const roots = [this.figure, ...(this.bed?.children.filter((c) => c.name === PLATE_PIECE) ?? [])];
+    for (const root of roots) root.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || mesh === this.highlightMesh || mesh.name === "overhang" || mesh.userData.pick) return;
+      if (!mesh.isMesh || !mesh.visible || mesh === this.highlightMesh || mesh.name === "overhang"
+        || mesh.userData.pick) return;
       const pos = mesh.geometry.getAttribute("position");
       const idx = mesh.geometry.index;
       const n = idx ? idx.count / 3 : pos.count / 3;
@@ -653,6 +678,49 @@ export class Viewer {
         this.overhangs.push(overlay);
       }
     });
+  }
+
+  /** Printed apart on one plate: a bed group per piece beside the base (copies of its figure meshes moved by its
+   *  `matrix` from the preview frame onto the bed), the figure's own meshes of those pieces hidden meanwhile. */
+  private platePieces(): THREE.Group[] {
+    if (!this.figure || !this.plate.length) return [];
+    const byName = new Map<string, THREE.Mesh>();
+    this.figure.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && /^p\d+$/.test(m.name) && !m.userData.pick) byName.set(m.name, m);
+    });
+    this.figureScaled.updateMatrixWorld(true);
+    const toScaled = this.figureScaled.matrixWorld.clone().invert();
+    return this.plate.map((piece) => {
+      const g = new THREE.Group();
+      g.name = PLATE_PIECE;
+      const move = new THREE.Matrix4().fromArray(piece.matrix).transpose();     // row-major from the engine
+      const inner = new THREE.Group();
+      inner.matrixAutoUpdate = false;
+      inner.matrix.copy(move);
+      g.add(inner);
+      for (const i of piece.parts) {
+        const src = byName.get(`p${i}`);
+        if (!src) continue;
+        // Colour groups: the material may be one per group (an array).
+        const mat = Array.isArray(src.material) ? src.material.map((m) => m.clone()) : src.material.clone();
+        const copy = new THREE.Mesh(src.geometry.clone(), mat);
+        copy.matrixAutoUpdate = false;
+        copy.matrix.multiplyMatrices(toScaled, src.matrixWorld);                 // its place in the preview frame
+        copy.raycast = () => undefined;
+        inner.add(copy);
+        src.visible = false;
+        this.plateHidden.push(src);
+      }
+      g.updateMatrixWorld(true);
+      return g;
+    });
+  }
+
+  /** Show again the figure meshes a plate of pieces hid (`platePieces`). */
+  private showPlateHidden(): void {
+    for (const m of this.plateHidden) m.visible = true;
+    this.plateHidden = [];
   }
 
   private clearBed(): void {
@@ -928,6 +996,26 @@ function dot(p: number[], colour: number, r: number): THREE.Mesh {
   m.position.set(p[0], p[1], p[2]);
   m.renderOrder = 10;
   return m;
+}
+
+/** Pieces printed apart on one plate stand this far apart (pipeline.PIECE_GAP). */
+const PLATE_GAP_MM = 8;
+
+/** The bed group of one such piece (`platePieces`). */
+const PLATE_PIECE = "platePiece";
+
+/** The precise box (turned vertices) of the visible meshes under `root`. */
+function visibleBox(root: THREE.Object3D): THREE.Box3 {
+  const box = new THREE.Box3();
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || m.name === "overhang" || m.userData.pick) return;
+    for (let p: THREE.Object3D | null = m; p; p = p.parent) if (!p.visible) return;
+    box.union(new THREE.Box3().setFromObject(m, true));
+  });
+  if (box.isEmpty()) box.setFromObject(root, true);
+  return box;
 }
 
 /** A face rests on the bed when its normal is within this (cosine) of straight down (printpose: -0.95). */

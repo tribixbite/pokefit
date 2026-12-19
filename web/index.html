@@ -109,6 +109,7 @@
         <button id="clipBtn" class="toggle" aria-pressed="false" title="Cut the ball in half">Cut</button>
         <button id="spaceBtn" class="toggle" aria-pressed="true" title="Show the usable space">Space</button>
         <button id="paintViewBtn" class="toggle paint-view" aria-pressed="false" title="Paint the figure: the paint tools open on this view (P)" hidden>Paint</button>
+        <button id="bedViewBtn" class="toggle" aria-pressed="false" title="The figure on the print bed as it will print (Print card: Lies on the bed)" hidden>Bed</button>
       </div>
       <!-- Paint dock: while painting, the Colours card's painting controls move here (paintdock.ts). -->
       <div id="paintDock" class="paint-dock" role="region" aria-label="Paint tools" hidden>
@@ -136,9 +137,9 @@
         </label>
         <label class="check" id="joinRow" hidden><input type="checkbox" id="joinPieces" checked>
           <span id="joinText">Join the pieces</span></label>
-        <label class="check" id="apartRow" hidden title="Same fit and colours, but each piece is its own print (by layer, with the prime tower), so no layer mixes the pieces' colours: far fewer filament changes. A piece with a peg stands on it (made 0.12 mm thinner a side); plug it in after printing."><input type="checkbox" id="joinApart">
+        <label class="check" id="apartRow" hidden title="Same fit and colours, printed as separate pieces: all on one plate in one print (by layer, with the prime tower), or one print per piece so no layer mixes the pieces' colours. A piece with a peg stands on it (made 0.12 mm thinner a side); plug it in after printing."><input type="checkbox" id="joinApart">
           print the pieces apart, then plug them together</label>
-        <label id="pieceRow" hidden>Piece to print (one print each)
+        <label id="pieceRow" hidden>Print
           <select id="pieceSelect"></select>
         </label>
       </section>

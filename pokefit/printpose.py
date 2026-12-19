@@ -9,10 +9,10 @@ A turn is (rx, ry, rz) in degrees: about the figure's X axis (left-right: + tips
 about Y, then about the bed's vertical (rz spins the print on the plate; it changes no layer). Stored turns of two
 angles are (rx, ry, 0).
 
-The time of a pose (`PoseEstimate`) is the colour-change model of toolchange.py (changes, nozzle switches, and the
-track-switch reloads of the spools as loaded) plus a time per layer (the prime tower, layer change and minimum layer
-time of a small print: `LAYER_S`), the model's volume and its supports. Fitted on Bambu slices of the Cyndaquil
-(`scripts/pose_calibrate.py`): numbers for one figure; see NOTES.
+The time of a pose (`PoseEstimate`) counts what toolchange.py's model plans for the layers it prints (filament changes,
+nozzle switches, and the track-switch reloads of the spools as loaded), the prime tower's height, the model's volume
+and its supports, weighted by a regression on Bambu slices of three prints (`scripts/pose_refit.py`; see the
+constants below and NOTES).
 
 `PoseModel` holds one figure's colour soup and answers estimates for any turn, exact or from a thinned soup (`quick`,
 for live dragging); `search` walks the sphere of "up" directions (Fibonacci points, then local refinement) as a
@@ -34,16 +34,18 @@ from .model3mf import Part
 
 Turn = tuple[float, float, float]
 
-# --- time model (seconds), fitted on Bambu slices: scripts/pose_calibrate.py ------------------------------------
-# Per layer: the prime tower's layer, the layer change and travel, and the minimum layer time of a small print. With
-# the slicer's own change counts five slices fitted 24.4 s; through this model's counts (what it predicts with) five
-# poses of the joined Cyndaquil (upright, 60/0, 90/0, 0/90, -124/0; scripts/pose_calibrate.py, 2026-12-18) fit
-# 34.9 s: totals within 2-6 % except -124/0 (-11 %: the model counts ~25 fewer changes on that tipped pose), and the
-# slicer's order of the five poses kept. (Those slices had supports off: see SUPPORT_S_PER_MM2.)
-LAYER_S = 35.0
-# The model's own printing time per mm³ of its volume (outer walls dominate a small figure; folded into LAYER_S on
-# the Cyndaquil, where it fitted ~0): it moves totals, never the ranking of poses of one figure.
-VOLUME_S_PER_MM3 = 0.0
+# --- time model (seconds), fitted on Bambu slices: scripts/pose_calibrate.py, scripts/pose_refit.py ------------
+# Whole-print time (Bambu Studio's estimate, supports and track-switch reloads aside) as a regression on the pose's
+# features, fitted 2026-12-18 on 22 X2D slices at 0.20 mm (`scripts/pose_refit.py`, relative errors): the joined
+# Cyndaquil (5 poses, supports off and on), the Charmander (4-5 poses, off and on), and the Cyndaquil apart (all on
+# one plate, body alone, flame alone). Worst row 14 % (rms 18 min); the previous single LAYER_S 35 s read the
+# flame alone 90 % long (66 min against 35: few layers change colour, so its layers are quick). These are fitted
+# weights, not each step's own cost: the colour card keeps toolchange.py's CHANGE_S / SWITCH_S (Squirtle fit).
+LAYER_S = 0.0               # per layer (absorbed by the volume and tower terms on these figures)
+TOWER_S = 5.5               # per layer the prime tower rises through (`tower_layers`)
+VOLUME_S_PER_MM3 = 0.304    # per mm³ of the print (walls and infill)
+CHANGE_S = 99.3             # per filament change on a nozzle (flush into the tower included)
+SWITCH_S = 46.7             # per nozzle switch
 # Support printing per mm² of surface over the support angle (the area Bambu must hold up). Fitted 2026-12-18 on
 # 11 slices with supports on vs off (Cyndaquil x5, Charmander x4, a cap-on-stem mushroom x2; supports added 1-15
 # min): 1.2 s/mm², rms 87 s. Column volume (area x height) fitted worse (0.066 s/mm³, rms 152 s): Bambu's tree
@@ -250,6 +252,7 @@ class PoseEstimate:
     turn: Turn
     seconds: float
     model_s: float                   # layers x LAYER_S + volume x VOLUME_S_PER_MM3
+    tower_s: float                   # prime-tower layers x TOWER_S
     change_s: float                  # filament changes x CHANGE_S (load, unload, flush, tower share)
     switch_s: float                  # nozzle switches x SWITCH_S
     reload_s: float                  # track-switch reloads x RELOAD_S for the spools as loaded (Bambu leaves them out)
@@ -258,6 +261,7 @@ class PoseEstimate:
     switches: int
     reloads: int
     layers: int
+    tower_layers: int                # layers up to the last that changes filament (the prime tower's height)
     purge_g: float
     height_mm: float
     support_mm2: float               # surface steeper than the support angle, off the bed
@@ -272,7 +276,7 @@ class PoseEstimate:
     def to_dict(self) -> dict:
         d = asdict(self)
         d["turn"] = list(self.turn)
-        for k in ("seconds", "model_s", "change_s", "switch_s", "reload_s", "support_s"):
+        for k in ("seconds", "model_s", "tower_s", "change_s", "switch_s", "reload_s", "support_s"):
             d[k] = round(d[k])
         for k in ("purge_g", "height_mm", "support_mm2", "support_mm3", "bed_mm2"):
             d[k] = round(d[k], 1)
@@ -282,16 +286,29 @@ class PoseEstimate:
 _SERIALS = itertools.count(1)
 
 
+def tower_layers(layers: list[tuple[int, ...]]) -> int:
+    """How many layers the prime tower rises through: up to the last layer that prints two filaments or another
+    filament than the layer below (Bambu builds the tower to its last tool change). 0 for one filament."""
+    last = -1
+    for k, fil in enumerate(layers):
+        if len(fil) >= 2 or (k and fil and layers[k - 1] and fil != layers[k - 1]):
+            last = k
+    return last + 1
+
+
 class PoseModel:
     """One figure's colour soup, ready to estimate any turn (exact, or quick on a thinned soup).
 
     `parts`: final-mm parts as they stand in the ball; `allowed`: nozzles a filament may use (`Params.nozzles`);
     `inlet_of`: the track-switch inlet of each filament's spool as loaded (None: no switch, or no spool), so reloads
-    count; `supports`: whether the print has supports (their time counts only then)."""
+    count; `supports`: whether the print has supports (their time counts only then). `fixed`: pieces printed on the
+    same plate that the turn does not move (a figure printed apart on one plate: each moved piece stands on its peg),
+    print mm on z = 0: their layers share the print's layer grid from the bed up, so their colours join every layer
+    they reach whatever the turn."""
 
     def __init__(self, parts: list[Part], object_extruder: int, n_filaments: int, settings: dict,
                  allowed: list[set[int]] | None = None, inlet_of: list[int | None] | None = None,
-                 supports: bool = True) -> None:
+                 supports: bool = True, fixed: list[Part] | None = None) -> None:
         corners, state = tc.colour_soup(parts, object_extruder)
         self.corners = corners.astype(np.float32)
         self.state = state
@@ -329,6 +346,51 @@ class PoseModel:
         self.colours = int(len(np.unique(self.state))) if len(self.state) else 0
         self.serial = next(_SERIALS)       # names this model to the page (a reply from another model: new shortlist)
         self.total_area = float(self.area.sum())
+        self._fixed(fixed or [], object_extruder)
+
+    def _fixed(self, fixed: list[Part], object_extruder: int) -> None:
+        """The pieces standing beside the turned one (`fixed`): their soup, volume, height, the area they need held
+        up, and (per layer height, lazily: `fixed_use`) the filaments each layer of theirs prints."""
+        self.f_lo = self.f_hi = np.zeros(0, np.float32)
+        self.f_state = np.zeros(0, np.int64)
+        self.f_top = self.f_support_mm2 = self.f_support_mm3 = 0.0
+        self._f_use: dict[tuple[float, float], np.ndarray] = {}
+        if not fixed:
+            return
+        corners, state = tc.colour_soup(fixed, object_extruder)
+        z = corners[:, :, 2]
+        self.f_lo, self.f_hi, self.f_state = z.min(axis=1), z.max(axis=1), state
+        self.f_top = float(z.max()) if len(z) else 0.0
+        edge = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        area = np.linalg.norm(edge, axis=1) / 2
+        cos = edge[:, 2] / np.maximum(2 * area, 1e-12)
+        mid = z.mean(axis=1)
+        down = (cos < -self.steep) & (mid > ON_BED)
+        self.f_support_mm2 = float(area[down].sum())
+        self.f_support_mm3 = float((area[down] * -cos[down] * mid[down]).sum())
+        self.volume += abs(float(np.einsum("ij,ij->i", corners[:, 0], np.cross(corners[:, 1], corners[:, 2])).sum()) / 6)
+        self.colours = int(len(np.unique(np.concatenate([self.state, state])))) if len(state) else self.colours
+
+    def fixed_use(self, layer_height: float) -> np.ndarray | None:
+        """(layers, filaments) bool: which filaments each layer of the fixed pieces prints; None without any."""
+        if not len(self.f_state):
+            return None
+        key = (layer_height, self.first)
+        if key not in self._f_use:
+            self._f_use[key] = tc.layer_use_arrays(self.f_lo, self.f_hi, self.f_state, max(1, self.n), layer_height,
+                                                   self.first)
+        return self._f_use[key]
+
+    def _with_fixed(self, use: np.ndarray, layer_height: float) -> np.ndarray:
+        """`use` (the turned piece's layers from the bed up) with the fixed pieces' layers printed alongside."""
+        fu = self.fixed_use(layer_height)
+        if fu is None:
+            return use
+        rows = max(len(use), len(fu))
+        out = np.zeros((rows, use.shape[1]), bool)
+        out[:len(use)] |= use
+        out[:len(fu), :fu.shape[1]] |= fu[:, :use.shape[1]]
+        return out
 
     def filament_area(self, f: int) -> float:
         """Surface (mm², print size) painted filament f (0-based): what a merge of f into another colour changes."""
@@ -384,8 +446,8 @@ class PoseModel:
         if not len(self.state):
             return np.zeros((1, max(1, self.n)), bool)
         z = (self.corners.reshape(-1, 3) @ up).reshape(-1, 3)
-        return tc.layer_use_arrays(z.min(axis=1) - bottom, z.max(axis=1) - bottom, self.state, max(1, self.n),
-                                   self.lh, self.first)
+        return self._with_fixed(tc.layer_use_arrays(z.min(axis=1) - bottom, z.max(axis=1) - bottom, self.state,
+                                                    max(1, self.n), self.lh, self.first), self.lh)
 
     def _plan(self, use: np.ndarray, layers: list[tuple[int, ...]], quick: bool) -> tc.Estimate:
         """The best nozzle split's estimate (Bambu's auto split as modelled by `tc.plan`). Quick estimates try only
@@ -411,12 +473,14 @@ class PoseModel:
         return best
 
     def time_of_use(self, use: np.ndarray) -> float:
-        """Seconds of colour changes, nozzle switches and reloads of a layer use (Bambu's split, spools as loaded):
-        the colour part of an estimate, for a changed palette (`pipeline.pose_savings` merging two colours)."""
+        """Seconds of the colour part of an estimate (prime tower, filament changes, nozzle switches, reloads; Bambu's
+        split, spools as loaded) for a layer use: a changed palette (`pipeline.pose_savings` merging two colours)."""
         best, _ = tc.plan(use, self.flush, n_nozzles=self.nozzles, allowed=self.allowed)
+        layers = tc.layer_lists(use)
         if self.inlet_of is not None and self.nozzles >= 2:
-            best = tc.simulate(use, best.nozzle_of, self.flush, self.nozzles, tc.layer_lists(use), self.inlet_of)
-        return float(best.seconds)
+            best = tc.simulate(use, best.nozzle_of, self.flush, self.nozzles, layers, self.inlet_of)
+        return float(tower_layers(layers) * TOWER_S + best.changes * CHANGE_S + best.switches * SWITCH_S
+                     + best.reloads * tc.RELOAD_S)
 
     def _score(self, up: np.ndarray, quick: bool, layer_height: float | None = None) -> PoseEstimate:
         lh = self.lh if layer_height is None else layer_height
@@ -439,6 +503,7 @@ class PoseModel:
         else:
             use = np.zeros((max(1, int(math.ceil((top - bottom) / lh))), max(1, self.n)), bool)
             mid = np.zeros(0, np.float32)
+        use = self._with_fixed(use, lh)
         layers = tc.layer_lists(use)
         best = self._plan(use, layers, quick)
         est = best
@@ -447,8 +512,8 @@ class PoseModel:
             est = tc.simulate(use, best.nozzle_of, self.flush, self.nozzles, layers, self.inlet_of)
         cos = normal @ up
         down = (cos < -self.steep) & (mid > ON_BED)
-        support_mm2 = float((area[down] * w[down]).sum())
-        support_mm3 = float((area[down] * -cos[down] * mid[down] * w[down]).sum())
+        support_mm2 = float((area[down] * w[down]).sum()) + self.f_support_mm2
+        support_mm3 = float((area[down] * -cos[down] * mid[down] * w[down]).sum()) + self.f_support_mm3
         flat = (cos < -0.95) & (mid <= ON_BED)
         bed_mm2 = float((area[flat] * w[flat]).sum())
         # Gaps: the union of the shells' height intervals must have no hole a slice plane could fall into.
@@ -461,10 +526,12 @@ class PoseModel:
             reach = b if reach is None else max(reach, b)
         floating = sum(1 for h in self.pieces if float((h @ up).min()) - bottom > ON_BED)
         n_layers = len(layers)
+        tower = tower_layers(layers)
         model_s = n_layers * LAYER_S + self.volume * VOLUME_S_PER_MM3
+        tower_s = tower * TOWER_S
         support_s = support_mm2 * SUPPORT_S_PER_MM2 if self.supports else 0.0
-        change_s = est.changes * tc.CHANGE_S
-        switch_s = est.switches * tc.SWITCH_S
+        change_s = est.changes * CHANGE_S
+        switch_s = est.switches * SWITCH_S
         reload_s = est.reloads * tc.RELOAD_S
         warnings = []
         if gaps:
@@ -475,10 +542,10 @@ class PoseModel:
         if bed_mm2 < MIN_BED_MM2 and not self.supports:      # with supports, Bambu holds it up
             warnings.append(f"stands on only {bed_mm2:.1f} mm² of the bed: needs supports or a brim to stay put")
         return PoseEstimate(
-            turn=(0.0, 0.0, 0.0), seconds=model_s + change_s + switch_s + reload_s + support_s, model_s=model_s,
+            turn=(0.0, 0.0, 0.0), seconds=model_s + tower_s + change_s + switch_s + reload_s + support_s, model_s=model_s, tower_s=tower_s,
             change_s=change_s, switch_s=switch_s, reload_s=reload_s, support_s=support_s, changes=est.changes,
-            switches=est.switches, reloads=est.reloads, layers=n_layers, purge_g=tc.grams(est),
-            height_mm=top - bottom, support_mm2=support_mm2, support_mm3=support_mm3, bed_mm2=bed_mm2,
+            switches=est.switches, reloads=est.reloads, layers=n_layers, tower_layers=tower, purge_g=tc.grams(est),
+            height_mm=max(top - bottom, self.f_top), support_mm2=support_mm2, support_mm3=support_mm3, bed_mm2=bed_mm2,
             floating=floating, gaps=gaps, nozzle_of=list(est.nozzle_of), exact=not quick,
             warnings=warnings)
 
@@ -527,15 +594,24 @@ def _rank(c: Candidate) -> tuple[float, float, float]:
     return (round(e.seconds / 60), e.support_mm2, abs(e.turn[0]) + abs(e.turn[1]))
 
 
+@dataclass
+class StepBudget:
+    """How long each step of a running `search` works before yielding (seconds); the caller may change it between
+    steps (`pipeline.pose_search_step(budget_ms=)`)."""
+    seconds: float = STEP_SECONDS
+
+
 def search(model: PoseModel, n_directions: int = SEARCH_DIRECTIONS, current: Sequence[float] | None = None,
-           step_seconds: float = STEP_SECONDS) -> Iterator[SearchProgress]:
+           step_seconds: float | StepBudget = STEP_SECONDS) -> Iterator[SearchProgress]:
     """Score "up" directions over the whole sphere on the thinned soup, refine round the best, then re-score the
-    best distinct poses exactly. Yields progress about every `step_seconds`; the last yield has `shortlist`: up to
-    SHORTLIST poses at least SEPARATION apart, fastest first (upright among them when it is that fast)."""
+    best distinct poses exactly. Yields progress about every `step_seconds` (a `StepBudget` is read at every check);
+    the last yield has `shortlist`: up to SHORTLIST poses at least SEPARATION apart, fastest first (upright among
+    them when it is that fast)."""
+    budget = step_seconds if isinstance(step_seconds, StepBudget) else StepBudget(step_seconds)
     upright = model.estimate((0.0, 0.0, 0.0))
     if model.colours < 2:
-        # One colour: no changes to save, and the model's per-layer time does not price a lying figure's longer
-        # layers (VOLUME_S_PER_MM3 is unfitted): upright only, as `choose` does.
+        # One colour: no changes to save; a turn moves only the tower-free layers and supports, which the model
+        # barely prices (one-colour prints are absent from its fit): upright only, as `choose` does.
         c = Candidate(upright, False)
         yield SearchProgress(1, 1, c, [c], c)
         return
@@ -559,7 +635,7 @@ def search(model: PoseModel, n_directions: int = SEARCH_DIRECTIONS, current: Seq
 
     def tick() -> bool:
         nonlocal clock
-        if time.perf_counter() - clock >= step_seconds:
+        if time.perf_counter() - clock >= budget.seconds:
             clock = time.perf_counter()
             return True
         return False

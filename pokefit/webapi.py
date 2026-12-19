@@ -237,9 +237,9 @@ def pose_search(sid: str, params_json: str) -> str:
     return _dump(pose_search_start(_session(sid), Params.from_dict(json.loads(params_json))))
 
 
-def pose_search_next(sid: str, search_id: str) -> str:
-    """One step of a pose search (`pipeline.pose_search_step`)."""
-    return _dump(pose_search_step(_session(sid), search_id))
+def pose_search_next(sid: str, search_id: str, budget_ms: int | None = None) -> str:
+    """One step of a pose search (`pipeline.pose_search_step`), about `budget_ms` long."""
+    return _dump(pose_search_step(_session(sid), search_id, budget_ms))
 
 
 def pose_face(sid: str, params_json: str, req_json: str) -> str:

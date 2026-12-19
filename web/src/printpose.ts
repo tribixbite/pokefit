@@ -17,7 +17,7 @@ import { formatDuration } from "./geometry";
 import { poseText } from "./printsettings";
 import type { FigureHit } from "./scene";
 import type {
-  Params, PoseCandidate, PoseEstimate, PoseFace, PoseReply, PrintPose, PoseSearchProgress, SavingOption, SavingsReply,
+  Params, PlatePiece, PoseCandidate, PoseEstimate, PoseFace, PoseReply, PrintPose, PoseSearchProgress, SavingOption, SavingsReply,
   Turn,
 } from "./types";
 
@@ -35,7 +35,8 @@ export interface PoseHost {
   /** The engine's turn for the flat area under a tap (`pose_for_face`); null when it cannot (no session). */
   face(hit: FigureHit): Promise<PoseFace | null>;
   /** Show the figure on the bed in `turn` (null: back in the ball); `supportAngle`: the project's, in degrees. */
-  showPose(turn: Turn | null, supportAngle?: number): void;
+  /** The bed view: `turn`, faces past `supportAngle` tinted, `plate` = pieces standing beside it (printed apart). */
+  showPose(turn: Turn | null, supportAngle?: number, plate?: PlatePiece[]): void;
   /** Taps on the 3D view: `fn` gets the tapped face (null: taps orbit again). */
   setPicking(fn: ((hit: FigureHit) => void) | null): void;
   /** The pose (or a setting) changed: analyse again so the report, slice and export use it. */
@@ -114,6 +115,7 @@ export interface SliceAnchor {
 export function readoutText(e: PoseEstimate, upright: PoseEstimate | null,
   anchor: { slice: SliceAnchor; atSlice: PoseEstimate } | null = null): string {
   const bits = [`model ${formatDuration(e.model_s)}`];
+  if ((e.tower_s ?? 0) >= 30) bits.push(`prime tower ${formatDuration(e.tower_s ?? 0)}`);
   if (e.changes) bits.push(`${e.changes} filament changes ${formatDuration(e.change_s)}`);
   if (e.switches) bits.push(`${e.switches} nozzle switches ${formatDuration(e.switch_s)}`);
   if (e.reloads) bits.push(`${e.reloads} reloads ${formatDuration(e.reload_s)} (spools as loaded)`);
@@ -266,8 +268,13 @@ export class PosePanel {
       this.host.showPose(null);
       return;
     }
-    this.host.showPose(this.shownTurn(), this.supportAngle());
+    this.host.showPose(this.shownTurn(), this.supportAngle(), this.plate());
     if (this.host.ready()) void this.ask(this.chosenTurn(), false);
+  }
+
+  /** Printed apart on one plate: the pieces beside the base (the last reply's), else none. */
+  private plate(): PlatePiece[] {
+    return this.reply?.plate ?? [];
   }
 
   /** The project's support threshold (the last exact reply's), else Bambu's default. */
@@ -284,7 +291,7 @@ export class PosePanel {
   private setTurn(turn: Turn | null, final: boolean): void {
     const p = this.host.params();
     p.print_turn = turn;
-    if (this.open) this.host.showPose(this.shownTurn(), this.supportAngle());
+    if (this.open) this.host.showPose(this.shownTurn(), this.supportAngle(), this.plate());
     this.renderControls();
     if (final) {
       void this.ask(turn, false);
@@ -330,7 +337,7 @@ export class PosePanel {
       if (r && seq === this.seq && r.estimate) {
         if (!quick) {
           this.reply = r;
-          if (this.open) this.host.showPose(this.shownTurn(), this.supportAngle());
+          if (this.open) this.host.showPose(this.shownTurn(), this.supportAngle(), this.plate());
         }
         if (this.shortlist.length && r.model !== undefined && r.model !== this.shortlistModel) {
           this.shortlist = [];                      // found for another print (paint, settings or spools changed)
@@ -519,7 +526,7 @@ export class PosePanel {
     $("poseWarn").replaceChildren(...notes.map((w) => row(w)));
     const chosen = this.host.params().print_turn;
     if (!chosen) {
-      if (this.open) this.host.showPose(e.turn, this.supportAngle());
+      if (this.open) this.host.showPose(e.turn, this.supportAngle(), this.plate());
       this.renderControls();                  // the sliders show the automatic pose
     }
     $("poseSum").textContent = `${chosen ? poseText(normalTurn(chosen)) : `automatic: ${poseText(e.turn)}`} · ` +
@@ -539,7 +546,14 @@ export class PosePanel {
       text.textContent = `${poseText(c.turn)}: ${formatDuration(c.seconds)}${saved}, ${c.changes} filament changes` +
         (c.more_support ? " · needs more support" : "");
       // Tap the row: preview it on the bed; "Use this": print it that way.
-      text.addEventListener("click", () => { if (this.open) this.host.showPose(c.turn, this.supportAngle()); });
+      text.addEventListener("click", () => { if (this.open) this.host.showPose(c.turn, this.supportAngle(), this.plate()); });
+      // Pointing at a row previews it too (a tap does the same: no hover-only affordance); leaving shows the chosen.
+      text.addEventListener("pointerenter", (e) => {
+        if (this.open && e.pointerType === "mouse") this.host.showPose(c.turn, this.supportAngle(), this.plate());
+      });
+      text.addEventListener("pointerleave", (e) => {
+        if (this.open && e.pointerType === "mouse") this.host.showPose(this.shownTurn(), this.supportAngle(), this.plate());
+      });
       const use = document.createElement("button");
       use.type = "button";
       use.className = "btn";

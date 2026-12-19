@@ -166,6 +166,35 @@ def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
             assert st["print_sequence"] == "by layer" and st["enable_prime_tower"] == "1"
             assert z.read("3D/3dmodel.model").decode().count("<item ") == 1
     assert rep.to_dict()["object"]["pieces"] == ["piece1", "piece2"]
+    # All pieces on one plate (the default apart): ONE print, by layer with the tower, two objects side by side.
+    res = print_project(s, p, tmp_path / "plate")
+    with zipfile.ZipFile(res["file"]) as z:
+        st = json.loads(z.read("Metadata/project_settings.config"))
+        assert st["print_sequence"] == "by layer" and st["enable_prime_tower"] == "1"
+        model = z.read("3D/3dmodel.model").decode()
+        assert model.count("<item ") == 2
+        xs = sorted(float(t.split()[9]) for t in __import__("re").findall(r'<item [^>]*transform="([^"]+)"', model))
+        assert xs[1] - xs[0] > 12.0                      # side by side, not on top of each other
+    # The time model counts both pieces' layers: the plate's layers are the taller piece's, its support both's.
+    from pokefit.pipeline import _pose_final, pose_model
+    whole = pose_model(s, p, _pose_final(s, p)).estimate((0.0, 0.0, 0.0))
+    body = pose_model(s, Params(**{**p.__dict__, "print_piece": 0}),
+                      _pose_final(s, Params(**{**p.__dict__, "print_piece": 0}))).estimate((0.0, 0.0, 0.0))
+    assert whole.height_mm >= body.height_mm and whole.layers >= body.layers
+    # The "Print pose" check says what one print per piece would take instead.
+    from pokefit.pipeline import _one_plate_note
+    assert "one print per piece would take" in _one_plate_note(s, p, final, scale, whole.seconds)
+    # The bed view's layout: the preview's piece (scale 1) moved by its matrix lands where the print file has it.
+    from pokefit.pipeline import plate_layout
+    lay = plate_layout(s, p, final, scale)
+    assert [x["name"] for x in lay] == ["piece2"]
+    fp = s.figure_parts(p)
+    m = np.array(lay[0]["matrix"]).reshape(4, 4)
+    v = np.vstack([fp[i].vertices for i in lay[0]["parts"]])
+    moved = v @ m[:3, :3].T + m[:3, 3]
+    want = np.vstack([q.vertices for q in pieces[1][1]])
+    assert np.allclose(moved.min(axis=0), want.min(axis=0), atol=1e-3)
+    assert np.allclose(moved.max(axis=0), want.max(axis=0), atol=1e-3)
     # Joined (the default): one object, as before.
     res = print_project(s, Params(magnets=0, bend=0, flat_base=0, object_id="1"), tmp_path / "print1")
     with zipfile.ZipFile(res["file"]) as z:

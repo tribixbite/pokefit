@@ -86,9 +86,11 @@
 - Pieces that plug together (a flame with a square peg and a body with its socket, in one file of up to 4
   objects) are joined as the file opens: the peg is seated in its socket and the figure fits, gets magnets and
   prints as ONE piece, layer by layer with the prime tower. Untick "Join ..." in the figure card to fit one piece
-  alone, or tick "print the pieces apart" to keep the joined fit but print each piece as its own print ("Piece to
-  print"; by layer with the prime tower, far fewer filament changes since no layer mixes the pieces' colours; the
-  peg is made 0.12 mm thinner a side, plug it in after printing).
+  alone, or tick "print the pieces apart" to keep the joined fit but print the pieces separately (the peg is made
+  0.12 mm thinner a side, plug it in after printing). "Print": all pieces side by side on one plate in ONE print
+  (the default; by layer with the prime tower; the body takes the print pose, each other piece stands on its peg,
+  and the bed view shows them so), or one piece per print (far fewer filament changes, since no layer mixes the
+  pieces' colours). The "Print pose" check gives both times.
 - A multi-colour print is turned on the bed so fewer layers mix colours (Print card -> "Lies on the bed"). The
   figure stands the same in the ball; only the print file's placement turns. Presets (automatic, upright, belly
   down, on its back, left/right side), three sliders for any turn (tip forward/back, lean left/right, spin on the

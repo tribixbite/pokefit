@@ -145,6 +145,17 @@ describe("PosePanel", () => {
     expect(rows).toHaveLength(2);
     expect(rows[1].textContent).toContain("needs more support");
     expect($("poseSearch").hidden).toBe(true);
+    // Pointing at a row previews it on the bed; leaving shows the chosen pose again (nothing is chosen).
+    const text = rows[1].querySelector<HTMLElement>("span, div") ?? rows[1];
+    const block = $<HTMLDetailsElement>("poseBlock");
+    block.open = true;
+    block.dispatchEvent(new Event("toggle"));
+    const shownBefore = host.shown.length;
+    text.dispatchEvent(Object.assign(new Event("pointerenter"), { pointerType: "mouse" }));
+    expect(host.shown[shownBefore]).toEqual([-120, 0, 0]);
+    text.dispatchEvent(Object.assign(new Event("pointerleave"), { pointerType: "mouse" }));
+    expect(host.shown.at(-1)).not.toEqual([-120, 0, 0]);
+    expect(host.p.print_turn ?? null).toBeNull();
     rows[0].querySelector("button")?.click();
     expect(host.p.print_turn).toEqual([60, 0, 0]);
   });

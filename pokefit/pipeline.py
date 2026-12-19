@@ -19,7 +19,7 @@ import sys
 import time
 import uuid
 from collections import Counter
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -42,8 +42,8 @@ from .fit import FLOOR_MAX, HullPoints, annulus_margin, best_floor, best_offset,
 from .magnets import (HeightField, Pocket, PocketMap, PocketSpec, choose_pockets, cut_pockets, find_feet,
                       height_field, pocket_map, pockets_cut_cached, required_steel, seat_pockets, validate_pockets)
 from .joinpieces import Feature, Joint, find_joint
-from .model3mf import (PRINT_TURN, FigureObject, Part, Project, digest, parts_digest, plate_centre, plate_size,
-                       read_project, remesh_part, world_parts, write_project)
+from .model3mf import (PRINT_TURN, FigureObject, Part, PlateObject, Project, digest, front_wipe_tower, parts_digest,
+                       plate_centre, plate_size, read_project, remesh_part, world_parts, write_objects, write_project)
 from .gltf import MAX_DETAILS, MAX_PICK
 from .paint import attr_paint, distinct_attrs, encode_tree, leaves, parse_tree, remap_states
 from .presets import PresetLibrary, PresetNote, ams_filaments
@@ -51,7 +51,7 @@ from .printer import AmsSlot
 from .remap import NEW_SLOT_DELTA_E, SlotMatch, delta_e, match_slots, remap_parts, used_filaments
 from .report import Check, Status, worst
 from . import toolchange as tc
-from .printpose import (Candidate, PoseModel, PrintPose, SearchProgress, angle_between_turns, choose as choose_pose,
+from .printpose import (Candidate, PoseModel, PrintPose, SearchProgress, StepBudget, angle_between_turns, choose as choose_pose,
                         normal_turn, pose_name, rotation as turn_matrix, search as pose_search_gen, turn_for_up,
                         turned)
 from .shell import flat_spot, from_manifold, to_manifold
@@ -85,6 +85,9 @@ SHAPE_CACHE = 4             # fit / underside / printability results kept per se
 # Params that change only colours, never the figure's shape, fit or pockets: editing them reuses those results.
 JOIN_AUTO_MAX = 4      # files with at most this many objects join fitting pieces unless told not to (Params.join)
 JOIN_PEG_CLEARANCE = 0.12   # mm a side a peg printed apart is narrowed by (print size): printed peg in printed socket
+POSE_MODELS_KEPT = 4        # pose models a session keeps (a plate of pieces + each piece alone: `_one_plate_note`)
+ALL_PIECES = -1             # `Params.print_piece`: every piece of a figure printed apart on one plate, one print
+PIECE_GAP = 8.0             # mm between pieces printed apart on one plate
 JOIN_PEG_TAPER = (0.45, 0.05)   # mm below the peg's shoulder where the narrowing starts to ease off / is gone
 JOIN_PEG_EDGE = 0.05        # mm outside the peg's rectangle still counted as its wall
 COLOUR_ONLY = frozenset({"slot", "settings_source", "process", "filament_map", "colours", "paint", "colour_map",
@@ -147,13 +150,14 @@ class Params:
     # Pieces of the file plugged into the figure (joinpieces.py: a peg seated in its socket), printed as ONE piece.
     # None = every piece found to fit (files of up to JOIN_AUTO_MAX objects); [] = none; else these object ids.
     join: list[str] | None = None
-    # A joined figure printed as its pieces, one print each (`print_piece`), so no layer mixes their colours: fitted,
-    # cut and painted as joined, a moved piece stood on its peg (narrowed JOIN_PEG_CLEARANCE a side). Plug it in
-    # after printing. (Not "by object" on one plate: that has no prime tower, and the Cyndaquil failed twice so.)
+    # A joined figure printed as its pieces (`print_piece`): fitted, cut and painted as joined, a moved piece stood on
+    # its peg (narrowed JOIN_PEG_CLEARANCE a side). Plug it in after printing. (Never "by object": that has no prime
+    # tower, and the Cyndaquil failed twice so.)
     join_apart: bool = False
-    # Printed apart: which piece this print is (0 = the base, the piece with the socket; then each piece plugged
-    # into it, `Report.object.pieces`). One piece per print, by layer with the prime tower.
-    print_piece: int = 0
+    # Printed apart: ALL_PIECES (-1, the default) = every piece side by side on one plate, ONE print by layer with the
+    # prime tower (the base takes the print pose, each other piece stands on its peg); else which piece this print
+    # is alone (0 = the base, the piece with the socket; then each piece plugged into it, `Report.object.pieces`).
+    print_piece: int = ALL_PIECES
     # How the print lies on the bed (printpose.py), not how the figure stands in the ball: None = turned so fewer
     # layers mix colours when that pays (`printpose.choose`), else [rx, ry, rz] degrees ([0, 0, 0] = upright).
     print_turn: list[float] | None = None
@@ -477,10 +481,11 @@ class Session:
     _poses: dict[tuple, tuple[PoseModel, PrintPose]] = field(default_factory=dict)   # print poses (`print_pose`)
     _pose_models: dict[tuple, PoseModel] = field(default_factory=dict)     # pose estimators (`pose_model`)
     _pose_final: tuple[str, list[Part]] | None = None   # parts the pose calls turn, per params (`_pose_final`)
-    _searches: dict[str, tuple[Iterator[SearchProgress], PoseModel]] = field(default_factory=dict)  # Fastest
+    _searches: dict[str, tuple[Iterator[SearchProgress], PoseModel, StepBudget]] = field(default_factory=dict)
     _shortlist: tuple[PoseModel, list[Candidate]] | None = None   # the last finished search's poses
     _pose_digest: tuple[list[Part], bytes] | None = None   # `_paint_digest` of the parts `_pose_final` gave
     _pose_error: str | None = None                         # why the last `safe_pose` fell back to upright
+    _pose_plate: tuple[str, list[dict[str, Any]]] | None = None   # `plate_layout` for the pose readout, per params
     _pose_current: PoseModel | None = None                 # the model of the newest pose call (stale searches)
     _auto_count: dict[tuple, int | None] = field(default_factory=dict)     # glTF auto palette size per setup
     _printing: dict[tuple, list[Check]] = field(default_factory=dict)      # geometry -> printability checks
@@ -1861,6 +1866,20 @@ def _layer_use(parts: list[Part], object_extruder: int, n: int, settings: dict) 
     return tc.layer_use(parts, object_extruder, max(1, n), lh, first)
 
 
+def _print_use(final: list[Part], turn: Sequence[float], object_extruder: int, n: int, settings: dict) -> np.ndarray:
+    """`_layer_use` of a print: `final` turned to `turn`, with the pieces printed beside it on the plate
+    (`fixed_pieces`, standing as they are) sharing its layers from the bed up."""
+    use = _layer_use(turned(list(final), turn), object_extruder, n, settings)
+    for _, parts in fixed_pieces(final):
+        fu = _layer_use(parts, object_extruder, n, settings)
+        rows = max(len(use), len(fu))
+        both = np.zeros((rows, use.shape[1]), bool)
+        both[:len(use)] |= use
+        both[:len(fu)] |= fu
+        use = both
+    return use
+
+
 def _tc_estimate(use: np.ndarray, colours: list[str], settings: dict,
                  pinned: list[int] | None = None) -> dict[str, Any]:
     """Colour changes for a print's layer use (`_layer_use`): the best nozzle split (what Bambu's Auto For Flush
@@ -1897,8 +1916,7 @@ def toolchange_info(session: Session, params: Params, final: list[Part], scale: 
     # The pose readout's parts (`_pose_final`): kept from this analysis, so its first estimate is not another one.
     session._pose_final = (_pose_key(params), final)
     pose = safe_pose(session, params, final)
-    use = _layer_use(turned(final, pose.turn if pose else (0.0, 0.0, 0.0)), session.extruder(params), len(colours),
-                     st)
+    use = _print_use(final, pose.turn if pose else (0.0, 0.0, 0.0), session.extruder(params), len(colours), st)
     info = _tc_estimate(use, colours, st, params.nozzles)
     if pose is not None:
         info["pose"] = pose.to_dict()
@@ -1966,8 +1984,7 @@ def inlet_advice(session: Session, params: Params, slots: list[int], nozzles: li
     piece = apart_piece(session, params, final, scale)
     if piece is not None:
         final = piece[1]
-    use = _layer_use(turned(final, print_pose(session, params, final).turn), session.extruder(params),
-                     len(colours), st)
+    use = _print_use(final, print_pose(session, params, final).turn, session.extruder(params), len(colours), st)
     return _inlet_options(session, params, use, st, slots, nozzles)
 
 
@@ -2466,24 +2483,57 @@ def pieces_apart(session: Session, params: Params, final: list[Part], scale: flo
     (with the pockets, the flat base and pads) first, then each moved piece stood on its peg (`_stand_on_peg`).
     Each piece keeps what the pipeline did to it (strengthen, paint). None when not printing apart or nothing is
     joined. Parts are in print mm about their own XY centre, on z = 0."""
+    laid = _pieces_laid(session, params, final, scale)
+    return None if laid is None else [(name, parts) for name, parts, _ in laid]
+
+
+def _pieces_laid(session: Session, params: Params, final: list[Part], scale: float
+                 ) -> list[tuple[str, list[Part], np.ndarray]] | None:
+    """`pieces_apart` with each piece's rigid move from the figure frame (`final`) to its own place on the plate
+    (4x4; the peg's narrowing aside): the bed view lays the preview's parts out with it (`plate_layout`)."""
     joined = session.joined(params) if params.join_apart else None
     if joined is None or not joined.moved:
         return None
     # TODO: a reshaped limb that lowers the figure (`_shaped_parts` lifts it back) shifts the pieces by that lift.
     figure = np.diag([scale, scale, scale, 1.0]) @ session.orientation(params)
     rest = list(final)
-    pieces: list[tuple[str, list[Part]]] = []
+    pieces: list[tuple[str, list[Part], np.ndarray]] = []
     for mv in joined.moved:
         own = [q for q in final if q.name in mv.names]
         rest = [q for q in rest if q.name not in mv.names]
-        pieces.append((mv.obj.name, _stand_on_peg(own, mv.peg, figure @ mv.to_base, scale)))
-    return [(joined.base.name, _on_plate(rest))] + pieces
+        parts, move = _stand_on_peg(own, mv.peg, figure @ mv.to_base, scale)
+        pieces.append((mv.obj.name, parts, move))
+    to_plate = _plate_move(rest)
+    return [(joined.base.name, [p.transformed(to_plate) for p in rest], to_plate)] + pieces
 
 
-def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: float) -> list[Part]:
+def plate_layout(session: Session, params: Params, final: list[Part], scale: float) -> list[dict[str, Any]]:
+    """Printed apart on one plate (`ALL_PIECES`): for each piece beside the base, the preview meshes it is made of
+    (indices of `figure_parts`, the meshes `preview_glb` names `p<i>`) and the 4x4 (row-major) taking them from the
+    preview's frame (scale 1) to the piece's own place on the bed (print mm, XY centred, z = 0). The bed view stands
+    them beside the turned base in the print file's order. [] otherwise."""
+    if not params.join_apart or params.print_piece >= 0 or scale <= 0:
+        return []
+    laid = _pieces_laid(session, params, final, scale)
+    if laid is None:
+        return []
+    joined = session.joined(params)
+    assert joined is not None
+    names = [p.name for p in session.figure_parts(params)]
+    out = []
+    for mv, (name, _, move) in zip(joined.moved, laid[1:]):
+        m = move @ np.diag([scale, scale, scale, 1.0])
+        out.append({"name": name, "parts": [i for i, n in enumerate(names) if n in mv.names],
+                    "matrix": [round(float(v), 6) for v in m.reshape(-1)]})
+    return out
+
+
+def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: float
+                  ) -> tuple[list[Part], np.ndarray]:
     """A moved piece's parts (print size) turned to stand on its peg's end, the peg narrowed by JOIN_PEG_CLEARANCE
     a side (vertex moves: paint and triangles stay), eased off just below its shoulder so the shoulder keeps its
-    shape. `to_final` maps the piece's world frame (where `peg` was found) to these parts' frame."""
+    shape; and the rigid move that stood it there. `to_final` maps the piece's world frame (where `peg` was found)
+    to these parts' frame."""
     r = to_final[:3, :3] / scale
     centre = to_final[:3, :3] @ peg.centre + to_final[:3, 3]
     normal = r @ peg.normal
@@ -2509,15 +2559,15 @@ def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: 
         v[:, :2] -= dx[:, None] * ax + dy[:, None] * ay
         q.vertices = v
         out.append(q)
-    return _on_plate(out)
+    to_plate = _plate_move(out)
+    return [p.transformed(to_plate) for p in out], to_plate @ m
 
 
-def _on_plate(parts: list[Part]) -> list[Part]:
-    """`parts` moved to their XY centre, lowest point on z = 0."""
+def _plate_move(parts: list[Part]) -> np.ndarray:
+    """The translation moving `parts` to their XY centre, lowest point on z = 0."""
     v = np.vstack([p.vertices for p in parts])
     lo, hi = v.min(axis=0), v.max(axis=0)
-    t = trimesh.transformations.translation_matrix([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
-    return [p.transformed(t) for p in parts]
+    return trimesh.transformations.translation_matrix([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
 
 
 def with_tower(settings: dict | None) -> dict | None:
@@ -2531,13 +2581,32 @@ def with_tower(settings: dict | None) -> dict | None:
     return {**settings, "print_sequence": "by layer", "enable_prime_tower": "1"}
 
 
+class PrintParts(list[Part]):
+    """The parts a print pose turns, plus the pieces printed beside them on the same plate that stay as they stand
+    (`fixed`: (name, parts) in print mm about their own XY centre, on z = 0). A figure printed apart on one plate
+    (`ALL_PIECES`): the base turns, each moved piece stands on its peg. The pose model, the layer use, the printed
+    filaments and the print file all read `fixed` (`fixed_pieces`)."""
+
+    def __init__(self, parts: list[Part], fixed: list[tuple[str, list[Part]]]) -> None:
+        super().__init__(parts)
+        self.fixed = fixed
+
+
+def fixed_pieces(parts: list[Part]) -> list[tuple[str, list[Part]]]:
+    """The pieces printed beside `parts` that the pose does not turn (`PrintParts.fixed`; none for a plain list)."""
+    return parts.fixed if isinstance(parts, PrintParts) else []
+
+
 def apart_piece(session: Session, params: Params, final: list[Part], scale: float
                 ) -> tuple[str, list[Part]] | None:
-    """The piece `Params.print_piece` of a figure printed apart (`pieces_apart`), None when not printing apart."""
+    """What a figure printed apart (`pieces_apart`) prints: the piece `Params.print_piece`, or for `ALL_PIECES` the
+    base as `PrintParts` carrying the other pieces (`fixed`). None when not printing apart."""
     pieces = pieces_apart(session, params, final, scale)
     if pieces is None:
         return None
-    return pieces[min(max(params.print_piece, 0), len(pieces) - 1)]
+    if params.print_piece < 0:
+        return pieces[0][0], PrintParts(pieces[0][1], pieces[1:])
+    return pieces[min(params.print_piece, len(pieces) - 1)]
 
 
 def piece_names(session: Session, params: Params) -> list[str]:
@@ -2568,8 +2637,42 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
         # export again stands the figure in the ball as before.
         turn = turn_matrix(pose.turn)
         made = {**(made or {}), PRINT_TURN: list(pose.turn)}
-    return write_project(session.project, name, ext, written, out_path, positions=positions,
-                         settings=with_tower(settings), made=made, turn=turn)
+    fixed = fixed_pieces(final)
+    if not fixed:
+        return write_project(session.project, name, ext, written, out_path, positions=positions,
+                             settings=with_tower(settings), made=made, turn=turn)
+    # Every piece on one plate, one print by layer with the tower: the base as posed, each other piece on its peg.
+    objects = [PlateObject(name, ext, written, [(0.0, 0.0)], turn)]
+    for piece_name, parts in fixed:
+        w, e = _print_parts(session, params, parts)
+        if matches:
+            w, e = remap_parts(w, e, matches)
+        objects.append(PlateObject(piece_name, e, w, [(0.0, 0.0)]))
+    st = with_tower(settings) if settings is not None else with_tower(session.project.settings)
+    for o, xy in zip(objects, _row_positions(objects, st)):
+        o.positions = [xy]
+    return write_objects(session.project, name, objects, out_path, front_wipe_tower(st), made)
+
+
+def _row_positions(objects: list[PlateObject], settings: dict | None) -> list[tuple[float, float]]:
+    """Plate XY for each object (one copy each) in a row across the plate centre, PIECE_GAP apart, as each lies on
+    the bed (turned: `PlateObject.turn`). Raises ValueError when the row is wider than the plate."""
+    widths = []
+    for o in objects:
+        v = np.vstack([p.vertices for p in o.parts if len(p.vertices)])
+        if o.turn is not None:
+            v = v @ o.turn.T
+        widths.append(float(np.ptp(v[:, 0])))
+    total = sum(widths) + PIECE_GAP * (len(widths) - 1)
+    width, _ = plate_size(settings)
+    if total > width - 2 * PIECE_GAP:
+        raise ValueError(f"the pieces side by side are {total:.0f} mm wide: more than the plate ({width:.0f} mm)")
+    cx, cy = plate_centre(settings)
+    out, x = [], cx - total / 2
+    for w in widths:
+        out.append((x + w / 2, cy))
+        x += w + PIECE_GAP
+    return out
 
 
 def _paint_digest(parts: list[Part]) -> bytes:
@@ -2595,7 +2698,7 @@ def _spool_inlets(session: Session, params: Params, n: int, settings: dict) -> l
 
 def pose_model(session: Session, params: Params, final: list[Part]) -> PoseModel:
     """The pose estimator of `final` (the figure, or the piece printed apart): one per geometry, paint, nozzle pins,
-    loaded spools' inlets and the settings layers and supports read. The two most recent are kept."""
+    loaded spools' inlets and the settings layers and supports read. The POSE_MODELS_KEPT most recent are kept."""
     st = export_settings(session, params) or {}
     n = len(session.colours(params))
     allowed = None
@@ -2604,17 +2707,18 @@ def pose_model(session: Session, params: Params, final: list[Part]) -> PoseModel
     inlets = _spool_inlets(session, params, n, st)
     supports = params.supports != "off"
     # Hashing every painted triangle took ~110 ms on a 330k-triangle figure: once per parts list.
+    fixed = [p for _, parts in fixed_pieces(final) for p in parts]
     if session._pose_digest is None or session._pose_digest[0] is not final:
-        session._pose_digest = (final, _paint_digest(final))
+        session._pose_digest = (final, _paint_digest(list(final) + fixed))
     key = (session._pose_digest[1], session.extruder(params), n, repr(allowed), repr(inlets), supports,
            json.dumps({k: st.get(k) for k in ("layer_height", "initial_layer_print_height", "support_threshold_angle",
                                               "flush_volumes_matrix", "flush_multiplier", "nozzle_diameter")},
                       sort_keys=True))
     models = session._pose_models
     if key not in models:
-        while len(models) >= 2:
+        while len(models) >= POSE_MODELS_KEPT:
             models.pop(next(iter(models)))
-        models[key] = PoseModel(final, session.extruder(params), n, st, allowed, inlets, supports)
+        models[key] = PoseModel(list(final), session.extruder(params), n, st, allowed, inlets, supports, fixed)
         # A pose of a model no longer kept is never asked again: drop it (each pins its model's soup).
         live = [id(m) for m in models.values()]
         for k in [k for k, (m, _) in session._poses.items() if id(m) not in live]:
@@ -2672,7 +2776,36 @@ def pose_check(session: Session, params: Params, final: list[Part], scale: float
         text += f" against {_hours(u['seconds'])} upright"
     warnings = list(e.get("warnings") or [])
     text += "." + "".join(f" It {w}." for w in warnings)
+    text += _one_plate_note(session, params, final, scale, float(e["seconds"]))
     return Check("pose", "Print pose", "warn" if warnings else "info", text, round(e["seconds"]))
+
+
+def _one_plate_note(session: Session, params: Params, final: list[Part], scale: float, seconds: float) -> str:
+    """Printed apart on one plate (`ALL_PIECES`): what one print per piece would take instead, each in its own
+    automatic pose. On one plate every piece's colours join the layers it shares with the others (the Cyndaquil's
+    flame beside its body: Bambu 297 min against 131 + 35 min apart), so the user should see both."""
+    if not params.join_apart or params.print_piece >= 0 or scale <= 0:
+        return ""
+    names = piece_names(session, params)
+    times = []
+    # The plate's model stays the current one (a running "Fastest" search on it must not turn stale).
+    current, error = session._pose_current, session._pose_error
+    try:
+        for i in range(len(names)):
+            one = replace(params, print_piece=i, print_turn=None)
+            piece = apart_piece(session, one, final, scale)
+            pose = safe_pose(session, one, piece[1]) if piece is not None else None
+            if pose is None:
+                return ""
+            times.append(pose.estimate.seconds)
+    finally:
+        session._pose_current, session._pose_error = current, error
+    if not times:
+        return ""
+    each = " + ".join(_hours(t) for t in times)
+    return (f" All {len(names)} pieces print together; one print per piece would take {each}"
+            f" ({_hours(sum(times))} in all, {_hours(abs(seconds - sum(times)))} "
+            f"{'less' if sum(times) < seconds else 'more'}).")
 
 
 def _hours(seconds: float) -> str:
@@ -2722,7 +2855,21 @@ def pose_estimate(session: Session, params: Params, turn: list[float] | None = N
             "more_support": _pose_more_support(est, upright), "layer_height": model.lh,
             "flexi": session.obj(params).flexi is not None, "model": model.serial,
             "support_angle": model.support_angle,
+            "plate": _pose_plate(session, params),
             **({"at_slice": model.estimate(normal_turn(sliced)).to_dict()} if sliced is not None else {})}
+
+
+def _pose_plate(session: Session, params: Params) -> list[dict[str, Any]]:
+    """`plate_layout` for the pose readout (cached with the parts it turns: `_pose_final`)."""
+    if not params.join_apart or params.print_piece >= 0:
+        return []
+    hit = session._pose_plate
+    key = _pose_key(params)
+    if hit is None or hit[0] != key:
+        rep, final = analyse(session, replace(params, print_turn=[0.0, 0.0, 0.0]), printing=False)
+        hit = (key, plate_layout(session, params, final, float(rep.fit["scale"])))
+        session._pose_plate = hit
+    return hit[1]
 
 
 def _pose_more_support(est: Any, upright: Any) -> bool:
@@ -2744,17 +2891,24 @@ def pose_search_start(session: Session, params: Params) -> dict[str, Any]:
     sid = uuid.uuid4().hex[:12]
     while len(session._searches) >= SEARCH_KEEP:
         session._searches.pop(next(iter(session._searches)))
-    session._searches[sid] = (pose_search_gen(model, current=params.print_turn), model)
+    budget = StepBudget()
+    session._searches[sid] = (pose_search_gen(model, current=params.print_turn, step_seconds=budget), model, budget)
     return {"search": sid}
 
 
-def pose_search_step(session: Session, search_id: str) -> dict[str, Any]:
-    """Advance a search by about `printpose.STEP_SECONDS`: {"done", "total", "finished", "best", "shortlist"}
-    (shortlist on the last step). An unknown or finished id answers finished with no result."""
+SEARCH_BUDGET_MS = (20, 2000)    # pose_search_step: the step lengths a caller may ask for (ms)
+
+
+def pose_search_step(session: Session, search_id: str, budget_ms: int | None = None) -> dict[str, Any]:
+    """Advance a search by about `budget_ms` (None: `printpose.STEP_SECONDS`; clamped to SEARCH_BUDGET_MS):
+    {"done", "total", "finished", "best", "shortlist"} (shortlist on the last step). An unknown or finished id
+    answers finished with no result."""
     entry = session._searches.get(search_id)
     if entry is None:
         return {"done": 0, "total": 0, "finished": True, "best": None, "shortlist": None, "unknown": True}
-    gen, model = entry
+    gen, model, budget = entry
+    if budget_ms is not None:
+        budget.seconds = min(max(float(budget_ms), SEARCH_BUDGET_MS[0]), SEARCH_BUDGET_MS[1]) / 1000
     if session._pose_current is not None and session._pose_current is not model:
         # The paint, a setting or the spools changed since it started: its times are for another print.
         session._searches.pop(search_id, None)
@@ -2911,7 +3065,7 @@ def pose_savings(session: Session, params: Params, turn: list[float] | None = No
             add("merge", f"Print filament {f + 1} in filament {g + 1}'s colour",
                 f"ΔE {de:.0f}; {area:.0f} mm² ({100 * area / max(model.total_area, 1e-9):.0f} % of the surface) "
                 "changes colour: one colour fewer to change between.",
-                now.seconds - now.change_s - now.switch_s - now.reload_s + est, {"merge": [f + 1, g + 1]},
+                now.seconds - now.tower_s - now.change_s - now.switch_s - now.reload_s + est, {"merge": [f + 1, g + 1]},
                 delta_e=round(de, 1), colour_from=cf, colour_to=cg, area_mm2=round(area, 1),
                 area_share=round(area / max(model.total_area, 1e-9), 4))
 
@@ -3551,8 +3705,8 @@ def export_stem(session: Session, params: Params) -> str:
     """The start of exported file names: the figure's own name in a file of several ("jolteon" from the object
     "jolteon.stl" in "Eevee+Evolutions.3mf"), else the file's name."""
     pieces = piece_names(session, params)
-    if pieces:                         # printed apart: the piece this print is
-        name = pieces[min(max(params.print_piece, 0), len(pieces) - 1)]
+    if pieces and params.print_piece >= 0:          # printed apart, one piece: the piece this print is
+        name = pieces[min(params.print_piece, len(pieces) - 1)]
         if safe_stem(name) != "figure":
             return safe_stem(name)
     if len(session.project.objects) > 1:
@@ -3684,7 +3838,7 @@ def slice_variants(session: Session, params: Params, x10: bool = True,
     out["ams_slots"], out["ams_guessed"] = _print_slots(session, params, used)
     out["ams_notes"] = _spool_notes(session, params, used)
     if apart:
-        out["x10"] = SliceResult(False, error="a figure printed apart is sliced one piece at a time (no plate of 10)",
+        out["x10"] = SliceResult(False, error="a figure printed apart fills its own plate (no plate of 10)",
                                  copies=10).to_dict()
     elif x10:
         pose = safe_pose(session, params, final)
@@ -3724,9 +3878,13 @@ def printed_filaments(session: Session, params: Params, final: list[Part], scale
     """The filaments (1-based) the print file prints: the figure's, or the piece's printed apart (`apart_piece`),
     as `_write_print` writes them (cored: `_print_parts`)."""
     piece = apart_piece(session, params, final, scale)
-    written, ext = _print_parts(session, params, piece[1] if piece is not None else final)
-    _, states = tc.colour_soup(written, ext)
-    return {int(s) for s in np.unique(states)}
+    parts = piece[1] if piece is not None else final
+    out: set[int] = set()
+    for p in [list(parts)] + [q for _, q in fixed_pieces(parts)]:
+        written, ext = _print_parts(session, params, p)
+        _, states = tc.colour_soup(written, ext)
+        out |= {int(s) for s in np.unique(states)}
+    return out
 
 
 def print_ams_slots(session: Session, params: Params) -> list[int] | None:
