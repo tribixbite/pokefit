@@ -182,8 +182,12 @@ def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
                       _pose_final(s, Params(**{**p.__dict__, "print_piece": 0}))).estimate((0.0, 0.0, 0.0))
     assert whole.height_mm >= body.height_mm and whole.layers >= body.layers
     # The "Print pose" check says what one print per piece would take instead.
-    from pokefit.pipeline import _one_plate_note
-    assert "one print per piece would take" in _one_plate_note(s, p, final, scale, whole.seconds)
+    from pokefit.pipeline import BY_LAYER, _one_plate_note, plate_by_object
+    layered = Params(**{**p.__dict__, "one_plate": BY_LAYER})
+    assert "one print per piece would take" in _one_plate_note(s, layered, final, scale, whole.seconds)
+    # By object (the default where Bambu Studio slices here) the pieces print in turn, each on its own pillar.
+    if plate_by_object(p):
+        assert "one after another" in _one_plate_note(s, p, final, scale, whole.seconds)
     # The bed view's layout: the preview's piece (scale 1) moved by its matrix lands where the print file has it.
     from pokefit.pipeline import plate_layout
     lay = plate_layout(s, p, final, scale)

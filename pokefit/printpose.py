@@ -31,6 +31,7 @@ import numpy as np
 
 from . import toolchange as tc
 from .model3mf import Part
+from .seqprint import CELL as PILLAR_CELL
 
 Turn = tuple[float, float, float]
 
@@ -286,6 +287,14 @@ class PoseEstimate:
 _SERIALS = itertools.count(1)
 
 
+def pillar_mm3(use: np.ndarray, layer_height: float) -> float:
+    """The prime pillar of one piece printed by object (seqprint.py): a CELL mm square cell per filament it prints,
+    up to its last layer that changes filament."""
+    layers = tc.layer_lists(use)
+    used = int(use.any(axis=0).sum()) if use.size else 0
+    return tower_layers(layers) * layer_height * used * PILLAR_CELL ** 2
+
+
 def tower_layers(layers: list[tuple[int, ...]]) -> int:
     """How many layers the prime tower rises through: up to the last layer that prints two filaments or another
     filament than the layer below (Bambu builds the tower to its last tool change). 0 for one filament."""
@@ -304,11 +313,13 @@ class PoseModel:
     count; `supports`: whether the print has supports (their time counts only then). `fixed`: pieces printed on the
     same plate that the turn does not move (a figure printed apart on one plate: each moved piece stands on its peg),
     print mm on z = 0: their layers share the print's layer grid from the bed up, so their colours join every layer
-    they reach whatever the turn."""
+    they reach whatever the turn. `sequential`: the plate prints by object (seqprint.py): the fixed pieces' layers
+    follow the turned piece's instead of joining them, and each piece is primed on its own pillar (its time in place
+    of the tower's: `pillar_seconds`)."""
 
     def __init__(self, parts: list[Part], object_extruder: int, n_filaments: int, settings: dict,
                  allowed: list[set[int]] | None = None, inlet_of: list[int | None] | None = None,
-                 supports: bool = True, fixed: list[Part] | None = None) -> None:
+                 supports: bool = True, fixed: list[Part] | None = None, sequential: bool = False) -> None:
         corners, state = tc.colour_soup(parts, object_extruder)
         self.corners = corners.astype(np.float32)
         self.state = state
@@ -346,6 +357,7 @@ class PoseModel:
         self.colours = int(len(np.unique(self.state))) if len(self.state) else 0
         self.serial = next(_SERIALS)       # names this model to the page (a reply from another model: new shortlist)
         self.total_area = float(self.area.sum())
+        self.sequential = sequential and bool(fixed)
         self._fixed(fixed or [], object_extruder)
 
     def _fixed(self, fixed: list[Part], object_extruder: int) -> None:
@@ -382,10 +394,15 @@ class PoseModel:
         return self._f_use[key]
 
     def _with_fixed(self, use: np.ndarray, layer_height: float) -> np.ndarray:
-        """`use` (the turned piece's layers from the bed up) with the fixed pieces' layers printed alongside."""
+        """`use` (the turned piece's layers from the bed up) with the fixed pieces' layers printed alongside, or by
+        object (`sequential`) after them."""
         fu = self.fixed_use(layer_height)
         if fu is None:
             return use
+        if self.sequential:
+            tail = np.zeros((len(fu), use.shape[1]), bool)
+            tail[:, :fu.shape[1]] = fu[:, :use.shape[1]]
+            return np.vstack([use, tail])
         rows = max(len(use), len(fu))
         out = np.zeros((rows, use.shape[1]), bool)
         out[:len(use)] |= use
@@ -503,6 +520,7 @@ class PoseModel:
         else:
             use = np.zeros((max(1, int(math.ceil((top - bottom) / lh))), max(1, self.n)), bool)
             mid = np.zeros(0, np.float32)
+        own = use
         use = self._with_fixed(use, lh)
         layers = tc.layer_lists(use)
         best = self._plan(use, layers, quick)
@@ -528,7 +546,12 @@ class PoseModel:
         n_layers = len(layers)
         tower = tower_layers(layers)
         model_s = n_layers * LAYER_S + self.volume * VOLUME_S_PER_MM3
-        tower_s = tower * TOWER_S
+        if self.sequential:
+            # By object there is no tower: each piece primes on its pillar (seqprint.py), printed like the model.
+            fu = self.fixed_use(lh)
+            tower_s = (pillar_mm3(own, lh) + (pillar_mm3(fu, lh) if fu is not None else 0.0)) * VOLUME_S_PER_MM3
+        else:
+            tower_s = tower * TOWER_S
         support_s = support_mm2 * SUPPORT_S_PER_MM2 if self.supports else 0.0
         change_s = est.changes * CHANGE_S
         switch_s = est.switches * SWITCH_S

@@ -68,6 +68,9 @@ export interface Params {
   /** Printed apart: `ALL_PIECES` (-1, default) = every piece on one plate in one print; else the one piece this
    *  print is (index into `object.pieces`). */
   print_piece?: number;
+  /** One plate of pieces: "by object" (default: each piece finished before the next, primed on a pillar of its
+   *  own; only where pokefit slices it locally) or "by layer" (all pieces round one prime tower). */
+  one_plate?: "by object" | "by layer";
   /** How the print lies on the bed (pokefit/printpose.py): null = automatic, else [rx, ry, rz] degrees (an older
    *  [rx, ry] means rz 0). */
   print_turn?: Turn | [number, number] | null;
@@ -203,6 +206,8 @@ export interface ObjectInfo {
   joins?: { id: string; name: string; joined: boolean; size: number[] }[];
   /** Printed apart: the pieces, one print each (`params.print_piece` indexes them); empty otherwise. */
   pieces?: string[];
+  /** A plate of pieces prints by object here: `one_plate` asked for it and this engine slices it so (locally). */
+  plate_by_object?: boolean;
 }
 
 /** part: up to concave valleys; region: up to any crease; piece: connected shell; brush: a disc; face: one triangle. */
@@ -518,6 +523,8 @@ export interface PlatePiece {
   name: string;
   parts: number[];
   matrix: number[];
+  /** mm between pieces in the print file: 8 by layer, the extruder's clearance (~62) printed by object. */
+  gap?: number;
 }
 
 /** A pose the "Fastest" search offers. */

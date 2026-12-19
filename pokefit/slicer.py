@@ -189,6 +189,10 @@ _PRIME_FEATURES = ("Prime tower",)
 _NOT_MODEL = ("Prime tower", "Custom")
 
 
+UNPRIMED_WARNING = ("tool changes go straight onto the part with no prime tower: the nozzle is not primed after them "
+                    "(thin walls starve). Print by layer with the prime tower.")
+
+
 def unprimed_changes(gcode: str) -> int:
     """Tool changes (nozzle switches and filament changes) after the first layer that go straight onto the model,
     with no prime-tower extrusion first. Each one starts the part with whatever the nozzle has after a switch (on
@@ -288,8 +292,7 @@ def slice_3mf(path: str | Path, exe: str | Path | None = None, copies: int = 1, 
         res.print_file = str(out_dir / Path(export_name).name)
         bare = unprimed_changes(print_file_gcode(res.print_file))
         if bare:
-            res.warnings.append(f"{bare} tool changes go straight onto the part with no prime tower: the nozzle is "
-                                "not primed after them (thin walls starve). Print by layer with the prime tower.")
+            res.warnings.append(f"{bare} {UNPRIMED_WARNING}")
     if not res.ok and rc and not res.error:
         res.error = f"exit code {rc}"
     return res

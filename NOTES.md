@@ -469,17 +469,17 @@ exist only on the original Windows machine (ask the user for the files).
    plate"): Cyndaquil Bambu 297 min / 68.5 g, 219 T, 0 unprimed, tower on; model 301. One print per piece: 131 +
    35 min. The "Print pose" check gives both.
    Open:
-   - WAITING ON THE USER: one plate printed body first, then flame (user 2026-12-18: "one plate should make 0
-     difference ... no sharing of layers"; pieces need >= 60 mm apart: X2D extruder_clearance_max_radius 60, and
-     pieces before the last under extruder_clearance_height_to_rod 32.8 mm). Bambu "by object" slices it in
-     145 min but drops the prime tower: 142 changes unprimed (75 nozzle switches with no chute flush at all) = the
-     two failed prints. No Bambu/Orca/Prusa setting keeps a tower by object (source: PrintConfig normalize_fdm_2
-     turns it off, GCode.cpp sequential branch tests an empty ToolOrdering; Fable's CLI experiments: flush into
-     infill/support, ooze prevention, prime volumes, one nozzle (274 min) all still untowered). Routes: (a) splice two
-     by-layer tower slices into one job (~172 min; drop 2nd start + 1st end G-code, high lifts, one manual nozzle
-     map, reheat, md5), (b) Bambu PR #13216 (per-object towers, unmerged, built from source, printed on an H2D),
-     (c) by object + chute purge after every switch in change_filament_gcode (147 min, firmware untested),
-     (d) two jobs 131 + 35. Evidence: session scratchpad `bbs_seq1/`, `fable_seq1/` (variant.py, v_*, log_*).
+   - BUILT (2026-12-18, `seqprint.py`, `Params.one_plate` "by object" default): a plate of pieces printed piece
+     after piece, each primed on a pillar of its own (Bambu has no tower by object: PrintConfig normalize_fdm_2;
+     Fable checked Bambu/Orca/Prusa, nothing keeps one). Cyndaquil, printer spools, supports off, upright: Bambu
+     164 min / 40.4 g (131 min without pillars; by layer with the tower 297), 158 changes: 157 extrude on a pillar
+     first after the re-order, 1 (onto the next piece's first layer) has a 126 mm firmware flush; filament order per
+     layer identical to the pillar-less slice. Evidence: session scratchpad `real3/` (`seq_real.py`, `seq_verify.py`).
+     NEXT: the user's test print (spools: blue matched to A3 purple by guess, black = C2 PETG at 255 as on the body
+     print that worked; ask). While it prints: the splice route (two by-layer tower slices joined into one job,
+     ~172 min) as the alternative the user asked for. Open: CELL 10 mm (~20 mm³ a layer, Bambu's tower primes
+     45 mm³) is untested in print; the bed view orders pieces as the plate, not as `_sequence_order` when the rod
+     forces the tallest last; the site (beambam slice) prints the plate by layer (`plate_by_object` false there).
    - NEXT: Bambu prints 1-4 filaments from BOTH nozzles per slice (`group_id="0,1"`); the model gives each one
      nozzle (likely the remaining per-pose misses). Cause, read in BambuStudio master 2026-12-18: the user's project
      sets `enable_filament_dynamic_map` 1 ("Assign one filament to multiple nozzles", needs Auto For Flush + 2

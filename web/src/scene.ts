@@ -580,12 +580,13 @@ export class Viewer {
     // Precise: the box of the turned vertices (the default is the box of the turned bounding box, which floats a
     // tipped figure above the plate).
     const box = visibleBox(this.figure);
-    // Side by side as the print file lays them (pipeline._row_positions): the base, then each piece, PLATE_GAP_MM
-    // apart, the row centred on the origin.
+    // Side by side as the print file lays them (pipeline._row_positions): the base, then each piece, the engine's
+    // gap apart (wider printed by object: the extruder's clearance), the row centred on the origin.
+    const gap = this.plate[0]?.gap ?? PLATE_GAP_MM;
     const widths = [box.max.x - box.min.x, ...pieces.map((g) => visibleBox(g).getSize(new THREE.Vector3()).x)];
-    const total = widths.reduce((a, b) => a + b, 0) + PLATE_GAP_MM * (widths.length - 1);
+    const total = widths.reduce((a, b) => a + b, 0) + gap * (widths.length - 1);
     let x = -total / 2;
-    const centres = widths.map((w) => { const c = x + w / 2; x += w + PLATE_GAP_MM; return c; });
+    const centres = widths.map((w) => { const c = x + w / 2; x += w + gap; return c; });
     this.figureFrame.position.set(centres[0] - (box.min.x + box.max.x) / 2, -(box.min.y + box.max.y) / 2, -box.min.z);
     this.figureFrame.updateMatrixWorld(true);
     pieces.forEach((g, i) => { g.position.x = centres[i + 1]; g.updateMatrixWorld(true); });

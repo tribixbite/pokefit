@@ -527,3 +527,20 @@ def test_the_joined_cyndaquil_matches_its_calibration() -> None:
     while not pose_search_step(s, sid)["finished"]:
         pass
     assert time.perf_counter() - t0 < 6.0
+
+
+def test_a_plate_printed_by_object_stacks_the_pieces_layers_and_primes_on_pillars() -> None:
+    """By object (seqprint.py) the fixed piece's layers follow the turned one's instead of joining them, and the
+    tower's time becomes the pillars' (no tower)."""
+    column = striped_column(2)
+    beside = striped_column(2)
+    together = model([column], fixed=[beside]).estimate((0.0, 0.0, 0.0))
+    apart = model([column], fixed=[beside], sequential=True).estimate((0.0, 0.0, 0.0))
+    assert apart.layers == 2 * together.layers               # 30 mm each, one after the other
+    assert together.tower_layers > 0
+    # Both pieces mix colours on every layer: the pillars (3 cells of CELL² mm each) print up to their tops.
+    cell = pp.PILLAR_CELL ** 2 * 0.2 * 3
+    assert apart.tower_s == pytest.approx(2 * together.layers * cell * pp.VOLUME_S_PER_MM3, rel=0.05)
+    # Without fixed pieces "sequential" means nothing.
+    assert model([column], sequential=True).estimate((0.0, 0.0, 0.0)).tower_s == model([column]).estimate(
+        (0.0, 0.0, 0.0)).tower_s

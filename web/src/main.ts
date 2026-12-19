@@ -429,7 +429,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
   busy(true, `Loading ${name}…`);
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
-    object_id: null, join: null, join_apart: false, print_piece: ALL_PIECES, print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
+    object_id: null, join: null, join_apart: false, print_piece: ALL_PIECES, one_plate: "by object", print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
     texture_details: 0, limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
     fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
@@ -944,6 +944,16 @@ function renderObjects(rep: Report): void {
         textContent: `Only ${i + 1} of ${pieces.length}: ${name} (${i === 0 ? "has the socket" : "stands on its peg"})` })));
   const chosen = rep.params.print_piece ?? ALL_PIECES;
   ps.value = String(chosen < 0 ? ALL_PIECES : Math.min(chosen, Math.max(pieces.length - 1, 0)));
+  // A plate of pieces: one after another (by object, pillar-primed) or together by layer round the tower.
+  const onePlate = pieces.length >= 2 && chosen < 0;
+  $("plateRow").hidden = !onePlate;
+  $<HTMLSelectElement>("plateSelect").value = rep.params.one_plate ?? "by object";
+  const fallback = onePlate && (rep.params.one_plate ?? "by object") === "by object" && !o.plate_by_object;
+  $("plateNote").hidden = !fallback;
+  $("plateNote").textContent = fallback
+    ? "Here the plate prints layer by layer round the prime tower: one piece after another needs pokefit's own slice " +
+      "(the local app with Bambu Studio), which puts each tool change on the piece's pillar first."
+    : "";
   $("joinText").textContent = joins.length
     ? `Join ${joins.map((j) => j.name).join(", ")} (peg into its ${j0Size(joins[0].size)} socket): one piece to print`
     : "";
@@ -2057,6 +2067,13 @@ function bind(): void {
     pose.reset();
     $("sliceOut").replaceChildren();          // a slice of the other piece
     $("exportOut").replaceChildren();
+    void runAnalyse();
+  });
+  /** A plate of pieces: one after another (by object) or together by layer. The pose model and slice follow. */
+  $<HTMLSelectElement>("plateSelect").addEventListener("change", (e) => {
+    state.params.one_plate = (e.target as HTMLSelectElement).value as "by object" | "by layer";
+    pose.reset();
+    $("sliceOut").replaceChildren();          // sliced the other way
     void runAnalyse();
   });
   /** Join the file's pieces into the figure, or leave them apart: another shape, so paint and pockets start over. */
