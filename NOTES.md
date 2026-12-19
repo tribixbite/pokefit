@@ -475,8 +475,12 @@ exist only on the original Windows machine (ask the user for the files).
      164 min / 40.4 g (131 min without pillars; by layer with the tower 297), 158 changes: 157 extrude on a pillar
      first after the re-order, 1 (onto the next piece's first layer) has a 126 mm firmware flush; filament order per
      layer identical to the pillar-less slice. Evidence: session scratchpad `real3/` (`seq_real.py`, `seq_verify.py`).
-     NEXT: the user's test print (spools: blue matched to A3 purple by guess, black = C2 PETG at 255 as on the body
-     print that worked; ask). While it prints: the splice route (two by-layer tower slices joined into one job,
+     PRINTING (started 2026-12-19, user's OK): `printed/cyndaquil/byobject1/Cyndaquil_byobject_pillars.gcode.3mf`,
+     body tipped 50° with supports, Bambu 158 min / 34.0 g; test colours by the user ("just use different colors"):
+     red D1, blue -> A3 purple, eye black -> D2 magenta, body -> B4 white, flame yellow C4, all PLA 220 °C, pinned
+     nozzles L R L L R so each nozzle draws from one inlet (0 reloads; as loaded it was 74). 140/141 changes on a
+     pillar + 1 flushed, extrusion identical to Bambu's, 62.4 mm apart. ASK THE USER how it came out (pillars
+     standing? walls after changes? supports?). While it prints: the splice route (two by-layer tower slices joined into one job,
      ~172 min) as the alternative the user asked for. Open: CELL 10 mm (~20 mm³ a layer, Bambu's tower primes
      45 mm³) is untested in print; the bed view orders pieces as the plate, not as `_sequence_order` when the rod
      forces the tallest last; the site (beambam slice) prints the plate by layer (`plate_by_object` false there).
