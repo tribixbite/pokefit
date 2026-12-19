@@ -490,12 +490,12 @@ exist only on the original Windows machine (ask the user for the files).
        changes on a pillar + 1 flushed; same filament order.
      - Peg: 0.12 mm a side (never tried before) -> `peg_clearance` 0.15 + 0.15 x sin(socket tilt); auto pose counts
        as on its side (0.30). Estimates: ASK THE USER how the next fit goes.
-     - NEXT PRINT, READY (2026-12-19): user loaded a new blue in B3 (#A4DBE8 PLA, inlet 1). File
+     - PRINTING (started 2026-12-19, user's OK "Print"): user loaded a new blue in B3 (#A4DBE8 PLA, inlet 1). File
        `printed/cyndaquil/byobject2_upright.gcode.3mf` (scratchpad `real11/`): upright, tree(auto) supports, orange
        A4 / blue B3 / eyes C2 PETG / cream C3 / yellow B1, nozzles L R L L R = one inlet per nozzle, 0 reloads;
        Bambu 166 min / 40.2 g (pieces apart 131 + 35); 156/157 on a pillar + 1 flushed; M104 220 / PETG 255,
        self_index 1..5; beambam plan ok (2 generic-profile warnings), send slots [3,6,9,10,4]; plate clear on camera.
-       WAITING for the user's OK to start. (Before the new blue: 95 reloads as loaded, or 291 min on one nozzle.)
+       ASK THE USER: colours clean? detail vs print 3? peg fit (0.15-0.30 mm narrowing)? pillars? (Before the new blue: 95 reloads as loaded, or 291 min on one nozzle.)
      - Detail: the earlier body printed upright (before the pose feature); this one 49.8° tipped (layers across the
        face, supported side) by the auto pose, which weighs time only. Open: offer upright / a quality weight.
    - BUILT, NOT PRINTED: spliced plates (`splice.py`, `Params.one_plate` "spliced", the user's other route): each
