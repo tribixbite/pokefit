@@ -501,11 +501,19 @@ exist only on the original Windows machine (ask the user for the files).
        pipeline's vertex moves: the Cyndaquil's peg sat 0.79 mm off, so one wall never moved (0.12 a side printed
        about 8.42 x 8.50 of 8.54 x 8.50; 0.28 printed 8.25 x 8.49). Fixed: `_refit_peg` re-measures the peg on the
        parts; constants now 0.10 + 0.12 x sin(tilt) = 0.20 for this socket (8.12 mm; user: "very slightly smaller").
-     - PRINTING (started 2026-12-20, user: "print just the tail flame with a very slightly smaller peg"):
-       `printed/cyndaquil/flame2_peg020.gcode.3mf` (scratchpad `flame2/`), the flame alone by layer with the tower
-       (the print-5 setup that worked), pink A1 left / yellow B1 right (different inlets), 32 min 5.7 g, 27 changes
-       all on the tower, PLA 220 only; peg outer-wall centreline 7.69 x 7.72 (was 7.87 x 8.07).
-       ASK THE USER: does the flame print whole? does the peg fit the upright body from `byobject3`?
+     - Printed 2026-12-20: `printed/cyndaquil/flame2_peg020.gcode.3mf` (scratchpad `flame2/`), the flame alone,
+       peg about 8.12 mm. User: still does not go into the `byobject3` body. CAUSE (user's photo + scratchpad
+       `settings_diff.py`): print 3's body was made with bend 0, flat_depth 0, flat_fill 0, strengthen 3
+       (scratchpad `apart_try.py`), but `byobject3` was sliced by a script (`seq_real.py`) with the ENGINE DEFAULTS:
+       bend auto, base pressed 1.2, flat base filled 2.5. Body height 22.49 -> 21.56 mm, a "flat base" plate (17.6
+       mm across) sticking out behind the feet (the user's arrow), and the socket squeezed 8.544 x 8.506 -> 8.537 x
+       8.283. Not localStorage: the engine reported it (check "Shaped for the ball", info) and the script ignored it.
+       The UI lists these under Figure -> "Changes to your model" with Undo (changes.ts), defaults included.
+       NEXT (ask the user first): does the 8.12 peg fit print 3's body? Re-print the body with print 3's settings
+       (`bend=0, flat_depth=0, flat_fill=0`; strengthen 3 as print 3 or 0).
+       TODO (engine): the press deforms a joint's socket non-rigidly; with `join_apart` the conform step should
+       keep sockets/pegs rigid, or the check should warn (today: info, no mention of the joint).
+       OPEN, user: is the press/fill/bend default itself "silent"? Option: off by default, offered as a fix.
      - TODO: `Params.filament_map` values are positions in the printer's spool LIST (`Session.ams`), not tray
        numbers: an empty tray (A4 ran out) shifts every later choice by one (caught in this print's check: white
        and PETG cream came out where blue and black were meant). Make it tray numbers (UI + engine) or re-check.
