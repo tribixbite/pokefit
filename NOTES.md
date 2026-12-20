@@ -521,10 +521,11 @@ exist only on the original Windows machine (ask the user for the files).
        B3 (the user swapped it with the blue, now A4: on A4 it shared an inlet with black/cream, 100 reloads), black
        PETG C2, cream C3, slots [0,6,9,10,4]. User: the 8.12 peg does not go in, "corners are a bit rounded".
        New `Params.peg_extra` (mm a side on top of `peg_clearance`) and `peg_round` (corner radius; `_round_peg`
-       cuts the corners with a boolean, since a peg's walls can be single triangles). PRINTING since ~17:00 (user
-       said "print it"; plate checked): `printed/cyndaquil/flame3_round.gcode.3mf` = the same JSON with
-       print_piece 1 (strengthen 0 as flame2), peg_extra 0.05, peg_round 1.0: peg 8.02 x 8.00, corners 0.35 mm
-       in (scratchpad `peg_round_check.py`), pink A1 / yellow B1, 31 min. Next: does it fit? If so, consider
+       cuts the corners with a boolean, since a peg's walls can be single triangles). Flame with pink A1 stopped at
+       0 % (user: "use red not pink"). PRINTING: `printed/cyndaquil/flame4_red.gcode.3mf` = the same JSON with
+       print_piece 1 (strengthen 0 as flame2), peg_extra 0.05, peg_round 1.0, filament_map {"1":13,"5":12,...}:
+       red D1 + yellow C4 (the user's choice: B1's yellow shares D1's inlet, 26 reloads), slots [12,6,9,10,11],
+       peg 8.02 x 8.00, corners 0.35 mm in (scratchpad `peg_round_check.py`), 31 min. Next: does it fit? If so, consider
        rounding by default (`JOIN_PEG_ROUND`) and the UI control; neither is done.
        Note: `_stand_on_peg`'s narrowing is a vertex move weighted by height: a peg whose walls have no vertices
        between end and shoulder comes out tapered, not narrowed (seen on a test box; the Cyndaquil's peg is dense).
