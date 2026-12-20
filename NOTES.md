@@ -495,7 +495,13 @@ exist only on the original Windows machine (ask the user for the files).
        A4 / blue B3 / eyes C2 PETG / cream C3 / yellow B1, nozzles L R L L R = one inlet per nozzle, 0 reloads;
        Bambu 166 min / 40.2 g (pieces apart 131 + 35); 156/157 on a pillar + 1 flushed; M104 220 / PETG 255,
        self_index 1..5; beambam plan ok (2 generic-profile warnings), send slots [3,6,9,10,4]; plate clear on camera.
-       ASK THE USER: colours clean? detail vs print 3? peg fit (0.15-0.30 mm narrowing)? pillars? (Before the new blue: 95 reloads as loaded, or 291 min on one nozzle.)
+       ASK THE USER: colours clean? detail vs print 3? peg fit (0.15-0.30 mm narrowing)? pillars?
+       PAUSED at layer 7 (2026-12-20): print_error 0x07008004 (AMS A; orange is A4), the user asked why orange loads
+       every layer. Cause: the body's INSIDE (past the paint depth) prints in the object's own filament, filament 1
+       = the flame's orange (file object extruder 1; `cored` with `core_filament` None keeps it): orange on body
+       layers 3,5,..,13 (internal solid infill + walls inside the wide base), blue on the even ones. Likely also
+       put red inside the white body on the pillar print (bleed). TODO fix: with no `core_filament`, a piece whose
+       own filament is not on its surface prints its inside in its largest surface colour. (Before the new blue: 95 reloads as loaded, or 291 min on one nozzle.)
      - Detail: the earlier body printed upright (before the pose feature); this one 49.8° tipped (layers across the
        face, supported side) by the auto pose, which weighs time only. Open: offer upright / a quality weight.
    - BUILT, NOT PRINTED: spliced plates (`splice.py`, `Params.one_plate` "spliced", the user's other route): each
