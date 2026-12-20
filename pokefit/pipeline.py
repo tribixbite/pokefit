@@ -4234,7 +4234,33 @@ def _print_parts(session: Session, params: Params, final: list[Part]) -> tuple[l
     """The parts a slice prints and the object's filament: the figure cored, plus, with "Print weak parts solid",
     the modifier volumes over its weak parts — the same for the export, the local Slice and the daemon's."""
     mods, _ = reinforced(final, export_settings(session, params)) if params.reinforce else ([], [])
-    return cored(final + mods, session.extruder(params), params.core_filament)
+    ext = session.extruder(params)
+    core = params.core_filament if params.core_filament is not None else hidden_core(final, ext)
+    return cored(final + mods, ext, core)
+
+
+HIDDEN_CORE_SHARE = 0.01     # an inherited filament on under 1 % of the surface counts as not showing
+
+
+def hidden_core(parts: list[Part], default_extruder: int) -> int | None:
+    """The filament to print the inside of `parts` in when none is chosen (`Params.core_filament` None): None
+    (each part's own, as before) unless a filament the parts inherit shows on under `HIDDEN_CORE_SHARE` of their
+    surface; then the filament covering most of it. Bambu prints a part's own filament past the paint depth, so an
+    inherited filament that is all painted over still printed inside, a colour change on every layer it fills: a
+    Cyndaquil's body printed apart inherited the file's object filament 1, its flame's red/orange, and loaded it on
+    every wide layer of its base (and put red under the white body's thin paint; 2026-12-20)."""
+    corners, states = tc.colour_soup(parts, default_extruder)
+    if len(states) == 0:
+        return None
+    e1 = corners[:, 1] - corners[:, 0]
+    e2 = corners[:, 2] - corners[:, 0]
+    area = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+    by = {int(s): float(area[states == s].sum()) for s in np.unique(states)}
+    total = sum(by.values()) or 1.0
+    inherited = {p.extruder or default_extruder for p in parts if p.subtype == "normal_part" and len(p.faces)}
+    if all(by.get(k, 0.0) / total >= HIDDEN_CORE_SHARE for k in inherited):
+        return None
+    return max(by, key=lambda k: by[k])
 
 
 def _slice_settings(session: Session, params: Params, supports: bool) -> dict | None:

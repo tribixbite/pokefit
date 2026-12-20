@@ -170,6 +170,10 @@ seeds for "fill" steps; a fill also takes the slivers of its colour in split tri
   from `filament_colour`; the CLI never recomputes it). A Cyndaquil sliced with its paint colours (body #887929) and
   printed with white and red spools flushed red to white 215 mm³ where Bambu gives 612: pink bands on the white
   (2026-12-19). Slices now carry `flush.matrix` of the colours that print (`Session.print_settings`: the spools').
+- **A painted part prints its INSIDE in its own filament** (past `mmu_segmented_region_max_width`), even when
+  paint hides it everywhere: a Cyndaquil body printed apart inherited the file's object filament 1 (the flame's)
+  and loaded it on every wide base layer. `_print_parts` -> `hidden_core`: with no `core_filament`, a filament the
+  parts inherit that shows on under 1 % of their surface is replaced inside by the largest surface colour.
 - **Bambu prints one filament from both nozzles** ("Auto For Flush", X2D): a sliced file's `Metadata/slice_info.config`
   gives a filament `group_id="0,1"` when it prints from both nozzles in one print (every calibration slice of the
   Cyndaquil and the Charmander had 1-4 such filaments). `toolchange.plan` gives each filament ONE nozzle, so its

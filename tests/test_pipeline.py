@@ -437,3 +437,26 @@ def test_the_colour_change_estimate_keeps_pinned_nozzles(critter: Path, tmp_path
     # A list shorter than the palette: the rest print on the left, as print_overrides writes it for the slice.
     got = analyse(s, Params(steel="US1/4x1", colours=["#E05028", "#161616"], nozzles=[2]))[0].to_dict()["toolchange"]
     assert got["nozzle_of"] == [2, 1]
+
+
+def test_an_inherited_filament_painted_over_everywhere_does_not_print_inside() -> None:
+    """A piece whose own filament shows nowhere on it (a Cyndaquil body printed apart inherited its flame's
+    filament 1) prints its inside in its largest surface colour, not a hidden colour loaded on every layer."""
+    import trimesh
+
+    from pokefit.model3mf import Part
+    from pokefit.paint import encode_tree
+    from pokefit.pipeline import hidden_core
+
+    box = trimesh.creation.box((10, 10, 10))
+    v, f = np.asarray(box.vertices, float), np.asarray(box.faces)
+    z = box.triangles_center[:, 2]
+    # Painted all over: the top in 2 (2 of 12 triangles), the rest in 3; the part inherits the object's 1.
+    paint = {i: f'paint_color="{encode_tree(2 if z[i] > 4.9 else 3)}"' for i in range(len(f))}
+    body = Part("body", 0, v, f, paint)
+    assert hidden_core([body], 1) == 3
+    # The inherited filament shows on the surface: unchanged (each part keeps its own inside).
+    shows = Part("body", 0, v, f, {i: a for i, a in paint.items() if z[i] <= 4.9})
+    assert hidden_core([shows], 1) is None
+    # Nothing painted: the part's own filament is the surface.
+    assert hidden_core([Part("body", 0, v, f, {})], 1) is None

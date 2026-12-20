@@ -490,18 +490,19 @@ exist only on the original Windows machine (ask the user for the files).
        changes on a pillar + 1 flushed; same filament order.
      - Peg: 0.12 mm a side (never tried before) -> `peg_clearance` 0.15 + 0.15 x sin(socket tilt); auto pose counts
        as on its side (0.30). Estimates: ASK THE USER how the next fit goes.
-     - PRINTING (started 2026-12-19, user's OK "Print"): user loaded a new blue in B3 (#A4DBE8 PLA, inlet 1). File
-       `printed/cyndaquil/byobject2_upright.gcode.3mf` (scratchpad `real11/`): upright, tree(auto) supports, orange
-       A4 / blue B3 / eyes C2 PETG / cream C3 / yellow B1, nozzles L R L L R = one inlet per nozzle, 0 reloads;
-       Bambu 166 min / 40.2 g (pieces apart 131 + 35); 156/157 on a pillar + 1 flushed; M104 220 / PETG 255,
-       self_index 1..5; beambam plan ok (2 generic-profile warnings), send slots [3,6,9,10,4]; plate clear on camera.
+     - Upright print 1 (`byobject2_upright`, 2026-12-20) STOPPED by the user at layer 7: the body loaded the
+       flame's orange on its wide base layers (its inside printed in the file's object filament 1) and AMS A paused
+       (0x07008004). Fixed: `pipeline.hidden_core`.
+     - PRINTING (started 2026-12-20, user: "start the fixed print using pink in place of orange"):
+       `printed/cyndaquil/byobject3_upright.gcode.3mf` (scratchpad `real13/`), upright, tree(auto) supports,
+       pink A1 / blue B3 / eyes C2 PETG / cream C3 / yellow B1 (send slots [0,6,9,10,4]), nozzles L R L L R, 0
+       reloads; Bambu 141 min / 33.2 g. Checked (`gcode_triple.py`): body uses only blue/black/cream and its pillar
+       those 3; flame only pink/yellow, pillar 2; pieces never interleave; travel between at Z 22.0 over the 21.6
+       body; M104 220 / PETG 255; 144 changes on a pillar + the flame's first change flushed (155 mm).
        ASK THE USER: colours clean? detail vs print 3? peg fit (0.15-0.30 mm narrowing)? pillars?
-       PAUSED at layer 7 (2026-12-20): print_error 0x07008004 (AMS A; orange is A4), the user asked why orange loads
-       every layer. Cause: the body's INSIDE (past the paint depth) prints in the object's own filament, filament 1
-       = the flame's orange (file object extruder 1; `cored` with `core_filament` None keeps it): orange on body
-       layers 3,5,..,13 (internal solid infill + walls inside the wide base), blue on the even ones. Likely also
-       put red inside the white body on the pillar print (bleed). TODO fix: with no `core_filament`, a piece whose
-       own filament is not on its surface prints its inside in its largest surface colour. (Before the new blue: 95 reloads as loaded, or 291 min on one nozzle.)
+     - TODO: `Params.filament_map` values are positions in the printer's spool LIST (`Session.ams`), not tray
+       numbers: an empty tray (A4 ran out) shifts every later choice by one (caught in this print's check: white
+       and PETG cream came out where blue and black were meant). Make it tray numbers (UI + engine) or re-check.
      - Detail: the earlier body printed upright (before the pose feature); this one 49.8° tipped (layers across the
        face, supported side) by the auto pose, which weighs time only. Open: offer upright / a quality weight.
    - BUILT, NOT PRINTED: spliced plates (`splice.py`, `Params.one_plate` "spliced", the user's other route): each
