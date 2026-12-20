@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from conftest import CLEAN, edge_stats
+from conftest import CLEAN, edge_stats, SHAPED, shaped
 from pokefit.ball import Cavity, load_ball
 from pokefit.conform import FILL_NAME, ConformSpec, base_fill, conform, lift_curve
 from pokefit.model3mf import Part
@@ -108,9 +108,9 @@ def test_off_leaves_the_geometry_alone(tmp_path: Path) -> None:
     off = Params(bend=0, flat_base=0, magnets=0, **seat)
     assert s.conform_spec(off) is None
     plain = s.unit_parts(off)
-    shaped = s.unit_parts(Params(magnets=0, **seat))
+    shaped = s.unit_parts(Params(magnets=0, **seat, **SHAPED))
     assert len(shaped) == 2 and shaped[1].name == FILL_NAME and len(plain) == 1
-    rep, _ = analyse(s, Params(magnets=0, **seat))
+    rep, _ = analyse(s, Params(magnets=0, **seat, **SHAPED))
     assert "conform" in rep.fit and any(c["id"] == "conform" for c in rep.to_dict()["checks"])
     rep_off, _ = analyse(s, off)
     assert rep.fit["max_scale"] > rep_off.fit["max_scale"]
@@ -133,19 +133,19 @@ def test_default_fill_is_raised_when_no_magnet_fits(tmp_path: Path) -> None:
     stl = tmp_path / "legs.stl"
     trimesh.util.concatenate(parts).export(stl)
     s = open_session(stl, work_dir=tmp_path / "w")
-    rep, _ = analyse(s, Params())
+    rep, _ = analyse(s, shaped())
     d = rep.to_dict()
     assert d["fit"]["conform"]["fill_mm"] == 4.0 and len(d["pockets"]) == 2
     assert "with less, no magnet pocket fits" in next(c["message"] for c in d["checks"] if c["id"] == "conform")
-    assert s.pocket_spec(Params()).pad == 4.0          # the pads fill as deep as the raised flat base
+    assert s.pocket_spec(shaped()).pad == 4.0          # the pads fill as deep as the raised flat base
     # a fill the user chose is kept, even when no pocket fits with it
-    rep2, _ = analyse(s, Params(flat_fill=2.4))
+    rep2, _ = analyse(s, shaped(flat_fill=2.4))
     d2 = rep2.to_dict()
     assert d2["fit"]["conform"]["fill_mm"] == 2.4 and not d2["pockets"]
     room = next(c for c in d2["checks"] if c["id"] == "pockets:room")       # the Magnets card's one-click fix
     assert room["value"] == 6.0 and "Fill gaps up to" in room["message"]
     # no magnets asked for: nothing to make room for
-    rep3, _ = analyse(s, Params(magnets=0))
+    rep3, _ = analyse(s, shaped(magnets=0))
     assert rep3.to_dict()["fit"]["conform"]["fill_mm"] == 2.5
 
 
@@ -171,7 +171,7 @@ def test_the_flat_base_cannot_be_painted_and_shows_as_its_own_region(tmp_path: P
     stl = tmp_path / "fig.stl"
     sitting_figure().export(stl)
     s = open_session(stl, work_dir=tmp_path / "w")
-    p = Params(magnets=0)
+    p = shaped(magnets=0)
     parts = s.unit_parts(p)
     assert parts[-1].name == FILL_NAME
     fb = parts[-1]
@@ -215,15 +215,15 @@ def test_a_fill_circle_fills_only_inside_it_wherever_it_is_placed(tmp_path: Path
 
 def test_a_height_asked_for_is_printed_unless_it_does_not_fit(tmp_path: Path) -> None:
     s = open_session(_four_legs(tmp_path), work_dir=tmp_path / "w")
-    largest = analyse(s, Params())[0].to_dict()["fit"]["height_mm"]
-    rep = analyse(s, Params(figure_height=round(largest * 0.8, 1)))[0].to_dict()
+    largest = analyse(s, shaped())[0].to_dict()["fit"]["height_mm"]
+    rep = analyse(s, shaped(figure_height=round(largest * 0.8, 1)))[0].to_dict()
     assert rep["fit"]["height_mm"] == pytest.approx(round(largest * 0.8, 1), abs=0.01)
     assert not any(c["id"] == "size:height" for c in rep["checks"])
-    big = analyse(s, Params(figure_height=largest * 3))[0].to_dict()
+    big = analyse(s, shaped(figure_height=largest * 3))[0].to_dict()
     assert big["fit"]["height_mm"] == pytest.approx(largest, abs=0.01) and big["status"] != "fail"
     assert any(c["id"] == "size:height" for c in big["checks"])
     with pytest.raises(ValueError, match="figure_height"):
-        Params(figure_height=0)
+        shaped(figure_height=0)
 
 
 def test_magnets_on_the_steel_get_pads_so_they_are_walled_from_the_steel_up(tmp_path: Path) -> None:

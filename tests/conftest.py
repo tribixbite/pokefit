@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import zipfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 import trimesh
+
+if TYPE_CHECKING:
+    from pokefit.pipeline import Params
 
 REAL_DRAGON = Path.home() / "Downloads" / "dragonwithegg+eyes+multicolor.3mf"
 REAL_ZELDA = Path.home() / "Downloads" / "Zelda+Pot_stls.zip"
@@ -63,3 +67,13 @@ def edge_stats(v: np.ndarray, f: np.ndarray) -> dict[str, dict[str, int]]:
         out[name] = {"open": int((cnt == 1).sum()), "over": int((cnt > 2).sum()),
                      "same": int(((cnt == 2) & (fwd != 1)).sum())}
     return out
+
+# The conform step's settings as they were the defaults until 2026-12-20 (bend auto, press 1.2, fill 2.5; now all off
+# by default): tests of the shaping ask for them explicitly.
+SHAPED: dict[str, object] = {"bend": None, "flat_depth": 1.2, "flat_fill": 2.5}
+
+
+def shaped(**kw: object) -> Params:
+    """`Params` with the conform step on as it was by default until 2026-12-20 (`SHAPED`), plus `kw`."""
+    from pokefit.pipeline import Params as P
+    return P(**{**SHAPED, **kw})  # type: ignore[arg-type]

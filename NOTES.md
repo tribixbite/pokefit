@@ -509,11 +509,19 @@ exist only on the original Windows machine (ask the user for the files).
        mm across) sticking out behind the feet (the user's arrow), and the socket squeezed 8.544 x 8.506 -> 8.537 x
        8.283. Not localStorage: the engine reported it (check "Shaped for the ball", info) and the script ignored it.
        The UI lists these under Figure -> "Changes to your model" with Undo (changes.ts), defaults included.
-       NEXT (ask the user first): does the 8.12 peg fit print 3's body? Re-print the body with print 3's settings
-       (`bend=0, flat_depth=0, flat_fill=0`; strengthen 3 as print 3 or 0).
+       User 2026-12-20 ("yes to all"): the 8.12 peg fits print 3's body; re-slice the body with print 3's settings;
+       bend / press / fill OFF by default (done: `Params`, CLI, web defaults; UI "Press and fill the base" offer in
+       `conformInfo`; `_more_room` offers a 2.5 mm fill when magnets lack room). Tests of the shaping use
+       `conftest.shaped()` / `SHAPED` (the old defaults; the joined-Cyndaquil pose calibration was made with them).
+       The new defaults exposed a browser-only crash: strengthen's `_tidy` caught only RuntimeError, but the WASM
+       manifold throws a JsException for a rejected mesh; `shell.to_manifold` now raises RuntimeError for both.
+       READY, NOT STARTED (needs the user's OK + plate camera check): `printed/cyndaquil/body4_unpressed.gcode.3mf`
+       (scratchpad `body4/`, `seq_real.py ... '{"print_piece": 0, "bend": 0, "flat_depth": 0, "flat_fill": 0,
+       "strengthen": 3, filament_map {"1":1,"2":6,"3":9,"4":10,"5":4}, print_turn [0,0,0], nozzles [1,2,1,1,2]}'`):
+       body alone upright, 22.49 mm, tree(auto) supports, Bambu 124 min / 30.2 g, blue B3 / black PETG C2 (255) /
+       cream C3, PLA 220, tower on, 0 unprimed. Send with slots [0,6,9,10,4].
        TODO (engine): the press deforms a joint's socket non-rigidly; with `join_apart` the conform step should
        keep sockets/pegs rigid, or the check should warn (today: info, no mention of the joint).
-       OPEN, user: is the press/fill/bend default itself "silent"? Option: off by default, offered as a fix.
      - TODO: `Params.filament_map` values are positions in the printer's spool LIST (`Session.ams`), not tray
        numbers: an empty tray (A4 ran out) shifts every later choice by one (caught in this print's check: white
        and PETG cream came out where blue and black were meant). Make it tray numbers (UI + engine) or re-check.

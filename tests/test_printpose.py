@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from conftest import BALL_3MF, write_inline_3mf
+from conftest import BALL_3MF, shaped, write_inline_3mf
 from pokefit import printpose as pp
 from pokefit import toolchange as tc
 from pokefit.model3mf import PRINT_TURN, Part, read_project, world_parts, write_project
@@ -514,7 +514,7 @@ def test_the_joined_cyndaquil_matches_its_calibration() -> None:
     pose and the search time."""
     import time
     s = open_session(CYNDAQUIL)
-    params = Params(magnets=2)
+    params = shaped(magnets=2)
     analyse(s, params)
     table = {(0, 0): 186, (60, 0): 80, (90, 0): 112, (0, 90): 170, (-124, 0): 84}
     for (rx, ry), changes in table.items():

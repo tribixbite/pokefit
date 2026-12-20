@@ -7,8 +7,8 @@ const DEFAULTS = {
   ball_scale: 0.6, ball_diameter: null, steel: "D20", floor_diameter: null, clearance: 1, figure_scale: null, figure_height: null,
   rotate_x: 0, rotate_y: 0, rotate_z: 0, magnets: 2, pockets: null, pocket_diameter: 4.18, pocket_depth: 2.2,
   pocket_wall: 0.8, pocket_ceiling: 0.6, pocket_grip: 1.2, pocket_max_seat: 2, pocket_seat: "steel",
-  object_id: null, slot: null, settings_source: "reference", process: null, bend: null, flat_base: null,
-  flat_depth: 1.2, flat_fill: 2.5, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null, filament_map: null, colours: null,
+  object_id: null, slot: null, settings_source: "reference", process: null, bend: 0, flat_base: null,
+  flat_depth: 0, flat_fill: 0, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null, filament_map: null, colours: null,
   paint: null, texture_colours: null, texture_details: 0, strengthen: 0, simplify: null, despeckle: 0.5, simplify_auto: true, flexi_gap: 0.3, flexi_wall: 1.0,
 } as Params;
 

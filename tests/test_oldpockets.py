@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
-from conftest import CLEAN, edge_stats
+from conftest import CLEAN, edge_stats, shaped
 from pokefit.magnets import Pocket, PocketSpec, cut_pockets
 from pokefit.model3mf import Part, read_project
 from pokefit.oldpockets import find_pockets, strip_pockets
@@ -57,8 +57,8 @@ def test_an_export_reopens_with_its_pockets_and_reads_as_written_for_tools(tmp_p
     stl = tmp_path / "legs.stl"
     trimesh.util.concatenate(parts).export(stl)
     s = open_session(stl, work_dir=tmp_path / "w")
-    out = export(s, Params(magnets=2), tmp_path / "out")
-    placed = analyse(s, Params(magnets=2))[0].pockets
+    out = export(s, shaped(magnets=2), tmp_path / "out")
+    placed = analyse(s, shaped(magnets=2))[0].pockets
     assert len(placed) == 2
     again = read_project(out["figure_3mf"]).default_object()
     assert all(p.name != "flat base" for p in again.parts) and again.old_bases >= 1
@@ -79,14 +79,14 @@ def test_an_export_records_its_base_settings_and_reopens_with_them(tmp_path: Pat
     stl = tmp_path / "legs.stl"
     trimesh.util.concatenate(legs).export(stl)
     s = open_session(stl, work_dir=tmp_path / "w")
-    out = export(s, Params(magnets=1, flat_base=0, flat_fill=0), tmp_path / "out")
+    out = export(s, shaped(magnets=1, flat_base=0, flat_fill=0), tmp_path / "out")
     want = {"flat_base": 0, "flat_depth": 1.2, "flat_fill": 0, "fill_area": "steel"}
     assert read_project(out["figure_3mf"]).pokefit == {"version": 1, "params": want}
     again = open_session(Path(out["figure_3mf"]), work_dir=tmp_path / "w2")
-    rep, _ = analyse(again, Params(magnets=1), printing=False)
+    rep, _ = analyse(again, shaped(magnets=1), printing=False)
     assert rep.to_dict()["object"]["made_with"] == want
     # Exported again from the reopened file, the record is the new export's, not a copy of the old one.
-    out2 = export(again, Params(magnets=1, flat_fill=3.0), tmp_path / "out2")
+    out2 = export(again, shaped(magnets=1, flat_fill=3.0), tmp_path / "out2")
     assert read_project(out2["figure_3mf"]).pokefit["params"]["flat_fill"] == 3.0
     assert read_project(stl).pokefit is None
 
@@ -100,12 +100,12 @@ def test_a_reopened_export_is_analysed_once_with_its_base_and_its_magnets(tmp_pa
     stl = tmp_path / "legs.stl"
     trimesh.util.concatenate(legs).export(stl)
     s = open_session(stl, work_dir=tmp_path / "w")
-    assert reopened(s, Params()) == Params()                    # not an export: unchanged
-    first = Params(magnets=2, flat_depth=1.0)
+    assert reopened(s, shaped()) == shaped()                    # not an export: unchanged
+    first = shaped(magnets=2, flat_depth=1.0)
     placed = analyse(s, first)[0].pockets
     out = export(s, first, tmp_path / "out")
     again = open_session(Path(out["figure_3mf"]), work_dir=tmp_path / "w2")
-    p = reopened(again, Params(magnets=3))
+    p = reopened(again, shaped(magnets=3))
     assert len(placed) == 2 and (p.flat_depth, p.magnets) == (1.0, 2) and p.pockets is not None
     gap = float(np.hypot(placed[0]["x"] - placed[1]["x"], placed[0]["y"] - placed[1]["y"]))
     # Where they were on the figure: the export is at its print size (scale 1), and the reopened figure fits a little

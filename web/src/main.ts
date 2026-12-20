@@ -50,7 +50,7 @@ let defaults: Params = {
   rotate_x: 0, rotate_y: 0, rotate_z: 0, magnets: 2,
   pockets: null, pocket_diameter: 4.18, pocket_depth: 2.2, pocket_wall: 0.8, pocket_ceiling: 0.6,
   pocket_grip: 1.2, pocket_max_seat: 2.0, pocket_seat: "steel", object_id: null, slot: null, settings_source: "reference",
-  process: null, bend: null, flat_base: null, flat_depth: 1.2, flat_fill: 2.5, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null,
+  process: null, bend: 0, flat_base: null, flat_depth: 0, flat_fill: 0, fill_circle: null, fill_area: "steel", fill_shape: null, paint_depth: null, core_filament: null,
   filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null, texture_details: 0, strengthen: 0,
   simplify: null, despeckle: 0.5, strengthen_at: null, reinforce: true, flexi_gap: 0.3, flexi_wall: 1.0,
   supports: "auto", layer_height: null, wall_loops: 3, infill: 15, brim: "no_brim", bed_type: null, nozzles: null,
@@ -836,9 +836,22 @@ function show(rep: Report): void {
   $("tcInfo").hidden = !tcText;
   pose.refresh(tcv?.pose);
   // What the conform step did (bend / flat base), or why it left the figure alone.
+  // Off (the default since 2026-12-20: nothing reshapes the model unasked): say so and offer it in one click.
   const shaped = rep.checks.find((c) => c.id === "conform")?.message ?? f.conform?.note ?? "";
-  $("conformInfo").textContent = shaped;
-  $("conformInfo").hidden = !shaped;
+  const info = $("conformInfo");
+  if (shaped) info.textContent = shaped;
+  else {
+    const offer = h("button", { cls: "btn small", textContent: "Press and fill the base",
+      title: "Press low bumps flat by up to 1.2 mm and fill gaps up to 2.5 mm over the steel disc with a solid flat base " +
+        "(it changes the model: listed under Changes to your model, with Undo)" });
+    offer.addEventListener("click", () => {
+      Object.assign(state.params, { flat_depth: 1.2, flat_fill: 2.5, pockets: null });
+      syncControls();
+      void runAnalyse();
+    });
+    info.replaceChildren("The base is left as the model has it (no bend, press or flat base). ", offer);
+  }
+  info.hidden = false;
   // What Simplify did: triangles before / after, and how far the surface moved at this size.
   const simp = rep.object.simplified;
   const scale = f.scale || f.max_scale;

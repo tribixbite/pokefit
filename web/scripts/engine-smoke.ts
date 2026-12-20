@@ -233,9 +233,10 @@ legs = [trimesh.creation.box((12.0, 4.0, 4.0)).subdivide().subdivide().subdivide
 for leg, side in zip(legs, (-1, 1)): leg.apply_translation([side * 10.0, 0, 2.0])
 trimesh.util.concatenate([body, *legs]).export("/tmp/sitting.stl")
 `);
-// On an M6 washer's own seat (a narrow floor), where bending pays; the floor chosen for it by default is wider.
+// On an M6 washer's own seat (a narrow floor), where bending pays; the floor chosen for it by default is wider. Shaping
+// is off by default (2026-12-20): asked for here as the "Press and fill the base" offer and Bend Auto set it.
 const sitting = JSON.parse(api.load("sitting.stl", pyodide.FS.readFile("/tmp/sitting.stl"),
-  JSON.stringify({ steel: "M6", floor_diameter: 0 })));
+  JSON.stringify({ steel: "M6", floor_diameter: 0, bend: null, flat_depth: 1.2, flat_fill: 2.5 })));
 const shaped = sitting.report.checks.find((c: { id: string }) => c.id === "conform");
 console.log(`[${secs()} s] conform: ${shaped?.message ?? "none"} parts ${sitting.report.object.parts.length}`);
 const wide = JSON.parse(api.run_analyse(sitting.session, JSON.stringify({ ...sitting.report.params, steel: "D20",

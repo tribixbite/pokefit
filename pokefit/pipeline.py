@@ -212,10 +212,13 @@ class Params:
     # sphere (None = automatic, 0 = off, else strength 0..1) and make the base flat over a disc of
     # `flat_base` mm (None = the steel's diameter, 0 = off): press it by at most `flat_depth` mm,
     # then fill gaps up to `flat_fill` mm under the figure with a solid "flat base" part.
-    bend: float | None = None
+    # All OFF by default (2026-12-20, the user: "anything that modifies the model should not do so silently"; a
+    # Cyndaquil body sliced with them on came out 0.9 mm lower with its flame socket pinched): the report offers them
+    # (`_more_room`, "Shape the base" in the UI) at DEFAULT_MAX_DEPTH / DEFAULT_FILL.
+    bend: float | None = 0.0
     flat_base: float | None = None
-    flat_depth: float = DEFAULT_MAX_DEPTH
-    flat_fill: float = DEFAULT_FILL
+    flat_depth: float = 0.0
+    flat_fill: float = 0.0
     # The flat base's fill over a circle the user places instead of round the steel: {x, y, d} in the figure
     # frame at scale 1 (file mm, like the figure itself, so it stays put under the figure at any size). Inside
     # it every gap under the figure up to `flat_fill` is filled, connected or not (None = automatic).
@@ -1659,8 +1662,16 @@ def _more_room(session: Session, params: Params) -> list[Check]:
     """When fewer pockets fit than asked: the settings that can make room under the figure (none on the raised seat,
     which uses the figure's own underside, or when the fill is already the deepest offered)."""
     cspec = session.conform_spec(params)
-    if (params.pocket_seat != "steel" or cspec is None or cspec.fill >= AUTO_FILLS[-1]
-            or not (cspec.flat_diameter > 0 or cspec.fill_all)):          # no flat base: the fill does nothing
+    if params.pocket_seat != "steel":
+        return []
+    if cspec is None or cspec.fill <= 0:            # no flat base yet (the default): offer one at the default fill,
+        flat = get_steel(params.steel).od if params.flat_base is None else float(params.flat_base)   # which
+        if flat <= 0 and params.fill_area == "steel":                     # `_auto_fill` deepens if magnets need it
+            return []
+        return [Check("pockets:room", "More magnets", "info",
+                      f"More may fit with a flat base under the figure: \"Fill gaps up to\" {DEFAULT_FILL:g} mm "
+                      f"(off now; it adds a solid part under the belly).", DEFAULT_FILL)]
+    if cspec.fill >= AUTO_FILLS[-1] or not (cspec.flat_diameter > 0 or cspec.fill_all):   # no flat base: no use
         return []
     return [Check("pockets:room", "More magnets", "info",
                   f"More may fit with a deeper flat base: \"Fill gaps up to\" {AUTO_FILLS[-1]:g} mm (now "

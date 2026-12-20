@@ -185,13 +185,13 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--details", type=int, default=0, choices=[0, 1, 2, 3],
                    help="GLB/glTF: keep up to N small, high-contrast features (eyes, a mouth) as their own "
                         "filaments on top of --colours, instead of merging them into a big colour")
-    f.add_argument("--bend", default="auto", help="bend legs/tail lying out past the steel up along the sphere: "
-                                                  "auto (default), off, or a strength 0..1")
+    f.add_argument("--bend", default="off", help="bend legs/tail lying out past the steel up along the sphere: "
+                                                  "auto, off (default), or a strength 0..1")
     f.add_argument("--floor", default="auto", help="flat floor printed into the bottom shell, mm (auto = the one "
                    "that fits this figure largest; 0 = the steel's own seat)")
     f.add_argument("--flat-base", type=float, help="diameter of the flat base, mm (default: the steel's; 0 = off)")
-    f.add_argument("--press", type=float, default=1.2, help="press the base flat by up to this, mm (0 = off)")
-    f.add_argument("--fill", type=float, default=2.5, help="fill gaps up to this under the base, mm (0 = off)")
+    f.add_argument("--press", type=float, default=0.0, help="press the base flat by up to this, mm (0 = off, the default; 1.2 suggested)")
+    f.add_argument("--fill", type=float, default=0.0, help="fill gaps up to this under the base, mm (0 = off, the default; 2.5 suggested)")
     f.add_argument("--paint-depth", type=float, metavar="MM",
                    help="how far paint reaches into the figure (0 = unlimited; default: the project's setting)")
     f.add_argument("--core", type=int, metavar="N",

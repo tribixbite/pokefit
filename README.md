@@ -14,7 +14,8 @@ pokefit takes a figure (3MF, STL, OBJ or GLB — a GLB's texture or material col
 - picks the **flat floor** printed into the bottom shell for each figure (a wider floor sits higher, where the ball
   is wider: a wide figure fits much larger on a thin disc), or uses the one you type; the shell export matches it;
 - **reshapes a part** you tap (a tail, ear or leg): resize it or bend it at its joint, easing in so it curves;
-- **shapes the figure for the ball**: legs or a tail lying straight out past the floor are bent up along the
+- **shapes the figure for the ball** (optional, off by default: nothing reshapes your model unless you turn it on; the
+  Figure card offers it in one click, and every change is listed with an Undo): legs or a tail lying straight out past the floor are bent up along the
   sphere so it fits larger (automatic for limbs, more for wide, low figures, only when it helps), and the base is
   made flat over the steel disc (20.3 mm, or any diameter): low bumps pressed flat (≤ 1.2 mm), gaps under the body up to
   2.5 mm filled with a solid flat base (round the steel disc, everywhere under the figure, inside a circle you place

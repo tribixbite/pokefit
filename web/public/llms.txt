@@ -39,7 +39,9 @@
   fill height under its walled disc), so the magnet is walled from the steel up; pocket placement counts on
   the pads. Only
   vertices move, so paint and texture colour are kept. Settings: bend Auto/Off/Slight/Medium/Follow the sphere,
-  flat base diameter (default the steel disc's), press depth, fill height, fill where.
+  flat base diameter (default the steel disc's), press depth, fill height, fill where. All OFF by default (bend Off,
+  press 0, fill 0): the model is left as it is until the user turns them on ("Press and fill the base" sets 1.2 /
+  2.5 mm; the Magnets card offers a fill when too few magnets fit).
 - Reshape a part: "Pick a part", tap a tail, ear, leg or arm (found up to the valley where it meets the body, like
   paint's Part mode; a joint-angle slider moves where it ends), then Size (30-300 %), Bend (tip up or down; a part
   pointing up or down tips to the front or back) and Swing (sideways), about the joint. The change eases in over the

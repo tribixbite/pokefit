@@ -47,9 +47,14 @@ def shell_spheres(m: trimesh.Trimesh) -> tuple[Sphere, Sphere]:
 
 
 def to_manifold(m: trimesh.Trimesh) -> mf.Manifold:
-    """trimesh -> manifold3d; raises if manifold3d rejects the mesh."""
-    man = mf.Manifold(mf.Mesh(vert_properties=np.asarray(m.vertices, np.float32),
-                              tri_verts=np.asarray(m.faces, np.uint32)))
+    """trimesh -> manifold3d; raises RuntimeError if manifold3d rejects the mesh. Natively it returns a status; the
+    browser's WASM build (`_manifold_js`) throws a ManifoldError from the constructor instead (a JsException), which
+    callers catching RuntimeError missed: strengthen's `_tidy` fallback crashed in Pyodide only."""
+    try:
+        man = mf.Manifold(mf.Mesh(vert_properties=np.asarray(m.vertices, np.float32),
+                                  tri_verts=np.asarray(m.faces, np.uint32)))
+    except Exception as e:  # noqa: BLE001 - JsException is only importable inside Pyodide
+        raise RuntimeError(f"manifold3d rejected mesh: {e}") from e
     if man.status() != mf.Error.NoError:
         raise RuntimeError(f"manifold3d rejected mesh: {man.status()}")
     return man
