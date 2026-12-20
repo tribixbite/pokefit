@@ -88,10 +88,14 @@ SHAPE_CACHE = 4             # fit / underside / printability results kept per se
 JOIN_AUTO_MAX = 4      # files with at most this many objects join fitting pieces unless told not to (Params.join)
 # mm a side a peg printed apart is narrowed by (print size), for a socket printed with its axis upright, plus
 # JOIN_PEG_TILT x sin(the socket's tilt on the bed): a tilted socket's walls step at every layer and its upper wall
-# overhangs and sags. The first value, 0.12 for any pose, was never tried on a print: the Cyndaquil's flame did not
-# go into its body printed tipped 50° without cutting (2026-12-19). Estimates, to correct from the next fit.
-JOIN_PEG_CLEARANCE = 0.15
-JOIN_PEG_TILT = 0.15
+# overhangs and sags. Until 2026-12-20 the narrowing pivoted about the peg as found on the file, not as moved by the
+# pipeline (`_refit_peg`), so the Cyndaquil's pegs were narrowed far less than set: 0.12 a side gave about
+# 8.42 x 8.50 mm of 8.54 x 8.50 (fitted the body printed upright on its own, 2026-12-18; needed cutting for the body
+# tipped 50°), 0.28 gave 8.25 x 8.49 (too tight in the body printed upright with a pillar, 2026-12-20). These values
+# give that 59°-tilted socket 0.20 (8.1 mm, the user's "very slightly smaller"). Estimates, to correct from the
+# next fit.
+JOIN_PEG_CLEARANCE = 0.10
+JOIN_PEG_TILT = 0.12
 POSE_MODELS_KEPT = 4        # pose models a session keeps (a plate of pieces + each piece alone: `_one_plate_note`)
 ALL_PIECES = -1             # `Params.print_piece`: every piece of a figure printed apart on one plate, one print
 BY_OBJECT = "by object"     # Params.one_plate: each piece in turn, primed on its own pillar (seqprint.py)
@@ -105,6 +109,8 @@ PIECE_GAP = 8.0             # mm between pieces printed apart on one plate
 PLATE_EDGE = 8.0      # mm kept clear at each end of a row of pieces (`_row_positions`), whatever their gap
 JOIN_PEG_TAPER = (0.45, 0.05)   # mm below the peg's shoulder where the narrowing starts to ease off / is gone
 JOIN_PEG_EDGE = 0.05        # mm outside the peg's rectangle still counted as its wall
+PEG_REFIT_REACH = 1.5       # mm past the expected peg's corner still re-measured as the peg (`_refit_peg`)
+PEG_REFIT_TOL = 1.5         # mm a re-measured centre / half side may differ from the expected one
 COLOUR_ONLY = frozenset({"slot", "settings_source", "process", "filament_map", "colours", "paint", "colour_map",
                          "join_apart", "print_piece", "print_turn",
                          "paint_depth", "core_filament", "simplify_auto",
@@ -2594,6 +2600,10 @@ def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: 
     ay = np.array([-ax[1], ax[0]])
     half = np.array(peg.size) * scale / 2
     depth = peg.depth * scale
+    # The peg was found on the file's pieces, but `parts` come after the pipeline's vertex moves (conform, fit):
+    # the Cyndaquil's peg sat 0.79 mm off the mapped centre, so the narrowing pivoted off-centre and missed a whole
+    # wall (8.54 -> 8.25 x 8.49 for 0.33 a side). Re-measure the peg's rectangle on these parts' walls.
+    m, ax, ay, half = _refit_peg([p.transformed(m) for p in parts], m, ax, half, depth)
     keep = (half - clearance) / half                           # scale of the peg across, per axis
     ease, gone = JOIN_PEG_TAPER
     out = []
@@ -2610,6 +2620,34 @@ def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: 
         out.append(q)
     to_plate = _plate_move(out)
     return [p.transformed(to_plate) for p in out], to_plate @ m
+
+
+def _refit_peg(stood: list[Part], m: np.ndarray, ax: np.ndarray, half: np.ndarray, depth: float
+               ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The peg's rectangle measured on `stood` (parts moved by `m`: peg end on z = 0, walls up to `depth`): the
+    vertices of the peg's end and straight walls (up to where its shoulder eases off, within reach of the expected
+    rectangle), their minimum-area rectangle. Returns `m` re-centred on it, its axes (`ax` the side nearest the given one) and
+    half sides; the given frame when too few wall vertices are found."""
+    v = np.vstack([p.vertices for p in stood]) if stood else np.zeros((0, 3))
+    reach = float(np.hypot(*half)) + PEG_REFIT_REACH
+    lo, hi = -JOIN_PEG_EDGE, depth - JOIN_PEG_TAPER[0]
+    wall = v[(v[:, 2] >= lo) & (v[:, 2] <= hi) & (np.linalg.norm(v[:, :2], axis=1) <= reach)][:, :2]
+    if len(wall) < 4 or hi <= lo:
+        return m, ax, np.array([-ax[1], ax[0]]), half
+    from .joinpieces import _min_rect
+    d, (long, short), centre = _min_rect(wall)
+    # Keep the given axis order: x along the side the peg's own axis names (sizes may swap for a near-square peg).
+    if abs(float(d @ ax)) < abs(float(np.array([-d[1], d[0]]) @ ax)):
+        d, sides = np.array([-d[1], d[0]]), np.array([short, long]) / 2
+    else:
+        sides = np.array([long, short]) / 2
+    if float(d @ ax) < 0:
+        d = -d
+    # Measured far from the expected rectangle: something else was caught (keep the given frame).
+    if np.any(np.abs(sides - half) > PEG_REFIT_TOL) or float(np.linalg.norm(centre)) > PEG_REFIT_TOL:
+        return m, ax, np.array([-ax[1], ax[0]]), half
+    shift = trimesh.transformations.translation_matrix([-centre[0], -centre[1], 0.0])
+    return shift @ m, d, np.array([-d[1], d[0]]), sides
 
 
 def _plate_move(parts: list[Part]) -> np.ndarray:

@@ -488,18 +488,24 @@ exist only on the original Windows machine (ask the user for the files).
        (2 walls, 15 %) between, in a grid. Re-slice `real7/` (same spools, pose, supports): Bambu 176 min / 44.6 g
        vs 158 / 34.0 printed; pillars 38 min / 14.6 g (were 31 / 10.7), bigger purges +12 min / +6.6 g; 140/141
        changes on a pillar + 1 flushed; same filament order.
-     - Peg: 0.12 mm a side (never tried before) -> `peg_clearance` 0.15 + 0.15 x sin(socket tilt); auto pose counts
-       as on its side (0.30). Estimates: ASK THE USER how the next fit goes.
      - Upright print 1 (`byobject2_upright`, 2026-12-20) STOPPED by the user at layer 7: the body loaded the
        flame's orange on its wide base layers (its inside printed in the file's object filament 1) and AMS A paused
        (0x07008004). Fixed: `pipeline.hidden_core`.
-     - PRINTING (started 2026-12-20, user: "start the fixed print using pink in place of orange"):
-       `printed/cyndaquil/byobject3_upright.gcode.3mf` (scratchpad `real13/`), upright, tree(auto) supports,
-       pink A1 / blue B3 / eyes C2 PETG / cream C3 / yellow B1 (send slots [0,6,9,10,4]), nozzles L R L L R, 0
-       reloads; Bambu 141 min / 33.2 g. Checked (`gcode_triple.py`): body uses only blue/black/cream and its pillar
-       those 3; flame only pink/yellow, pillar 2; pieces never interleave; travel between at Z 22.0 over the 21.6
-       body; M104 220 / PETG 255; 144 changes on a pillar + the flame's first change flushed (155 mm).
-       ASK THE USER: colours clean? detail vs print 3? peg fit (0.15-0.30 mm narrowing)? pillars?
+     - Upright plate printed 2026-12-20 (`printed/cyndaquil/byobject3_upright.gcode.3mf`, scratchpad `real13/`;
+       pink A1 / blue B3 / eyes C2 PETG / cream C3 / yellow B1, tree(auto), Bambu 141 min). User: detail pretty good,
+       colour bleeding resolved, but "the tail flame was missing about half" and the peg still too big. Not
+       explained yet: the G-code holds the whole flame (same extrusion per layer as the pillar-less slice), and the
+       daemon log (scratchpad `flame_timeline.py`) shows no error, pause or reload over the flame's layers 108-206
+       (pink loaded at layer 144 and stayed). ASK THE USER which half (tips, one side, the pink part) / a photo.
+     - Peg: the narrowing pivoted about the peg as found on the FILE, but the printed parts come after the
+       pipeline's vertex moves: the Cyndaquil's peg sat 0.79 mm off, so one wall never moved (0.12 a side printed
+       about 8.42 x 8.50 of 8.54 x 8.50; 0.28 printed 8.25 x 8.49). Fixed: `_refit_peg` re-measures the peg on the
+       parts; constants now 0.10 + 0.12 x sin(tilt) = 0.20 for this socket (8.12 mm; user: "very slightly smaller").
+     - PRINTING (started 2026-12-20, user: "print just the tail flame with a very slightly smaller peg"):
+       `printed/cyndaquil/flame2_peg020.gcode.3mf` (scratchpad `flame2/`), the flame alone by layer with the tower
+       (the print-5 setup that worked), pink A1 left / yellow B1 right (different inlets), 32 min 5.7 g, 27 changes
+       all on the tower, PLA 220 only; peg outer-wall centreline 7.69 x 7.72 (was 7.87 x 8.07).
+       ASK THE USER: does the flame print whole? does the peg fit the upright body from `byobject3`?
      - TODO: `Params.filament_map` values are positions in the printer's spool LIST (`Session.ams`), not tray
        numbers: an empty tray (A4 ran out) shifts every later choice by one (caught in this print's check: white
        and PETG cream came out where blue and black were meant). Make it tray numbers (UI + engine) or re-check.

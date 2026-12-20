@@ -211,3 +211,20 @@ def test_printed_apart_each_piece_stands_on_its_peg(tmp_path) -> None:
     res = print_project(s, Params(magnets=0, bend=0, flat_base=0, object_id="1"), tmp_path / "print1")
     with zipfile.ZipFile(res["file"]) as z:
         assert z.read("3D/3dmodel.model").decode().count("<item ") == 1
+
+
+def test_a_peg_moved_off_its_found_centre_is_narrowed_evenly() -> None:
+    """The pipeline's vertex moves (conform, fit) can shift a piece's peg from where it was found on the file: the
+    Cyndaquil's sat 0.79 mm off, and narrowing about the found centre missed a whole wall (8.54 mm -> 8.25 x 8.49 for
+    0.33 a side). `_stand_on_peg` re-measures the peg on the parts it is given, so both sides lose 2 x clearance."""
+    from pokefit.pipeline import _stand_on_peg
+    piece = _piece_with_peg()
+    found = next(f for f in features([_part(piece, "found")]) if f.kind == "peg")
+    shifted = piece.copy()
+    shifted.apply_translation([0.8, -0.5, 0.0])                     # the parts as the pipeline left them
+    parts, _ = _stand_on_peg([_part(shifted, "p")], found, np.eye(4), 1.0, 0.3)
+    v = parts[0].vertices
+    peg = v[v[:, 2] < 4.8 - 0.5]                                    # the peg below its eased-off shoulder
+    assert np.allclose(np.ptp(peg[:, :2], axis=0), 5.94 - 0.6, atol=1e-6)
+    top = v[v[:, 2] > 4.8 + 1e-6]
+    assert np.allclose(np.ptp(top[:, :2], axis=0), [12.0, 9.0], atol=1e-6)
