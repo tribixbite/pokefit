@@ -228,3 +228,32 @@ def test_a_peg_moved_off_its_found_centre_is_narrowed_evenly() -> None:
     assert np.allclose(np.ptp(peg[:, :2], axis=0), 5.94 - 0.6, atol=1e-6)
     top = v[v[:, 2] > 4.8 + 1e-6]
     assert np.allclose(np.ptp(top[:, :2], axis=0), [12.0, 9.0], atol=1e-6)
+
+
+def test_a_peg_printed_apart_can_have_its_corners_rounded() -> None:
+    """A printed socket's inside corners come out rounded, and a square peg narrow enough for the walls still jammed
+    on them (the Cyndaquil's flame): `round_mm` cuts the peg's corners to that radius along its length, the walls'
+    middles stay where the narrowing put them and the shoulder above is untouched."""
+    from pokefit.pipeline import _stand_on_peg
+    piece = _piece_with_peg()
+    # Vertices along the peg's walls, as a real figure's mesh has (the narrowing moves vertices).
+    piece = trimesh.Trimesh(*trimesh.remesh.subdivide_to_size(piece.vertices, piece.faces, 0.4))
+    found = next(f for f in features([_part(piece, "found")]) if f.kind == "peg")
+    parts, _ = _stand_on_peg([_part(piece, "p")], found, np.eye(4), 1.0, 0.3, 1.0)
+    mesh = trimesh.Trimesh(parts[0].vertices, parts[0].faces, process=False)
+    assert mesh.is_watertight and mesh.volume > 0
+    half = (5.94 - 0.6) / 2
+    # A section through the peg: a rounded square, its sides still 2 x half across.
+    sec = mesh.section(plane_origin=[0, 0, 2.0], plane_normal=[0, 0, 1]).to_2D()[0]
+    poly = sec.polygons_full[0]
+    lo, hi = np.array(poly.bounds[:2]), np.array(poly.bounds[2:])
+    assert np.allclose(hi - lo, 2 * half, atol=1e-3)
+    c = (lo + hi) / 2
+    # The corner is cut back to the arc: its farthest point from the centre is r (sqrt2 - 1) inside the square's.
+    far = float(np.max(np.linalg.norm(np.asarray(poly.exterior.coords) - c, axis=1)))
+    assert far == pytest.approx(np.hypot(half - 1.0, half - 1.0) + 1.0, abs=0.01)
+    assert poly.area == pytest.approx((2 * half) ** 2 - (4 - np.pi) * 1.0, abs=0.02)
+    # The block above the shoulder is as it was.
+    v = mesh.vertices
+    top = v[v[:, 2] > 4.8 + 1e-6]
+    assert np.allclose(np.ptp(top[:, :2], axis=0), [12.0, 9.0], atol=1e-6)

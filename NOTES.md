@@ -515,12 +515,19 @@ exist only on the original Windows machine (ask the user for the files).
        `conftest.shaped()` / `SHAPED` (the old defaults; the joined-Cyndaquil pose calibration was made with them).
        The new defaults exposed a browser-only crash: strengthen's `_tidy` caught only RuntimeError, but the WASM
        manifold throws a JsException for a rejected mesh; `shell.to_manifold` now raises RuntimeError for both.
-       PRINTING since 2026-12-20 14:47 (user OK, plate checked): `printed/cyndaquil/body5_green.gcode.3mf`
-       (`seq_real.py ... '{"print_piece": 0, "bend": 0, "flat_depth": 0, "flat_fill": 0, "strengthen": 3,
-       filament_map {"1":1,"2":7,"3":10,"4":11,"5":5}, print_turn [0,0,0], nozzles [1,2,1,1,2]}'`, A4 now loaded so
-       positions shifted): body alone upright, 22.49 mm, tree supports, Bambu 123 min / 30.2 g, dark green #057748
-       in B3 (the user swapped it with the blue, now A4, to keep it off the black/cream inlet: 100 reloads
-       otherwise) / black PETG C2 / cream C3, slots [0,6,9,10,4], 0 unprimed. Next: does the 8.12 mm flame peg fit?
+       Printed 2026-12-20: `printed/cyndaquil/body5_green.gcode.3mf` (`seq_real.py ... '{"print_piece": 0, "bend":
+       0, "flat_depth": 0, "flat_fill": 0, "strengthen": 3, filament_map {"1":1,"2":7,"3":10,"4":11,"5":5},
+       print_turn [0,0,0], nozzles [1,2,1,1,2]}'`; A4 now loaded, so list positions shifted): dark green #057748 in
+       B3 (the user swapped it with the blue, now A4: on A4 it shared an inlet with black/cream, 100 reloads), black
+       PETG C2, cream C3, slots [0,6,9,10,4]. User: the 8.12 peg does not go in, "corners are a bit rounded".
+       New `Params.peg_extra` (mm a side on top of `peg_clearance`) and `peg_round` (corner radius; `_round_peg`
+       cuts the corners with a boolean, since a peg's walls can be single triangles). PRINTING since ~17:00 (user
+       said "print it"; plate checked): `printed/cyndaquil/flame3_round.gcode.3mf` = the same JSON with
+       print_piece 1 (strengthen 0 as flame2), peg_extra 0.05, peg_round 1.0: peg 8.02 x 8.00, corners 0.35 mm
+       in (scratchpad `peg_round_check.py`), pink A1 / yellow B1, 31 min. Next: does it fit? If so, consider
+       rounding by default (`JOIN_PEG_ROUND`) and the UI control; neither is done.
+       Note: `_stand_on_peg`'s narrowing is a vertex move weighted by height: a peg whose walls have no vertices
+       between end and shoulder comes out tapered, not narrowed (seen on a test box; the Cyndaquil's peg is dense).
        TODO (engine): the press deforms a joint's socket non-rigidly; with `join_apart` the conform step should
        keep sockets/pegs rigid, or the check should warn (today: info, no mention of the joint).
      - TODO: `Params.filament_map` values are positions in the printer's spool LIST (`Session.ams`), not tray

@@ -174,6 +174,11 @@ class Params:
     # A joined figure printed as its pieces (`print_piece`): fitted, cut and painted as joined, a moved piece stood on
     # its peg (narrowed `peg_clearance` a side). Plug it in after printing.
     join_apart: bool = False
+    # A peg printed apart: `peg_extra` mm a side narrowed on top of `peg_clearance`, and its corners (along the peg's
+    # axis) rounded to `peg_round` mm radius: a printed socket's inside corners come out rounded, and a square peg
+    # that clears the walls still jammed on them (the Cyndaquil's flame, 2026-12-20). 0 = as before.
+    peg_extra: float = 0.0
+    peg_round: float = 0.0
     # Printed apart: ALL_PIECES (-1, the default) = every piece on one plate in ONE print (the base takes the print
     # pose, each other piece stands on its peg); else which piece this print is alone (0 = the base, the piece with
     # the socket; then each piece plugged into it, `Report.object.pieces`).
@@ -2547,7 +2552,8 @@ def _pieces_laid(session: Session, params: Params, final: list[Part], scale: flo
         own = [q for q in final if q.name in mv.names]
         rest = [q for q in rest if q.name not in mv.names]
         parts, move = _stand_on_peg(own, mv.peg, figure @ mv.to_base, scale,
-                                    peg_clearance(params, (figure @ mv.to_base)[:3, :3] @ mv.peg.normal))
+                                    peg_clearance(params, (figure @ mv.to_base)[:3, :3] @ mv.peg.normal)
+                                    + max(0.0, float(params.peg_extra)), max(0.0, float(params.peg_round)))
         pieces.append((mv.obj.name, parts, move))
     to_plate = _plate_move(rest)
     return [(joined.base.name, [p.transformed(to_plate) for p in rest], to_plate)] + pieces
@@ -2595,11 +2601,11 @@ def peg_clearance(params: Params, axis: np.ndarray) -> float:
 
 
 def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: float,
-                  clearance: float = JOIN_PEG_CLEARANCE) -> tuple[list[Part], np.ndarray]:
+                  clearance: float = JOIN_PEG_CLEARANCE, round_mm: float = 0.0) -> tuple[list[Part], np.ndarray]:
     """A moved piece's parts (print size) turned to stand on its peg's end, the peg narrowed by `clearance` a side
     (`peg_clearance`; vertex moves: paint and triangles stay), eased off just below its shoulder so the shoulder keeps
-    its shape; and the rigid move that stood it there. `to_final` maps the piece's world frame (where `peg` was found)
-    to these parts' frame."""
+    its shape, its four corners rounded to `round_mm` radius when > 0 (`_round_peg`); and the rigid move that stood it
+    there. `to_final` maps the piece's world frame (where `peg` was found) to these parts' frame."""
     r = to_final[:3, :3] / scale
     centre = to_final[:3, :3] @ peg.centre + to_final[:3, 3]
     normal = r @ peg.normal
@@ -2629,8 +2635,67 @@ def _stand_on_peg(parts: list[Part], peg: Feature, to_final: np.ndarray, scale: 
         v[:, :2] -= dx[:, None] * ax + dy[:, None] * ay
         q.vertices = v
         out.append(q)
+    if round_mm > 0:
+        # The peg as narrowed (its straight part below the eased shoulder), measured in its own axes.
+        v = np.vstack([q.vertices for q in out])
+        x, y, z = v[:, :2] @ ax, v[:, :2] @ ay, v[:, 2]
+        sel = (np.abs(x) <= half[0] + JOIN_PEG_EDGE) & (np.abs(y) <= half[1] + JOIN_PEG_EDGE) & \
+            (z >= -JOIN_PEG_EDGE) & (z <= depth - ease)
+        if sel.sum() >= 4:
+            lo, hi = np.array([x[sel].min(), y[sel].min()]), np.array([x[sel].max(), y[sel].max()])
+            out = _round_peg(out, ax, ay, (lo + hi) / 2, (hi - lo) / 2, depth - gone, round_mm)
     to_plate = _plate_move(out)
     return [p.transformed(to_plate) for p in out], to_plate @ m
+
+
+def _round_peg(parts: list[Part], ax: np.ndarray, ay: np.ndarray, centre: np.ndarray, half: np.ndarray, top: float,
+               radius: float) -> list[Part]:
+    """`parts` (a piece stood on its peg: end on z = 0, sides along `ax` / `ay`) with the peg's four corners cut
+    round: whatever lies outside a rounded rectangle (`centre`, half sides `half`, both in the peg's axes; corner
+    `radius`), within each corner's
+    square, from below the end up to `top` (just under the shoulder). A boolean, not vertex moves: a peg's walls are
+    often single triangles from corner to corner. Paint is carried (`remesh_part`); a part that is not a valid solid,
+    or that the cut misses, is left as it is."""
+    r = float(min(radius, *(half * 0.999)))
+    if r <= 0 or top <= 0:
+        return parts
+    pad = 2.0                                                   # mm the cutter reaches past the corner
+    lo_z = -1.0
+    box = trimesh.creation.box(extents=[r + pad, r + pad, top - lo_z])
+    box.apply_translation([(r + pad) / 2, (r + pad) / 2, (top + lo_z) / 2])   # corner square from the arc centre out
+    cyl = trimesh.creation.cylinder(radius=r, height=top - lo_z + 2.0, sections=96)
+    cyl.apply_translation([0.0, 0.0, (top + lo_z) / 2])
+    try:
+        corner = to_manifold(box) - to_manifold(cyl)
+    except RuntimeError:
+        return parts
+    frame = np.eye(4)
+    frame[:2, 0], frame[:2, 1] = ax, ay
+    cutter = None
+    for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
+        # The first-quadrant corner mirrored into each quadrant (trimesh's apply_transform re-winds a mirrored mesh).
+        mirror = np.diag([float(sx), float(sy), 1.0, 1.0])
+        place = trimesh.transformations.translation_matrix([centre[0] + sx * (half[0] - r),
+                                                            centre[1] + sy * (half[1] - r), 0.0])
+        c = from_manifold(corner)
+        c.apply_transform(frame @ place @ mirror)
+        cm = to_manifold(c)
+        cutter = cm if cutter is None else cutter + cm
+    assert cutter is not None
+    out = []
+    for p in parts:
+        try:
+            man = to_manifold(trimesh.Trimesh(p.vertices, p.faces, process=False)) - cutter
+        except RuntimeError:
+            out.append(p)
+            continue
+        m = from_manifold(man)
+        if len(m.faces) == 0:
+            out.append(p)
+            continue
+        v, f = repaired(np.asarray(m.vertices, np.float64), np.asarray(m.faces, np.int64))
+        out.append(remesh_part(p, trimesh.Trimesh(v, f, process=False)))
+    return out
 
 
 def _refit_peg(stood: list[Part], m: np.ndarray, ax: np.ndarray, half: np.ndarray, depth: float
