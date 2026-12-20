@@ -515,11 +515,12 @@ exist only on the original Windows machine (ask the user for the files).
        `conftest.shaped()` / `SHAPED` (the old defaults; the joined-Cyndaquil pose calibration was made with them).
        The new defaults exposed a browser-only crash: strengthen's `_tidy` caught only RuntimeError, but the WASM
        manifold throws a JsException for a rejected mesh; `shell.to_manifold` now raises RuntimeError for both.
-       READY, NOT STARTED (needs the user's OK + plate camera check): `printed/cyndaquil/body4_unpressed.gcode.3mf`
-       (scratchpad `body4/`, `seq_real.py ... '{"print_piece": 0, "bend": 0, "flat_depth": 0, "flat_fill": 0,
-       "strengthen": 3, filament_map {"1":1,"2":6,"3":9,"4":10,"5":4}, print_turn [0,0,0], nozzles [1,2,1,1,2]}'`):
-       body alone upright, 22.49 mm, tree(auto) supports, Bambu 124 min / 30.2 g, blue B3 / black PETG C2 (255) /
-       cream C3, PLA 220, tower on, 0 unprimed. Send with slots [0,6,9,10,4].
+       PRINTING since 2026-12-20 14:47 (user OK, plate checked): `printed/cyndaquil/body5_green.gcode.3mf`
+       (`seq_real.py ... '{"print_piece": 0, "bend": 0, "flat_depth": 0, "flat_fill": 0, "strengthen": 3,
+       filament_map {"1":1,"2":7,"3":10,"4":11,"5":5}, print_turn [0,0,0], nozzles [1,2,1,1,2]}'`, A4 now loaded so
+       positions shifted): body alone upright, 22.49 mm, tree supports, Bambu 123 min / 30.2 g, dark green #057748
+       in B3 (the user swapped it with the blue, now A4, to keep it off the black/cream inlet: 100 reloads
+       otherwise) / black PETG C2 / cream C3, slots [0,6,9,10,4], 0 unprimed. Next: does the 8.12 mm flame peg fit?
        TODO (engine): the press deforms a joint's socket non-rigidly; with `join_apart` the conform step should
        keep sockets/pegs rigid, or the check should warn (today: info, no mention of the joint).
      - TODO: `Params.filament_map` values are positions in the printer's spool LIST (`Session.ams`), not tray
