@@ -101,8 +101,10 @@ POSE_MODELS_KEPT = 4        # pose models a session keeps (a plate of pieces + e
 ALL_PIECES = -1             # `Params.print_piece`: every piece of a figure printed apart on one plate, one print
 BY_OBJECT = "by object"     # Params.one_plate: each piece in turn, primed on its own pillar (seqprint.py)
 BY_LAYER = "by layer"       # Params.one_plate: all pieces layer by layer round one prime tower
-SPLICED = "spliced"         # Params.one_plate: each piece in turn round its own prime tower, two slices joined
+SPLICED = "spliced"         # Params.one_plate: each piece in turn round its own prime tower, the slices joined
 TOWER_GAP = 8.0             # mm between a piece and its own prime tower behind it (spliced plates)
+# Slices of one spliced piece moved further along the row before giving up (`_slice_spliced`).
+SHIFT_TRIES = 3
 # mm added to the extruder clearance between spliced pieces: their supports, brims and the towers' brims reach past
 # the models (the tipped Cyndaquil body's supports 3 mm: 59 mm between printed extents at a 62 mm model gap).
 SPLICE_MARGIN = 10.0
@@ -188,7 +190,7 @@ class Params:
     # primed on a pillar of its own (seqprint.py: Bambu prints no prime tower by object), so the plate takes about
     # as long as the pieces printed one at a time; BY_LAYER = all pieces layer by layer round one prime tower (their
     # colours share layers: the Cyndaquil 297 min against 145 + pillars); SPLICED = each piece in turn by layer
-    # round its own prime tower, the pieces' slices joined into one job (splice.py; not yet printed).
+    # round its own prime tower, the pieces' slices joined into one job (splice.py; printed 2026-12-20).
     one_plate: str = BY_OBJECT
     # Copies of the figure on the plate (the print file only; analysis, pose and estimates are for one). A plate of
     # pieces (`ALL_PIECES`) stands each piece's copies in a grid where that piece alone would stand: SPLICED = all
@@ -2440,7 +2442,7 @@ def _made_with(session: Session) -> dict[str, Any] | None:
     saved = made.get("params") if made else None
     if not isinstance(saved, dict):
         return None
-    keep = {k: saved[k] for k in MADE_WITH_KEYS if k in saved}
+    keep = {k: saved[k] for k in (*MADE_WITH_KEYS, *SPLIT_MADE_KEYS) if k in saved}
     try:
         Params.from_dict(keep)
     except (TypeError, ValueError):
@@ -2812,7 +2814,7 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
                  settings: dict | None, made: dict | None = None, matches: list[SlotMatch] | None = None,
                  positions: list[tuple[float, float]] | None = None, by_object: bool = False,
                  pillar_tools: list[dict[float, list[int]] | None] | None = None,
-                 splice_piece: int | None = None) -> Path:
+                 splice_piece: int | None = None, splice_shift: float = 0.0) -> Path:
     """The Bambu 3MF printing `final` (cored and reinforced: `_print_parts`), by layer with the prime tower
     (`with_tower`): the figure, or printed apart the one piece `Params.print_piece` (`apart_piece`). `matches`:
     filaments renumbered to the user's slots (the import file). `positions`: copies (a plate of 10).
@@ -2822,7 +2824,9 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
     pillar). Only the local
     slice asks for it (`slice_variants`): it re-orders the sliced G-code so every change primes on a pillar.
     `splice_piece`: that piece of the plate alone, at its place in the by-object row, by layer with its own prime
-    tower behind it (`_splice_tower`); `_slice_spliced` joins the pieces' slices into one job (splice.py)."""
+    tower behind it (`_splice_tower`); `_slice_spliced` joins the pieces' slices into one job (splice.py).
+    `splice_shift`: mm that piece (and its tower) moves along the row, away from the pieces before it (their slices
+    reached further than planned: `_slice_spliced`)."""
     name = session.obj(params).name
     piece = apart_piece(session, params, final, scale)
     if piece is not None:
@@ -2862,6 +2866,14 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
             o.positions = xys
         one = objects[splice_piece]
         tx, ty = _splice_tower(objects, splice_piece, st, gap)
+        if splice_shift:
+            one.positions = [(x + splice_shift, y) for x, y in one.positions]
+            tx += splice_shift
+            width, _ = plate_size(st)
+            if _plate_box(one)[2] > width - PLATE_EDGE / 2 or tx + float(st.get("prime_tower_width", 35) or 35) > \
+                    width - PLATE_EDGE / 2:
+                raise ValueError(f"{one.name} does not fit on the plate clear of the pieces before it (their prime "
+                                 "towers are wider than planned): print the plate by layer, or fewer copies")
         st = {**st, "wipe_tower_x": [f"{tx:.2f}", *list(st.get("wipe_tower_x") or [])[1:]],
               "wipe_tower_y": [f"{ty:.2f}", *list(st.get("wipe_tower_y") or [])[1:]]}
         return write_objects(session.project, one.name, [one], out_path, st, made)
@@ -4104,6 +4116,9 @@ def export_stem(session: Session, params: Params) -> str:
 # Params an export's shape was made with that opening it again must reuse: its base (press, gap fill, pads) is in the
 # mesh already, and the app's defaults would press and fill a figure that was exported without them.
 MADE_WITH_KEYS = ("flat_base", "flat_depth", "flat_fill", "fill_area")
+# What a file written by "Split by colour" (`split_by_colour`) opens with: its pieces printed apart on one plate,
+# spliced, and the figure's own print settings that a newly opened file would otherwise reset.
+SPLIT_MADE_KEYS = ("join_apart", "print_piece", "one_plate", "strengthen", "filament_map", "nozzles")
 
 
 def made_with(params: Params) -> dict[str, Any]:
@@ -4299,12 +4314,98 @@ def _slice_by_object(session: Session, params: Params, final: list[Part], scale:
     return res
 
 
+def _split_source(session: Session, params: Params) -> list[Part]:
+    """The figure as "Split by colour" cuts it: oriented and reshaped (`_shaped_parts`: the split file is written in
+    the figure's frame, so it opens upright with the same pockets) with its colour (the file's, the palette, the paint
+    steps: `painted_parts`), but not the conform step's moves or its flat base, which the split file gets again from
+    the same settings when it opens (they move vertices only, so the paint lines up by face)."""
+    painted = [p for p in session.painted_parts(params) if p.name != FILL_NAME]
+    if session.conform_spec(params) is None:
+        return painted
+    shaped = {p.name: p for p in session._shaped_parts(params)}
+    out = []
+    for p in painted:
+        q = shaped.get(p.name)
+        out.append(replace(p, vertices=q.vertices) if q is not None and len(q.faces) == len(p.faces) else p)
+    return out
+
+
+def colour_split_groups(session: Session, params: Params) -> dict[str, Any]:
+    """What "Split by colour" offers: every filament of the figure with its colour and share of the surface, and
+    the suggested groups (`colorsplit.suggest`: the body's filaments first, then each piece's; [] when none cuts
+    cleanly and saves colour changes), with a `note` saying why not, and `changes`: the estimated colour changes
+    printed whole and as the suggested pieces."""
+    from . import colorsplit
+
+    if session.joined(params) is not None:
+        return {"colours": [], "groups": [], "note": "This figure is already made of pieces that plug together."}
+    surf = colorsplit.surface(_split_source(session, params), session.extruder(params))
+    colours = session.colours(params)
+    rows = [{"filament": c, "colour": colours[c - 1] if 0 < c <= len(colours) else "#808080", "share": round(v, 4)}
+            for c, v in sorted(surf.shares().items())]
+    if len(rows) < 2:
+        return {"colours": rows, "groups": [], "note": "The figure has one colour: nothing to split by."}
+    rep, _ = analyse(session, params, printing=False)
+    scale = float(rep.fit.get("scale") or 0.0) or 1.0
+    named = {int(str(r["filament"])): f"filament {r['filament']} ({r['colour']})" for r in rows}
+    sug = colorsplit.suggest(surf, colorsplit.LAYER / scale,
+                             min_seam=(colorsplit.PEG_SIDE_MIN + 2 * colorsplit.WALL) / scale, names=named)
+    note = "" if sug.groups else (
+        "No group of colours comes off with a flat cut along one seam, holds a peg and saves colour changes "
+        f"(about {sug.whole} printed whole)" + (f": {'; '.join(sug.skipped[:3])}" if sug.skipped else "") +
+        ". Pick the colours of each piece by hand to try anyway.")
+    return {"colours": rows, "groups": sug.groups, "note": note, "changes": {"whole": sug.whole, "split": sug.split}}
+
+
+def split_by_colour(session: Session, params: Params, groups: list[list[int]], out_dir: str | Path
+                    ) -> dict[str, Any]:
+    """Cut the figure into pieces by colour (`colorsplit.split`: the body holds `groups[0]`'s filaments, each later
+    group is a piece plugged in with a peg) and write them as the objects of a new 3MF, `<stem>_split.3mf`, recording
+    (`SPLIT_MADE_KEYS`) that it prints as its pieces, spliced: opened, it joins into the same figure (joinpieces.py)
+    and prints each piece round its own prime tower. Returns {file, name, pieces: [{name, filaments, peg_mm,
+    depth_mm, misplaced}], notes, params}. ValueError when the colours do not cut off cleanly or no peg fits."""
+    from . import colorsplit
+
+    if session.joined(params) is not None:
+        raise ValueError("this figure is already made of pieces that plug together")
+    rep, _ = analyse(session, params)
+    scale = float(rep.fit.get("scale") or 0.0)
+    stem = export_stem(session, params)
+    names = [f"{stem} body"] + [f"{stem} piece {k}" for k in range(1, len(groups))]
+    res = colorsplit.split(_split_source(session, params), session.extruder(params), groups, scale, names)
+    colours = session.colours(params)
+    st = export_settings(session, params)
+    st = resize_filaments(st, colours) if st else st
+    objects = []
+    for pc in res.pieces:
+        move = _plate_move([pc.part])
+        objects.append(PlateObject(pc.name, session.extruder(params), [pc.part.transformed(move)], [(0.0, 0.0)]))
+    try:
+        positions = _row_positions(objects, st, PIECE_GAP)
+    except ValueError:                       # wider than the plate side by side: pokefit joins them anyway
+        positions = [plate_centre(st)] * len(objects)
+    for o, xy in zip(objects, positions):
+        o.positions = [xy]
+    made_params: dict[str, Any] = {"join_apart": True, "print_piece": ALL_PIECES, "one_plate": SPLICED,
+                                   "strengthen": params.strengthen, "filament_map": params.filament_map,
+                                   "nozzles": params.nozzles}
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = write_objects(session.project, stem, objects, out_dir / f"{stem}_split.3mf", st,
+                         {"version": 1, "params": made_params, "split": [list(g) for g in groups]})
+    return {"file": str(path), "name": path.name, "notes": res.notes, "params": made_params,
+            "changes": {"whole": res.changes[0], "split": res.changes[1]},
+            "pieces": [{"name": pc.name, "filaments": pc.filaments, "peg_mm": round(pc.peg_mm, 2),
+                        "depth_mm": round(pc.depth_mm, 2), "misplaced": round(pc.misplaced, 4)}
+                       for pc in res.pieces]}
+
+
 def _slice_spliced(session: Session, params: Params, final: list[Part], scale: float, root: Path,
                    settings: dict | None, export_name: str) -> dict[str, Any]:
     """Slice a plate of pieces as one job of pieces printed in turn, each by layer round its own prime tower
-    (splice.py): each piece sliced alone at its place in the row (`_write_print(splice_piece=)`), the later pieces
-    with the first piece's nozzle per filament, the G-code joined, checked (no move after the first piece near it
-    below its top), and written into the first piece's print file. The result is the first slice's with the joined
+    (splice.py): each piece sliced alone at its place in the row (`_write_print(splice_piece=)`, moved further along
+    when the pieces before it printed wider than planned), the later pieces with the first piece's nozzle per
+    filament, the G-code joined, checked (no move after a piece is done near it below its top), and written into the first piece's print file. The result is the first slice's with the joined
     time, weight and file, plus `splice`: {pieces, seconds, problems}."""
     from . import splice
 
@@ -4315,53 +4416,71 @@ def _slice_spliced(session: Session, params: Params, final: list[Part], scale: f
     results: list[SliceResult] = []
     maps: list[str] | None = None
     st = settings
+    radius = seqprint.clearance(settings)[0] - seqprint.CLEARANCE_MARGIN
+    # The row is laid out from the pieces' boxes and a square prime tower, but Bambu's tower can reach further (its
+    # rib walls stand ~13 mm past the square's corners on a tall tower: a 3-colour Cyndaquil body's tower covered
+    # 61 x 80 mm), and travels and wipes past the extrusion: each later piece is moved along the row until every move
+    # of its slice keeps the extruder's clearance from what the pieces before it really printed (`splice.shortfall`,
+    # the rule `splice.check_all` applies to the joined job), re-sliced at most SHIFT_TRIES times.
+    done: list[tuple[tuple[float, float, float, float], float]] = []
+    shift = 0.0
     for k in range(count):
         if maps is not None and st is not None:
             # The later pieces keep the first's nozzle per filament: the printer's nozzles hold what it left there.
             st = {**st, "filament_map_mode": "Manual", "filament_map": maps}
-        f = _write_print(session, params, final, scale, root / f"piece{k}.3mf", st, splice_piece=k)
-        res = slice_3mf(f, work_dir=root / f"piece{k}", export_name=f"piece{k}.gcode.3mf")
-        if not res.ok or not res.print_file:
-            out = res.to_dict()
-            out["error"] = f"piece {k + 1} of {count}: {res.error or 'no print file'}"
-            return out
+        for _ in range(SHIFT_TRIES):
+            try:
+                f = _write_print(session, params, final, scale, root / f"piece{k}.3mf", st, splice_piece=k,
+                                 splice_shift=shift)
+            except ValueError as exc:
+                return {"ok": False, "error": f"piece {k + 1} of {count}: {exc}"}
+            res = slice_3mf(f, work_dir=root / f"piece{k}", export_name=f"piece{k}.gcode.3mf")
+            if not res.ok or not res.print_file:
+                out = res.to_dict()
+                out["error"] = f"piece {k + 1} of {count}: {res.error or 'no print file'}"
+                return out
+            gcode = seqprint.print_file_gcode(res.print_file)[1]
+            short = splice.shortfall(splice.cut(gcode).body, done, radius)
+            if short <= 0:
+                break
+            shift += math.ceil(short + 1.0)
         results.append(res)
+        done.append((splice.extent(gcode), splice.top_z(splice.cut(gcode).body)))
         if maps is None:
             with zipfile.ZipFile(res.print_file) as z:
                 info = z.read("Metadata/slice_info.config").decode("utf-8")
             m = re.search(r'<metadata key="filament_maps" value="([\d ]+)"', info)
             maps = m.group(1).split() if m else None
-    # TODO: more than two pieces: join piece by piece (each later piece's labels after all before it).
-    if count != 2:
-        out = results[0].to_dict()
-        out["ok"] = False
-        out["error"] = "splicing joins two pieces; print this plate by object"
-        return out
-    a, b = results
-    assert a.print_file and b.print_file
-    _, ga = seqprint.print_file_gcode(a.print_file)
-    _, gb = seqprint.print_file_gcode(b.print_file)
-    # Piece A's print labels one object per copy (`Params.copies`): B's label ids and object masks follow them.
+    files: list[str | Path] = []
+    gcodes: list[str] = []
+    for r in results:
+        assert r.print_file
+        files.append(r.print_file)
+        gcodes.append(seqprint.print_file_gcode(r.print_file)[1])
+    # Each piece's print labels one object per copy (`Params.copies`): later pieces' label ids and masks follow them.
     copies = max(1, int(params.copies))
-    joined = splice.splice(ga, gb, a.seconds, b.seconds, a_objects=copies)
-    box = splice.extent(ga)                    # piece A with its supports and its prime tower
-    radius = seqprint.clearance(settings)[0] - seqprint.CLEARANCE_MARGIN
-    problems = splice.check(joined.gcode, box, joined.safe_z - splice.SAFE_LIFT, radius)
-    dst = Path(a.print_file).with_name(Path(export_name).name)
-    splice.rewrite_file(a.print_file, b.print_file, dst, joined.gcode, copies)
-    out = a.to_dict()
+    joined = splice.splice_all(gcodes, [r.seconds for r in results], [copies] * count)
+    # Every piece but the last, with its supports and its prime tower, as it stands when the later ones print.
+    finished = [(splice.extent(g), top) for g, top in zip(gcodes[:-1], joined.tops[:-1])]
+    problems = splice.check_all(joined.gcode, finished, radius)
+    dst = Path(results[0].print_file or "").with_name(Path(export_name).name)
+    splice.rewrite_files(files, dst, joined.gcode, [copies] * count)
+    out = results[0].to_dict()
     out["print_file"] = str(dst)
-    out["seconds"] = a.seconds + b.seconds
-    out["grams"] = a.grams + b.grams
-    if a.grams_per_filament and b.grams_per_filament:
-        out["grams_per_filament"] = [x + y for x, y in zip(a.grams_per_filament, b.grams_per_filament)]
-    out["warnings"] = [w for w in [*a.warnings, *b.warnings] if UNPRIMED_WARNING not in w]
-    out["warnings"].append("Spliced print (two slices joined): not yet tested on the printer.")
+    out["seconds"] = sum(r.seconds for r in results)
+    out["grams"] = sum(r.grams for r in results)
+    if all(r.grams_per_filament for r in results):
+        out["grams_per_filament"] = [sum(g) for g in zip(*(r.grams_per_filament or [] for r in results))]
+    out["warnings"] = [w for r in results for w in r.warnings if UNPRIMED_WARNING not in w]
+    if count > 2:
+        # Two pieces printed cleanly (2026-12-20); more repeat the same hand-off, not yet seen on the printer.
+        out["warnings"].append(f"Spliced print of {count} pieces: the hand-off between pieces was printed with two; "
+                               "watch the later ones start.")
     if problems:
         out["ok"] = False
-        out["error"] = "the joined print moves near the finished piece: " + "; ".join(problems[:3])
-    out["splice"] = {"pieces": count, "copies": copies, "seconds": [a.seconds, b.seconds], "layers": joined.layers,
-                     "safe_z": joined.safe_z, "problems": problems}
+        out["error"] = "the joined print moves near a finished piece: " + "; ".join(problems[:3])
+    out["splice"] = {"pieces": count, "copies": copies, "seconds": [r.seconds for r in results],
+                     "layers": joined.layers, "safe_z": joined.safe_z, "problems": problems}
     return out
 
 

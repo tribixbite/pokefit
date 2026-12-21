@@ -1,35 +1,38 @@
-"""Two by-layer prints with their own prime towers joined into one print job: piece A, then piece B.
+"""By-layer prints with their own prime towers joined into one print job: piece 1, then piece 2, and so on.
 
 The other way to print a plate of pieces one after another (seqprint.py puts a prime pillar in each piece and slices
 the plate by object). Here each piece is sliced on its own, by layer, round its own prime tower, at its place in a
-shared row (`pipeline._slice_spliced`: the pieces the extruder's clearance apart, A's tower on the far side of A, B's
-on the far side of B, so the toolhead never comes near a finished piece below its top). `splice` then joins the
-G-code:
+shared row (`pipeline._slice_spliced`: the pieces the extruder's clearance apart, each piece's tower on its far
+side, so the toolhead never comes near a finished piece below its top). `splice_all` then joins the G-code:
 
-- A from its start to the end of its last layer (its machine end G-code dropped);
-- a transition: up to `SAFE_LIFT` over the tallest finished piece; B's flush settings and material load (the start
-  G-code's "switch again" block: `M620` / `T` / `M621`); B's nozzle load line at the front edge of the bed (`G130`,
-  far from A); back up to the safe height. B's homing, bed probing, levelling and calibration are NOT run: they
-  probe the bed where A stands. The bed mesh and offsets from A's start stay in force (same plate, same print);
-- B from the end of its start G-code to its end, its first travel at the safe height (Bambu's first move drops to
-  Z 0.6 at the load line, then travels across the bed at that height), its object label ids, object masks (`M624` /
-  `M639`, a 64-bit bitmask of object indices) and layer numbers (`M73 L`) moved past A's, its progress (`M73 P R`)
-  rescaled to the whole job.
+- the first piece from its start to the end of its last layer (its machine end G-code dropped);
+- before each later piece, a transition: up to `SAFE_LIFT` over the tallest finished piece; the next piece's flush
+  settings and material load (its start G-code's "switch again" block: `M620` / `T` / `M621`); its nozzle load line
+  at the front edge of the bed (`G130`, far from the pieces); back up to the safe height. Its homing, bed probing,
+  levelling and calibration are NOT run: they probe the bed where the finished pieces stand. The bed mesh and offsets
+  from the first piece's start stay in force (same plate, same print);
+- each later piece from the end of its start G-code to the end of its last layer (the last piece: to its end), its
+  first travel at the safe height (Bambu's first move drops to Z 0.6 at the load line, then travels across the bed at
+  that height), its object label ids, object masks (`M624` / `M639`, a 64-bit bitmask of object indices) and layer
+  numbers (`M73 L`) moved past those before it, its progress (`M73 P R`) rescaled to the whole job.
 
-`rewrite_file` writes the joined G-code into A's print file with its md5 and the summed slice metadata (time, weight,
-filament used, B's objects); the plate pictures stay A's.
+`rewrite_files` writes the joined G-code into the first piece's print file with its md5 and the summed slice metadata
+(time, weight, filament used, every piece's objects); the plate pictures stay the first piece's.
 
-# TODO: not yet printed. The transition's firmware commands (M620/T/M621 load, G130 load line) are copied from
-# Bambu's own start G-code, but their behaviour after a finished piece (not at the start of a job) is untested.
+Printed 2026-12-20: 4 Cyndaquil bodies then 4 flames (two slices, 234 min); the mid-job load and load line ran as
+at the start of a job and the flames printed cleanly. Three or more pieces repeat the same transition (not printed
+yet).
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import re
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 SAFE_LIFT = 5.0          # mm above the tallest finished piece for every move outside a piece (travel, load)
@@ -145,17 +148,17 @@ def rescale_progress(lines: list[str], before_s: float, own_s: float, after_s: f
 _XY_MOVE = re.compile(r"^G[01] X([-\d.]+) Y([-\d.]+)")
 
 
-def safe_first_travel(body: list[str], safe_z: float) -> list[str]:
-    """B's body reaching its first point over the finished piece: the Z move before its first layer (Bambu:
-    `G1 Z.6 F60000` at the load line) becomes `safe_z`, followed by a travel to B's first XY at that height; the
-    first layer's own moves (its layer-change block drops to Z 1 where the nozzle is) then bring it down at B, not
-    at the load line with a low travel across the bed past the piece."""
+def safe_first_travel(body: list[str], safe_z: float, name: str = "piece 2") -> list[str]:
+    """A later piece's body reaching its first point over the finished pieces: the Z move before its first layer
+    (Bambu: `G1 Z.6 F60000` at the load line) becomes `safe_z`, followed by a travel to the piece's first XY at that
+    height; the first layer's own moves (its layer-change block drops to Z 1 where the nozzle is) then bring it down
+    at the piece, not at the load line with a low travel across the bed past the finished ones."""
     out = list(body)
     first_layer = next((i for i, ln in enumerate(out) if ln.startswith("; CHANGE_LAYER")), len(out))
     first_xy = next((m for ln in out[first_layer:] if (m := _XY_MOVE.match(ln))), None)
-    lines = [f"G1 Z{safe_z:.3g} F1200 ; pokefit splice: over the finished piece"]
+    lines = [f"G1 Z{safe_z:.3g} F1200 ; pokefit splice: over the finished pieces"]
     if first_xy is not None:
-        lines.append(f"G1 X{first_xy.group(1)} Y{first_xy.group(2)} F12000 ; pokefit splice: to piece B")
+        lines.append(f"G1 X{first_xy.group(1)} Y{first_xy.group(2)} F12000 ; pokefit splice: to {name}")
     for i in range(first_layer):
         if _FIRST_Z.match(out[i]):
             return out[:i] + lines + out[i + 1:]
@@ -180,31 +183,52 @@ def _header(head: list[str], layers: int, seconds: float) -> list[str]:
 class Spliced:
     gcode: str
     layers: int
-    safe_z: float            # the travel height after A (A's top + SAFE_LIFT)
+    safe_z: float            # the travel height after the first piece (its top + SAFE_LIFT)
+    tops: list[float] = field(default_factory=list)      # each piece's top (its highest layer)
+
+
+def _done_marker(k: int, n: int) -> str:
+    """The comment opening the transition after piece `k` (0-based) of `n` (`check` reads it)."""
+    return f"; ===== pokefit splice: piece {k + 1} of {n} done, load piece {k + 2}'s first filament ====="
+
+
+def splice_all(gcodes: list[str], seconds: list[float], objects: list[int] | None = None,
+               label_base: int = 100) -> Spliced:
+    """The pieces' G-code joined in order as one job (module doc). `seconds`: each piece's print time; `objects`:
+    how many objects each piece's print labels (default 1 each: the later pieces' label ids and masks follow all
+    before them); `label_base`: the first piece's first object label id (Bambu: 100)."""
+    if len(gcodes) < 2 or len(seconds) != len(gcodes):
+        raise ValueError("splicing joins two or more pieces, each with its print time")
+    objects = list(objects) if objects is not None else [1] * len(gcodes)
+    parts = [cut(g) for g in gcodes]
+    layers = [layer_count(p.body) for p in parts]
+    tops = [top_z(p.body) for p in parts]
+    total = float(sum(seconds))
+    n = len(parts)
+    lines = _header(parts[0].head, sum(layers), total) +         rescale_progress(parts[0].start + parts[0].body, 0.0, seconds[0], total - seconds[0])
+    for k in range(1, n):
+        safe_z = round(max(tops[:k]) + SAFE_LIFT, 2)
+        before = float(sum(seconds[:k]))
+        lines += [
+            _done_marker(k - 1, n),
+            "G90",
+            f"G1 Z{safe_z:.3g} F1200",
+            *load_sequence(parts[k].start),
+            "G90",
+            f"G1 Z{safe_z:.3g} F1200",
+            f"; ===== pokefit splice: piece {k + 1} of {n} =====",
+        ]
+        body = renumber(parts[k].body, sum(objects[:k]), label_base, sum(layers[:k]))
+        body = safe_first_travel(body, safe_z, f"piece {k + 1}")
+        lines += rescale_progress(body, before, seconds[k], total - before - seconds[k])
+    lines += parts[-1].end
+    return Spliced("\n".join(lines) + "\n", sum(layers), round(tops[0] + SAFE_LIFT, 2), tops)
 
 
 def splice(a: str, b: str, a_seconds: float, b_seconds: float, a_objects: int = 1, label_base: int = 100) -> Spliced:
-    """A's G-code, then B's, as one job (module doc). `a_objects`: how many objects A's print labels (B's ids and
-    masks follow them); `label_base`: A's first object label id (Bambu: 100)."""
-    pa, pb = cut(a), cut(b)
-    safe_z = round(top_z(pa.body) + SAFE_LIFT, 2)
-    layers_a, layers_b = layer_count(pa.body), layer_count(pb.body)
-    transition = [
-        "; ===== pokefit splice: piece A done, load piece B's first filament =====",
-        "G90",
-        f"G1 Z{safe_z:.3g} F1200",
-        *load_sequence(pb.start),
-        "G90",
-        f"G1 Z{safe_z:.3g} F1200",
-        "; ===== pokefit splice: piece B =====",
-    ]
-    body_b = safe_first_travel(renumber(pb.body, a_objects, label_base, layers_a), safe_z)
-    lines = (_header(pa.head, layers_a + layers_b, a_seconds + b_seconds)
-             + rescale_progress(pa.start + pa.body, 0.0, a_seconds, b_seconds)
-             + transition
-             + rescale_progress(body_b, a_seconds, b_seconds, 0.0)
-             + pb.end)
-    return Spliced("\n".join(lines) + "\n", layers_a + layers_b, safe_z)
+    """Piece A's G-code, then B's, as one job (`splice_all` of two). `a_objects`: how many objects A's print labels
+    (B's ids and masks follow them); `label_base`: A's first object label id (Bambu: 100)."""
+    return splice_all([a, b], [a_seconds, b_seconds], [a_objects, 1], label_base)
 
 
 def _sum_attr(xml: str, tag: str, key: str, add: dict[str, dict[str, float]], attrs: tuple[str, ...]) -> str:
@@ -268,13 +292,16 @@ def merge_slice_info(a: str, b: str, a_objects: int) -> str:
     return out
 
 
-def rewrite_file(a_file: str | Path, b_file: str | Path, dst: str | Path, gcode: str, a_objects: int) -> None:
-    """`dst` = A's print file with `gcode` (and its md5, uppercase hex: what the printer checks) and the summed
-    slice metadata."""
-    with zipfile.ZipFile(a_file) as za, zipfile.ZipFile(b_file) as zb:
+def rewrite_files(files: list[str | Path], dst: str | Path, gcode: str, objects: list[int]) -> None:
+    """`dst` = the first piece's print file with `gcode` (and its md5, uppercase hex: what the printer checks) and
+    the slice metadata of every piece summed (`merge_slice_info` in turn; `objects`: each piece's object count)."""
+    with zipfile.ZipFile(files[0]) as za:
         name = next(n for n in za.namelist() if n.endswith(".gcode"))
-        info = merge_slice_info(za.read("Metadata/slice_info.config").decode("utf-8"),
-                                zb.read("Metadata/slice_info.config").decode("utf-8"), a_objects)
+        info = za.read("Metadata/slice_info.config").decode("utf-8")
+        for k, f in enumerate(files[1:], start=1):
+            with zipfile.ZipFile(f) as zb:
+                info = merge_slice_info(info, zb.read("Metadata/slice_info.config").decode("utf-8"),
+                                        sum(objects[:k]))
         data = gcode.encode("utf-8")
         with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
             for item in za.infolist():
@@ -286,6 +313,11 @@ def rewrite_file(a_file: str | Path, b_file: str | Path, dst: str | Path, gcode:
                     zout.writestr(item, info)
                 else:
                     zout.writestr(item, za.read(item.filename))
+
+
+def rewrite_file(a_file: str | Path, b_file: str | Path, dst: str | Path, gcode: str, a_objects: int) -> None:
+    """`rewrite_files` of two pieces, A labelling `a_objects` objects."""
+    rewrite_files([a_file, b_file], dst, gcode, [a_objects, 1])
 
 
 def extent(gcode: str) -> tuple[float, float, float, float]:
@@ -312,42 +344,89 @@ def extent(gcode: str) -> tuple[float, float, float, float]:
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def check(gcode: str, a_box: tuple[float, float, float, float], a_top: float, clearance: float) -> list[str]:
-    """Problems in a joined job: after piece A's last layer, any move below A's top within `clearance` of A's XY box
-    (the toolhead would hit the finished piece). [] when none."""
-    problems = []
+def _samples(lines: Iterable[str]) -> Iterator[tuple[int, str, float, float, float]]:
+    """Every move of G-code `lines` sampled every 2 mm along it: (line number from 1, the stripped line, x, y, z),
+    absolute and relative (`G91`) moves alike; comment lines come through once with x = nan so the caller sees
+    markers. The whole segment, not only its end: a low travel can cross near a piece between two far points. Until
+    X and Y have both been given, where the head is is unknown: moves before yield nothing, the move that gives
+    them only its end."""
     pos = {"X": 0.0, "Y": 0.0, "Z": 0.0}
+    given: set[str] = set()
     relative = False
-    after = False
-    x0, y0, x1, y1 = a_box
-    for n, raw in enumerate(gcode.splitlines()):
+    for n, raw in enumerate(lines):
         ln = raw.strip()
-        if ln.startswith("; ===== pokefit splice: piece A done"):
-            after = True
+        if ln.startswith(";"):
+            yield n + 1, ln, math.nan, math.nan, math.nan
+            continue
         if ln.startswith(("G90", "G91")):
             relative = ln.startswith("G91")
             continue
         if not ln.startswith(("G0 ", "G1 ", "G2 ", "G3 ")):
             continue
         before = dict(pos)
+        known = {"X", "Y"} <= given
         for axis, val in re.findall(r"\b([XYZ])(-?[\d.]+)", ln.split(";")[0]):
             pos[axis] = pos[axis] + float(val) if relative else float(val)
-        if not after:
-            continue
-        # The whole segment, not only its end: a low travel can cross near the piece between two far points.
+            given.add(axis)
+        if not {"X", "Y"} <= given:
+            continue                # still nowhere known
+        if not known:
+            before = dict(pos)
         steps = max(1, int(((pos["X"] - before["X"]) ** 2 + (pos["Y"] - before["Y"]) ** 2) ** 0.5 / 2.0))
         for t in (k / steps for k in range(1, steps + 1)):
-            x = before["X"] + (pos["X"] - before["X"]) * t
-            y = before["Y"] + (pos["Y"] - before["Y"]) * t
-            z = before["Z"] + (pos["Z"] - before["Z"]) * t          # a G1 moves all axes together
-            if z >= a_top + 0.5:
-                continue
-            dx = max(x0 - x, 0.0, x - x1)
-            dy = max(y0 - y, 0.0, y - y1)
-            if (dx * dx + dy * dy) ** 0.5 < clearance:
-                problems.append(f"line {n + 1}: ({x:.1f}, {y:.1f}, z {z:.2f}) within {clearance:.0f} mm of piece A")
+            # A G1 moves all axes together.
+            yield (n + 1, ln, before["X"] + (pos["X"] - before["X"]) * t, before["Y"] + (pos["Y"] - before["Y"]) * t,
+                   before["Z"] + (pos["Z"] - before["Z"]) * t)
+
+
+def _distance(box: tuple[float, float, float, float], x: float, y: float) -> float:
+    x0, y0, x1, y1 = box
+    dx = max(x0 - x, 0.0, x - x1)
+    dy = max(y0 - y, 0.0, y - y1)
+    return float((dx * dx + dy * dy) ** 0.5)
+
+
+def check_all(gcode: str, finished: list[tuple[tuple[float, float, float, float], float]],
+              clearance: float) -> list[str]:
+    """Problems in a joined job: after piece k's last layer (its transition marker, `_done_marker`), any move below
+    its top within `clearance` of its XY box (the toolhead would hit the finished piece). `finished`: (box, top) of
+    every piece but the last, in print order. [] when none."""
+    problems: list[str] = []
+    done: list[tuple[tuple[float, float, float, float], float, int]] = []
+    last = -1
+    for n, ln, x, y, z in _samples(gcode.splitlines()):
+        if math.isnan(x):
+            if ln.startswith("; ===== pokefit splice: piece ") and " done" in ln and len(done) < len(finished):
+                k = len(done)
+                done.append((finished[k][0], finished[k][1], k + 1))
+            continue
+        if n == last:
+            continue                # one problem per line
+        for box, top, num in done:
+            if z < top + 0.5 and _distance(box, x, y) < clearance:
+                problems.append(f"line {n}: ({x:.1f}, {y:.1f}, z {z:.2f}) within {clearance:.0f} mm of piece {num}")
+                last = n
                 break
         if len(problems) >= 20:
             break
     return problems
 
+
+def shortfall(body: Iterable[str], finished: list[tuple[tuple[float, float, float, float], float]],
+              clearance: float) -> float:
+    """How much nearer than `clearance` a piece's own G-code (`body`, sliced alone) comes to the finished pieces'
+    boxes below their tops (`check_all`'s rule, every move: travels and wipes reach past the extrusion); 0 when
+    it keeps clear. `_slice_spliced` moves the piece along the row by this much."""
+    worst = 0.0
+    for _, _, x, y, z in _samples(body):
+        if math.isnan(x):
+            continue
+        for box, top in finished:
+            if z < top + 0.5:
+                worst = max(worst, clearance - _distance(box, x, y))
+    return worst
+
+
+def check(gcode: str, a_box: tuple[float, float, float, float], a_top: float, clearance: float) -> list[str]:
+    """`check_all` of a two-piece job: piece A's box and top."""
+    return check_all(gcode, [(a_box, a_top)], clearance)

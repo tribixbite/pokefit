@@ -10,7 +10,7 @@
 import type {
   WeakReport,
   InletAdvice, PoseFace, PoseReply, PoseSearchProgress, SavingsReply, Turn,
-  ColourPiece, Config, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintMapping, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
+  ColourPiece, Config, SplitGroups, SplitResult, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintMapping, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
 } from "./types";
 import { versioned } from "./version";
 import * as bb from "./beambam";
@@ -418,6 +418,28 @@ export async function colourPieces(session: string, params: Params, filament: nu
   }
   return json<{ pieces: ColourPiece[] }>(await call("colourPieces", [session, JSON.stringify(params),
     JSON.stringify({ filament })])).pieces;
+}
+
+/** The figure's colours and the pieces "Split by colour" suggests. */
+export async function splitGroups(session: string, params: Params): Promise<SplitGroups> {
+  if (mode === "local") return postJson<SplitGroups>("/api/split_groups", { session, params });
+  return json<SplitGroups>(await call("splitGroups", [session, JSON.stringify(params)]));
+}
+
+/** Cut the figure into pieces by colour (`groups`: filaments per piece, the body's first): the result and the new
+ * 3MF of the pieces as a File, ready to open. */
+export async function splitByColour(session: string, params: Params, groups: number[][]
+): Promise<{ result: SplitResult; file: File }> {
+  if (mode === "local") {
+    const result = await postJson<SplitResult>("/api/split", { session, params, groups });
+    const res = await check(await fetch(result.url ?? ""));
+    return { result, file: new File([await res.blob()], result.name) };
+  }
+  const [resJson, files] = await call<[string, [string, Uint8Array][]]>("split",
+    [session, JSON.stringify(params), JSON.stringify(groups)]);
+  const result = JSON.parse(resJson) as SplitResult;
+  const [name, bytes] = files[0];
+  return { result, file: new File([bytes as BlobPart], name) };
 }
 
 export async function exportFiles(session: string, params: Params): Promise<ExportResponse> {

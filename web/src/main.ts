@@ -6,6 +6,7 @@ import { carriedOver, modelChanges } from "./changes";
 import { WeakPanel } from "./weak";
 import { PosePanel, normalTurn, type SliceAnchor } from "./printpose";
 import { ColorizePanel } from "./colorize";
+import { ColourSplit } from "./colorsplit";
 import { textOn } from "./colour";
 import { formatDuration, pct } from "./geometry";
 import { handoffFile, trustedOrigin, urlFileName } from "./handoff";
@@ -168,6 +169,17 @@ const reshape = new Reshape({
 });
 
 /** "Weak points" (Figure card): thin parts graded, each thickened on its own; "print weak parts solid". */
+// "Print as pieces by colour": the pieces open as a new file through the normal open path.
+const colourSplit = new ColourSplit({
+  session: () => state.session,
+  params: () => state.params,
+  groups: () => api.splitGroups(state.session ?? "", state.params),
+  split: (groups) => api.splitByColour(state.session ?? "", state.params, groups),
+  open: (file) => load((p) => api.loadFile(file, p), file.name),
+  busy: (on, text) => busy(on, text),
+  toast: (msg) => toast(msg),
+});
+
 const weak = new WeakPanel({
   params: () => state.params,
   grade: () => api.weakPoints(state.session ?? "", state.params),
@@ -443,6 +455,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
     carried = readPrefs(prefStore);
     weak.reset();
     pose.reset();
+    colourSplit.reset();
     syncControls();
     $("fileName").textContent = res.file;
     reference.figureOpened();

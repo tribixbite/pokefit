@@ -16,10 +16,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .pipeline import (Params, Session, analyse, app_config, auto_simplify, export, inlet_advice, limb_region, open_session, pick, pieces_of_colour, weak_points,
+from .pipeline import (Params, Session, analyse, app_config, auto_simplify, colour_split_groups, export, inlet_advice, limb_region, open_session, pick, pieces_of_colour, weak_points,
                        pose_estimate, pose_for_face, pose_savings, pose_search_start, pose_search_step,
                        print_project as _print_project, reopened,
-                       prepare_paint, preview_faces, preview_glb, safe_stem, steel_table)
+                       prepare_paint, preview_faces, preview_glb, safe_stem, split_by_colour, steel_table)
 from .presets import PresetLibrary, load_settings_file
 from .printer import PLATE_MARKERS, AmsSlot, ams_slots, plate_id, print_progress as _print_progress, track_switch
 
@@ -264,6 +264,21 @@ def colour_pieces(sid: str, params_json: str, req_json: str) -> str:
     """The connected patches of one colour (`pipeline.pieces_of_colour`): req = {filament}."""
     req = json.loads(req_json)
     return _dump(pieces_of_colour(_session(sid), Params.from_dict(json.loads(params_json)), int(req["filament"])))
+
+
+def split_groups(sid: str, params_json: str) -> str:
+    """What "Split by colour" offers (`pipeline.colour_split_groups`)."""
+    return _dump(colour_split_groups(_session(sid), Params.from_dict(json.loads(params_json))))
+
+
+def split(sid: str, params_json: str, groups_json: str) -> tuple[str, list[tuple[str, bytes]]]:
+    """The figure cut into pieces by colour (`pipeline.split_by_colour`): (result JSON, [(file name, bytes)])."""
+    s = _session(sid)
+    out = WORK / "out" / uuid.uuid4().hex[:8]
+    groups = [[int(c) for c in g] for g in json.loads(groups_json)]
+    res = split_by_colour(s, Params.from_dict(json.loads(params_json)), groups, out)
+    f = Path(res["file"])
+    return _dump(res), [(f.name, f.read_bytes())]
 
 
 def run_export(sid: str, params_json: str) -> tuple[str, list[tuple[str, bytes]]]:

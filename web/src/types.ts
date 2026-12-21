@@ -252,6 +252,35 @@ export interface ColourPiece {
   faces: number;
 }
 
+/** One filament of the figure for "Split by colour" (pokefit/pipeline.py `colour_split_groups`). */
+export interface SplitColour {
+  filament: number;
+  colour: string;
+  /** Share of the surface, 0..1. */
+  share: number;
+}
+
+/** The figure's colours and the suggested pieces: filament groups, the body's first ([] when none cuts cleanly). */
+export interface SplitGroups {
+  colours: SplitColour[];
+  groups: number[][];
+  note: string;
+  /** Estimated colour changes printed whole and as the suggested pieces (colorsplit.py `changes`). */
+  changes?: { whole: number; split: number };
+}
+
+/** A split's result (`split_by_colour`): the new file of pieces and what was made. */
+export interface SplitResult {
+  name: string;
+  pieces: { name: string; filaments: number[]; peg_mm: number; depth_mm: number; misplaced: number }[];
+  notes: string[];
+  params: Partial<Params>;
+  /** Estimated colour changes printed whole and as these pieces. */
+  changes?: { whole: number; split: number };
+  /** Local server: where to fetch the file. */
+  url?: string;
+}
+
 /** Colour the preview by what a tap would paint. */
 export interface RegionView {
   /** A paint mode: colour by what a tap would fill; "shape": the shape map (creases and relief). */

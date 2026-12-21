@@ -49,6 +49,10 @@ export interface WebApi {
   pose_save(sid: string, params: string, req: string): string;
   pose_face(sid: string, params: string, req: string): string;
   run_export(sid: string, params: string): { toJs(o?: object): [string, [string, Uint8Array][]]; destroy(): void };
+  /** "Split by colour": the figure's colours and the suggested pieces (SplitGroups JSON). */
+  split_groups(sid: string, params: string): string;
+  /** The figure cut into pieces by colour: [SplitResult JSON, [[name, bytes]]] (the new 3MF). */
+  split(sid: string, params: string, groups: string): { toJs(o?: object): [string, [string, Uint8Array][]]; destroy(): void };
   /** The printer's state report from the beambam daemon ("" forgets it) -> the config with its `ams`. */
   set_printer(state: string): string;
   /** What the printer is doing (PrintProgress JSON) from the daemon's state report. */

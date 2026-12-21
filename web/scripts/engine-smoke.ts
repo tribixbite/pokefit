@@ -306,6 +306,28 @@ _, cnt = np.unique(e, axis=0, return_counts=True)
 f"{n} triangles, {int((cnt != 2).sum())} edges not on two"
 `) as string : "missing";
 console.log(`[${secs()} s] split by piece: ${pieces.length} patches; coloured STL ${stlEdges}`);
+// "Print as pieces by colour" (colorsplit.py, manifold-3d's WASM plane trim and booleans): the critter with one leg
+// painted blue is cut into the body and the leg, a peg on the leg; the new 3MF opens joined, to print spliced.
+let colourSplit = "skipped (a file was given)";
+if (!file) {
+  const legTap = JSON.parse(api.pick_face(loaded.session, JSON.stringify(rep.params),
+    JSON.stringify({ point: [-8.5, -4.5, 6], normal: [0, -1, 0], mode: "piece", angle: 30, radius: 0 })));
+  const legParams = JSON.stringify({ ...rep.params, colours: ["#E05028", "#2050E0"],
+    paint: [{ part: legTap.part, face: legTap.face, filament: 2, mode: "piece", angle: 30, radius: 0 }] });
+  const offer = JSON.parse(api.split_groups(loaded.session, legParams));
+  if (JSON.stringify(offer.groups) !== "[[1],[2]]") throw new Error(`split by colour suggested ${JSON.stringify(offer)}`);
+  const [splitJson, splitFiles] = api.split(loaded.session, legParams, JSON.stringify(offer.groups))
+    .toJs({ create_proxies: false }) as [string, [string, Uint8Array][]];
+  const split = JSON.parse(splitJson);
+  const reopened = JSON.parse(api.load(splitFiles[0][0], splitFiles[0][1]));
+  const joins = reopened.report.object.joins ?? [];
+  if (!joins.length || !reopened.report.params.join_apart || reopened.report.params.one_plate !== "spliced") {
+    throw new Error(`the split file did not open joined and spliced: ${JSON.stringify(reopened.report.params)}`);
+  }
+  colourSplit = `${split.pieces.length} pieces, peg ${split.pieces[1].peg_mm} mm, changes ${split.changes.whole} -> ` +
+    `${split.changes.split}; reopened with ${joins.length} joint(s), pieces ${JSON.stringify(reopened.report.object.pieces)}`;
+}
+console.log(`[${secs()} s] split by colour: ${colourSplit}`);
 // Weak points (joints.py) and the export's reinforcement volumes (modifier meshes simplified by the WASM meshopt).
 const weakRep = JSON.parse(api.weak(sitting.session, JSON.stringify(sitting.report.params)));
 const [reinfJson] = api.run_export(sitting.session, JSON.stringify({ ...sitting.report.params, reinforce: true }))

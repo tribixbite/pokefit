@@ -15,6 +15,8 @@ API (all JSON unless noted):
   POST /api/pick        {session, params, point, normal, mode, angle, radius, stroke?} -> {part, face, path, faces, ...}
   POST /api/paint_prepare {session, params, mode, angle} -> builds tap structures before the first tap
   POST /api/colour_pieces {session, params, filament} -> {pieces: [{part, face, area_mm2, faces}]}
+  POST /api/split_groups {session, params} -> pipeline.colour_split_groups (the figure's colours, suggested pieces)
+  POST /api/split {session, params, groups} -> pipeline.split_by_colour + {url} (a new 3MF of the pieces)
   POST /api/inlets {session, params, slots, nozzles} -> pipeline.inlet_advice (spools sharing a track-switch inlet)
   POST /api/pose {session, params, turn: [rx, ry, rz] | null, quick?} -> pipeline.pose_estimate (time of a print pose)
   POST /api/pose/search {session, params} -> {search}; POST /api/pose/search/step {session, search} -> progress
@@ -49,11 +51,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, analyse, app_config, auto_simplify, export, reopened,
+from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, analyse, app_config, auto_simplify, colour_split_groups, export, reopened,
                        inlet_advice, input_checks, limb_region, weak_points, pose_estimate, pose_for_face, pose_savings,
                        pose_search_start, pose_search_step,
                        open_session, pick, pieces_of_colour, prepare_paint, preview_faces, preview_glb, safe_stem,
-                       slice_variants, steel_table)
+                       slice_variants, split_by_colour, steel_table)
 from .gltf import GLTF_SUFFIXES
 from .presets import PresetLibrary, default_system_profiles, load_settings_file
 from .printer import (CAMERA_PORT, CONTROL_VERBS, control_print, DAEMON_PORTS, AmsSlot, CameraProxy, PrinterError, ams_slots, beambam_command, beambam_url,
@@ -686,6 +688,31 @@ class Handler(BaseHTTPRequestHandler):
                 res = pieces_of_colour(s, params, filament)
         except (KeyError, TypeError, ValueError) as exc:
             raise ApiError(400, f"bad request: {exc}") from exc
+        self._json(res)
+
+    def post_split_groups(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        params = _params(body)
+        with lock:
+            res = colour_split_groups(s, params)
+        self._json(res)
+
+    def post_split(self, q: dict[str, str]) -> None:
+        body = self._json_body()
+        s, lock = _session(body.get("session"))
+        params = _params(body)
+        try:
+            groups = [[int(c) for c in g] for g in body["groups"]]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ApiError(400, f"bad groups: {exc}") from exc
+        try:
+            with lock:
+                res = split_by_colour(s, params, groups, OUT_DIR / safe_stem(s.project.path.name))
+        except ValueError as exc:
+            raise ApiError(422, str(exc)) from exc
+        f = Path(res["file"])
+        res["url"] = "/api/download?file=" + quote(str(f.relative_to(OUT_DIR)).replace("\\", "/"))
         self._json(res)
 
     def post_slice(self, q: dict[str, str]) -> None:

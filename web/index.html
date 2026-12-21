@@ -145,7 +145,7 @@
         <label id="plateRow" hidden title="One piece after another: each piece is finished before the next starts, so the plate takes about as long as the pieces printed one at a time; each is primed after every tool change on a pillar beside it, mostly hollow like Bambu's prime tower (Bambu prints no tower by object). Layer by layer: all pieces round one prime tower; their colours share layers, so it takes longer.">On the plate
           <select id="plateSelect">
             <option value="by object">one piece after another (primed on a pillar each)</option>
-            <option value="spliced">one piece after another, each round its own prime tower (untested)</option>
+            <option value="spliced">one piece after another, each round its own prime tower</option>
             <option value="by layer">together, layer by layer (prime tower)</option>
           </select>
         </label>
@@ -355,6 +355,15 @@
             </div>
           </div>
           <p id="picInfo" class="hint" hidden aria-live="polite"></p>
+        </details>
+        <details class="adv" id="splitBox"><summary>Print as pieces by colour</summary>
+          <p class="hint">Cut the figure where its colour groups meet (a flame on a back, a hat on a head) into pieces that plug together with a square peg. Each piece then prints with only its own colours, one after another on one plate, each round its own prime tower: far fewer colour changes. Give each colour to the body or a piece; the suggestion takes groups that come off along one seam with a flat cut.</p>
+          <div id="splitRows" class="split-rows"></div>
+          <div class="row">
+            <button id="splitSuggest" class="btn" type="button" title="Suggest the pieces again">Suggest</button>
+            <button id="splitGo" class="btn primary" type="button" disabled title="Cut the pieces and open them as a new file (the peg sized for the figure's current print size)">Split into pieces</button>
+          </div>
+          <p id="splitInfo" class="hint" aria-live="polite"></p>
         </details>
         <div id="slotMapBox" class="slot-map-box" hidden>
           <div class="h-row sub">

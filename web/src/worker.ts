@@ -109,9 +109,12 @@ scope.onmessage = async (ev: MessageEvent<Call>): Promise<void> => {
         break;
       }
       case "printProgress": result = api.print_progress(args[0] as string); break;
+      case "splitGroups": result = api.split_groups(args[0] as string, args[1] as string); break;
       case "export":
+      case "split":
       case "printProject": {
         const p = fn === "export" ? api.run_export(args[0] as string, args[1] as string)
+          : fn === "split" ? api.split(args[0] as string, args[1] as string, args[2] as string)
           : api.print_project(args[0] as string, args[1] as string);
         const [json, files] = p.toJs({ create_proxies: false });
         p.destroy();

@@ -534,20 +534,34 @@ exist only on the original Windows machine (ask the user for the files).
        and PETG cream came out where blue and black were meant). Make it tray numbers (UI + engine) or re-check.
      - Detail: the earlier body printed upright (before the pose feature); this one 49.8° tipped (layers across the
        face, supported side) by the auto pose, which weighs time only. Open: offer upright / a quality weight.
-   - SPLICED 4x CYNDAQUIL PRINTING (started 2026-12-20 on the user's OK; first spliced print ever; the hand-off to
-     the flames comes at ~76 %, ~3 h in: check the camera then; send with `beambam_digest=plan["beambam_digest"]`,
-     not `plan["digest"]` (pokefit's own: the daemon answers 409)): `Params.copies` (4 bodies round
-     their tower, then 4 flames round theirs, 2x2 grids `copy_grid`, groups 72 mm apart: `_group_positions`). File
-     `printed/cyndaquil/splice4x.gcode.3mf` from scratchpad `seq_real.py ... auto '{"one_plate":"spliced","copies":4,
-     "bend":0,"flat_depth":0,"flat_fill":0,"strengthen":3,"supports":"auto","filament_map":{"1":13,"2":7,"3":10,"4":11,
-     "5":12},"print_turn":[0,0,0],"nozzles":[1,2,1,1,2],"peg_extra":0.15,"peg_round":1.0}'`: 234 min (178 + 56), 49.6 g,
-     211 layers, unprimed 0, check clean, slots [12,6,9,10,11]. The flame gets strengthen 3 here (printed flames had
-     0: +0.7 % volume, +0.5 mm on its widest; one Params for both pieces). Fixed on the way: `merge_slice_info`
-     dropped filaments only B prints (red/yellow missing from slice_info = no spool mapping). Previews: scratchpad
-     `gcode_preview.py FILE PREFIX end L20 P50 P75`. Earlier 2-piece splice (never printed): 163 min.
-     To learn on a print: whether the mid-job load (M620/T/M621) and the G130 load line behave as at the start.
-     Open: the 15 mm sparse pillars are untested in print; the bed view orders pieces as the plate, not as `_sequence_order` when the rod
-     forces the tallest last; the site (beambam slice) prints the plate by layer (`plate_by_object` false there).
+   - SPLICED 4x CYNDAQUIL PRINTED FINE (2026-12-20; the user: "It worked perfectly"): the mid-job hand-off
+     (lift, M620/T/M621 load, G130 load line, second piece without homing) behaves as at the start. File
+     `printed/cyndaquil/splice4x.gcode.3mf`, Params `{"one_plate":"spliced","copies":4,"bend":0,"flat_depth":0,
+     "flat_fill":0,"strengthen":3,"supports":"auto","filament_map":{"1":13,"2":7,"3":10,"4":11,"5":12},
+     "print_turn":[0,0,0],"nozzles":[1,2,1,1,2],"peg_extra":0.15,"peg_round":1.0}`, slots [12,6,9,10,11]; send with
+     `beambam_digest=plan["beambam_digest"]` (the daemon answers 409 to pokefit's own `plan["digest"]`).
+     Same 4 figures, same settings, Bambu estimates (scratchpad `count_changes.py`, dirs `cmp_joined4`, `cmp_bylayer4`):
+     joined one piece each by layer 524 min / 135.8 g / 279 changes; apart by layer round one tower 439 min / 113.5 g /
+     244; spliced 234 min / 49.6 g / 147 (bodies 178 min 122 changes, flames 56 min 24, 1 hand-off).
+     Open: 3+ pieces (`splice_all`) repeat the same hand-off, sliced and checked but not printed (the slice warns);
+     the 15 mm sparse pillars (by object) are untested in print; the bed view orders pieces as the plate, not as
+     `_sequence_order` when the rod forces the tallest last; the site (beambam slice) prints the plate by layer.
+   - SPLIT BY COLOUR (2026-12-21, not printed, not pushed): Colours card "Print as pieces by colour"
+     (`web/src/colorsplit.ts`, `pokefit/colorsplit.py`, `pipeline.colour_split_groups` / `split_by_colour`,
+     `POST /api/split_groups` + `/api/split`, worker `splitGroups` / `split`). A one-object painted figure is cut flat
+     where a colour group's main region meets the rest, a square peg + socket, written as `<stem>_split.3mf` that
+     reopens joined, `join_apart`, ALL_PIECES, `one_plate` spliced (N pieces). Verified: tests, engine smoke (critter
+     leg: est. 64 -> 1 changes), local UI (tailbox test figure), a spliced Bambu slice of a split fused Cyndaquil (2
+     pieces, check clean after the fix below). Measured on the user's figures: NOTHING is suggested on any of 8
+     (scratchpad `split_why.py FILE`, `split_try.py FILE OUT`): Cyndaquil fused (flame wraps back + head, best flat
+     cut misplaces 20 %: forced split 342 min vs 131 joined), Charmander (flame seam 2.8 mm < 5.4 mm peg + walls),
+     Bulbasaur (bulb cuts at 3 % but green spots stay on the body: est. 75 vs 85 changes; sliced 81 vs 68 min),
+     Squirtle, Jolteon, Eevee, Umbreon, Pikachu (no clean flat cut). Next, if wanted: a cut that follows the seam
+     (offset of the piece's surface inward, insertable along the peg axis) instead of a plane; a smaller pin for thin
+     necks; a sliced time estimate (two slices) before splitting instead of the per-layer change count.
+     Found on the way: Bambu's rib-wall prime tower reaches ~13 mm past its 35 mm square, so a spliced piece could
+     come within the extruder clearance of the one before: `_slice_spliced` now moves a piece along the row until
+     `splice.shortfall` (every move, travels included) is 0, re-slicing at most `SHIFT_TRIES`.
    - NEXT: Bambu prints 1-4 filaments from BOTH nozzles per slice (`group_id="0,1"`); the model gives each one
      nozzle (likely the remaining per-pose misses). Cause, read in BambuStudio master 2026-12-18: the user's project
      sets `enable_filament_dynamic_map` 1 ("Assign one filament to multiple nozzles", needs Auto For Flush + 2
