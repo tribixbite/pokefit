@@ -534,7 +534,9 @@ exist only on the original Windows machine (ask the user for the files).
        and PETG cream came out where blue and black were meant). Make it tray numbers (UI + engine) or re-check.
      - Detail: the earlier body printed upright (before the pose feature); this one 49.8° tipped (layers across the
        face, supported side) by the auto pose, which weighs time only. Open: offer upright / a quality weight.
-   - SPLICED 4x CYNDAQUIL, WAITING FOR THE USER'S OK (first spliced print ever): `Params.copies` (4 bodies round
+   - SPLICED 4x CYNDAQUIL PRINTING (started 2026-12-20 on the user's OK; first spliced print ever; the hand-off to
+     the flames comes at ~76 %, ~3 h in: check the camera then; send with `beambam_digest=plan["beambam_digest"]`,
+     not `plan["digest"]` (pokefit's own: the daemon answers 409)): `Params.copies` (4 bodies round
      their tower, then 4 flames round theirs, 2x2 grids `copy_grid`, groups 72 mm apart: `_group_positions`). File
      `printed/cyndaquil/splice4x.gcode.3mf` from scratchpad `seq_real.py ... auto '{"one_plate":"spliced","copies":4,
      "bend":0,"flat_depth":0,"flat_fill":0,"strengthen":3,"supports":"auto","filament_map":{"1":13,"2":7,"3":10,"4":11,
