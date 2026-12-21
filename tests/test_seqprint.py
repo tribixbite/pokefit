@@ -185,3 +185,24 @@ def test_pillar_stands_in_front_on_the_bed_and_rows_keep_the_gap() -> None:
     right_lo = x1 + lo[0]
     assert right_lo - left_hi == pytest.approx(gap)
     assert y1 + (lo[1] + hi[1]) / 2 == pytest.approx(y0)
+
+
+def test_copies_stand_in_a_grid_per_piece_and_the_groups_keep_the_gap() -> None:
+    body, flame = _box_object("body", (18, 24, 22.5)), _box_object("flame", (20, 18, 19.7))
+    gap = 72.0
+    (b, f) = pl._group_positions([body, flame], None, gap, copies=4)
+    assert pl.copy_grid(4) == (2, 2) and pl.copy_grid(3) == (2, 2) and pl.copy_grid(1) == (1, 1)
+    assert len(b) == len(f) == 4
+    # Within a group: two columns and two rows, PIECE_GAP between neighbours.
+    xs, ys = sorted({x for x, _ in b}), sorted({y for _, y in b})
+    assert xs[1] - xs[0] == pytest.approx(18 + pl.PIECE_GAP) and ys[1] - ys[0] == pytest.approx(24 + pl.PIECE_GAP)
+    body.positions, flame.positions = b, f
+    bx0, by0, bx1, by1 = pl._plate_box(body)
+    fx0, _, fx1, _ = pl._plate_box(flame)
+    assert (bx1 - bx0, by1 - by0) == (pytest.approx(2 * 18 + pl.PIECE_GAP), pytest.approx(2 * 24 + pl.PIECE_GAP))
+    assert fx0 - bx1 == pytest.approx(gap)                  # the groups, not the copies, keep the clearance
+    # One copy is the plain row.
+    assert pl._group_positions([body, flame], None, gap) == [[xy] for xy in pl._row_positions([body, flame], None,
+                                                                                                  gap)]
+    with pytest.raises(ValueError, match="deep"):
+        pl._group_positions([_box_object("tall", (20, 200, 5))], None, gap, copies=4)

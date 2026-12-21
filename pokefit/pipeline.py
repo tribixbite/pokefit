@@ -14,6 +14,7 @@ import functools
 import itertools
 import json
 import logging
+import math
 import re
 import sys
 import time
@@ -189,6 +190,11 @@ class Params:
     # colours share layers: the Cyndaquil 297 min against 145 + pillars); SPLICED = each piece in turn by layer
     # round its own prime tower, the pieces' slices joined into one job (splice.py; not yet printed).
     one_plate: str = BY_OBJECT
+    # Copies of the figure on the plate (the print file only; analysis, pose and estimates are for one). A plate of
+    # pieces (`ALL_PIECES`) stands each piece's copies in a grid where that piece alone would stand: SPLICED = all
+    # copies of the first piece round its tower, then all of the next (4 Cyndaquil bodies, then 4 flames); BY_LAYER
+    # = every copy round one tower. BY_OBJECT cannot (every copy would need the extruder's clearance): ValueError.
+    copies: int = 1
     # How the print lies on the bed (printpose.py), not how the figure stands in the ball: None = turned so fewer
     # layers mix colours when that pays (`printpose.choose`), else [rx, ry, rz] degrees ([0, 0, 0] = upright).
     print_turn: list[float] | None = None
@@ -2832,7 +2838,10 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
         turn = turn_matrix(pose.turn)
         made = {**(made or {}), PRINT_TURN: list(pose.turn)}
     fixed = fixed_pieces(final)
+    copies = max(1, int(params.copies))
     if not fixed:
+        if positions is None and copies > 1:
+            positions = _figure_copies(written, turn, copies, settings or session.project.settings)
         return write_project(session.project, name, ext, written, out_path, positions=positions,
                              settings=with_tower(settings), made=made, turn=turn)
     # Every piece on one plate, one print by layer with the tower: the base as posed, each other piece on its peg.
@@ -2849,14 +2858,17 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
         gap, rod = seqprint.clearance(st)
         gap += SPLICE_MARGIN
         objects = _sequence_order(objects, rod)
-        for o, xy in zip(objects, _row_positions(objects, st, gap)):
-            o.positions = [xy]
+        for o, xys in zip(objects, _group_positions(objects, st, gap, copies)):
+            o.positions = xys
         one = objects[splice_piece]
         tx, ty = _splice_tower(objects, splice_piece, st, gap)
         st = {**st, "wipe_tower_x": [f"{tx:.2f}", *list(st.get("wipe_tower_x") or [])[1:]],
               "wipe_tower_y": [f"{ty:.2f}", *list(st.get("wipe_tower_y") or [])[1:]]}
         return write_objects(session.project, one.name, [one], out_path, st, made)
     if by_object:
+        if copies > 1:
+            raise ValueError("copies of a plate printed by object would each need the extruder's clearance: print "
+                             "it spliced or by layer")
         st = {**(settings if settings is not None else session.project.settings or {}), "print_sequence": "by object"}
         gap, rod = seqprint.clearance(st)
         objects = _sequence_order(objects, rod)
@@ -2869,20 +2881,37 @@ def _write_print(session: Session, params: Params, final: list[Part], scale: flo
             o.positions = [xy]
         return write_objects(session.project, name, objects, out_path, st, made)
     tower = with_tower(settings) if settings is not None else with_tower(session.project.settings)
-    for o, xy in zip(objects, _row_positions(objects, tower)):
-        o.positions = [xy]
+    for o, xys in zip(objects, _group_positions(objects, tower, copies=copies)):
+        o.positions = xys
     return write_objects(session.project, name, objects, out_path, front_wipe_tower(tower), made)
 
 
+def _figure_copies(parts: list[Part], turn: np.ndarray | None, copies: int,
+                   settings: dict | None) -> list[tuple[float, float]]:
+    """Plate XY of `copies` of a whole figure (`Params.copies`) in a grid on the plate, as it lies on the bed.
+    ValueError when they do not fit."""
+    v = np.vstack([p.vertices for p in parts if len(p.vertices)])
+    if turn is not None:
+        v = v @ turn.T
+    size = np.ptp(v, axis=0)
+    pos = grid_positions((float(size[0]), float(size[1])), copies, plate_size(settings))
+    if pos is None:
+        raise ValueError(f"{copies} copies do not fit on one plate")
+    return pos
+
+
 def _plate_box(o: PlateObject) -> tuple[float, float, float, float]:
-    """(x0, y0, x1, y1) an object covers on the plate at its first position (`item_transform`: a turned item is
-    centred on its position, one placed as it stands sits at its own origin)."""
+    """(x0, y0, x1, y1) an object covers on the plate, all its copies (`item_transform`: a turned item is centred
+    on its position, one placed as it stands sits at its own origin)."""
     lo, hi = _bed_extent(o)
-    x, y = o.positions[0]
-    if o.turn is not None:
-        w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
-        return x - w / 2, y - d / 2, x + w / 2, y + d / 2
-    return x + float(lo[0]), y + float(lo[1]), x + float(hi[0]), y + float(hi[1])
+    boxes = []
+    for x, y in o.positions:
+        if o.turn is not None:
+            w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
+            boxes.append((x - w / 2, y - d / 2, x + w / 2, y + d / 2))
+        else:
+            boxes.append((x + float(lo[0]), y + float(lo[1]), x + float(hi[0]), y + float(hi[1])))
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
 def _splice_tower(objects: list[PlateObject], k: int, settings: dict, gap: float) -> tuple[float, float]:
@@ -2977,6 +3006,50 @@ def _row_positions(objects: list[PlateObject], settings: dict | None,
     for w, (ox, oy) in zip(widths, offsets):
         out.append((x + w / 2 - ox, cy - oy))
         x += w + gap
+    return out
+
+
+def copy_grid(n: int) -> tuple[int, int]:
+    """(columns, rows) of `n` copies of a piece on a plate: as square as it goes, columns first (4 -> 2 x 2)."""
+    cols = max(1, math.ceil(math.sqrt(max(1, n))))
+    return cols, max(1, math.ceil(max(1, n) / cols))
+
+
+def _group_positions(objects: list[PlateObject], settings: dict | None, gap: float = PIECE_GAP,
+                     copies: int = 1) -> list[list[tuple[float, float]]]:
+    """Plate XY of every copy of each object: each object's `copies` in a `copy_grid` (`PIECE_GAP` apart) standing
+    where `_row_positions` stands one copy, the groups `gap` apart across the plate centre (a spliced plate: each
+    piece's copies print round its own tower, so only the groups need the extruder's clearance). ValueError when the
+    row is wider or a group deeper than the plate."""
+    copies = max(1, int(copies))
+    if copies == 1:
+        return [[xy] for xy in _row_positions(objects, settings, gap)]
+    cols, rows = copy_grid(copies)
+    cells = []
+    for o in objects:
+        lo, hi = _bed_extent(o)
+        cells.append((float(hi[0] - lo[0]), float(hi[1] - lo[1])))
+    # Stand-ins as wide and deep as each group lay the groups out as one copy each would be.
+    groups = []
+    for o, (w, d) in zip(objects, cells):
+        gw, gd = cols * w + (cols - 1) * PIECE_GAP, rows * d + (rows - 1) * PIECE_GAP
+        box = Part("group", 0, np.array([[-gw / 2, -gd / 2, 0.0], [gw / 2, gd / 2, 0.0], [0.0, 0.0, 1.0]]),
+                   np.array([[0, 1, 2]]))
+        groups.append(PlateObject(o.name, o.extruder, [box], [(0.0, 0.0)]))
+        _, depth = plate_size(settings)
+        if gd > depth - 2 * PLATE_EDGE:
+            raise ValueError(f"{copies} copies of {o.name} are {gd:.0f} mm deep: more than the plate ({depth:.0f} mm)")
+    out = []
+    for o, (w, d), (gx, gy) in zip(objects, cells, _row_positions(groups, settings, gap)):
+        lo, hi = _bed_extent(o)
+        # A turned item is centred on its position; one placed as it stands sits at its own origin (`_row_positions`).
+        ox, oy = (0.0, 0.0) if o.turn is not None else (float(lo[0] + hi[0]) / 2, float(lo[1] + hi[1]) / 2)
+        xys = []
+        for i in range(copies):
+            c, r = i % cols, i // cols
+            xys.append((gx + (c - (cols - 1) / 2) * (w + PIECE_GAP) - ox,
+                        gy + ((rows - 1) / 2 - r) * (d + PIECE_GAP) - oy))
+        out.append(xys)
     return out
 
 
@@ -4268,12 +4341,14 @@ def _slice_spliced(session: Session, params: Params, final: list[Part], scale: f
     assert a.print_file and b.print_file
     _, ga = seqprint.print_file_gcode(a.print_file)
     _, gb = seqprint.print_file_gcode(b.print_file)
-    joined = splice.splice(ga, gb, a.seconds, b.seconds)
+    # Piece A's print labels one object per copy (`Params.copies`): B's label ids and object masks follow them.
+    copies = max(1, int(params.copies))
+    joined = splice.splice(ga, gb, a.seconds, b.seconds, a_objects=copies)
     box = splice.extent(ga)                    # piece A with its supports and its prime tower
     radius = seqprint.clearance(settings)[0] - seqprint.CLEARANCE_MARGIN
     problems = splice.check(joined.gcode, box, joined.safe_z - splice.SAFE_LIFT, radius)
     dst = Path(a.print_file).with_name(Path(export_name).name)
-    splice.rewrite_file(a.print_file, b.print_file, dst, joined.gcode, 1)
+    splice.rewrite_file(a.print_file, b.print_file, dst, joined.gcode, copies)
     out = a.to_dict()
     out["print_file"] = str(dst)
     out["seconds"] = a.seconds + b.seconds
@@ -4285,7 +4360,7 @@ def _slice_spliced(session: Session, params: Params, final: list[Part], scale: f
     if problems:
         out["ok"] = False
         out["error"] = "the joined print moves near the finished piece: " + "; ".join(problems[:3])
-    out["splice"] = {"pieces": count, "seconds": [a.seconds, b.seconds], "layers": joined.layers,
+    out["splice"] = {"pieces": count, "copies": copies, "seconds": [a.seconds, b.seconds], "layers": joined.layers,
                      "safe_z": joined.safe_z, "problems": problems}
     return out
 

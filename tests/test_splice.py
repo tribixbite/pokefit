@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import zipfile
 from pathlib import Path
 
@@ -134,3 +135,21 @@ def test_a_gcode_without_markers_is_refused() -> None:
         sp.cut("G1 X0 Y0\n")
     with pytest.raises(ValueError, match="load line"):
         sp.load_sequence([";===== prepare print temperature and material", "M620.10 A0"])
+
+
+def test_filaments_only_b_prints_are_listed_in_the_joined_slice_info() -> None:
+    a = ('<config>\n  <plate>\n    <metadata key="prediction" value="600"/>\n'
+         '    <filament id="2" type="PLA" color="#057748" used_m="1.00" used_g="3.00"/>\n'
+         '    <filament id="4" type="PLA" color="#E9D0BF" used_m="2.00" used_g="6.00"/>\n'
+         '    <object identify_id="100" name="body" skipped="false" />\n  </plate>\n</config>\n')
+    b = ('<config>\n  <plate>\n    <metadata key="prediction" value="300"/>\n'
+         '    <filament id="1" type="PLA" color="#F72323" used_m="0.50" used_g="1.50"/>\n'
+         '    <filament id="4" type="PLA" color="#E9D0BF" used_m="0.10" used_g="0.30"/>\n'
+         '    <filament id="5" type="PLA" color="#F4EE2A" used_m="0.40" used_g="1.20"/>\n'
+         '    <object identify_id="100" name="flame" skipped="false" />\n  </plate>\n</config>\n')
+    merged = sp.merge_slice_info(a, b, 4)
+    ids = [int(m) for m in re.findall(r'<filament id="(\d+)"', merged)]
+    assert ids == [1, 2, 4, 5]                               # every filament the job prints, in order, once
+    assert 'id="4" type="PLA" color="#E9D0BF" used_m="2.10" used_g="6.30"' in merged
+    assert '<filament id="1" type="PLA" color="#F72323" used_m="0.50"' in merged
+    assert '<object identify_id="104" name="flame"' in merged

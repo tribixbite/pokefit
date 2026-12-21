@@ -221,6 +221,12 @@ def _sum_attr(xml: str, tag: str, key: str, add: dict[str, dict[str, float]], at
     return re.sub(rf"<{tag} [^>]*/>", one, xml)
 
 
+def _filament_id(element: str) -> int:
+    """The id of a slice_info `<filament id=".." .../>` element."""
+    m = re.search(r'id="(\d+)"', element)
+    return int(m.group(1)) if m else 0
+
+
 def merge_slice_info(a: str, b: str, a_objects: int) -> str:
     """A's `Metadata/slice_info.config` with B's time, weight and filament use added and B's objects listed."""
     def meta(xml: str, key: str) -> float:
@@ -233,6 +239,24 @@ def merge_slice_info(a: str, b: str, a_objects: int) -> str:
     used = {m.group(1): {"used_m": float(m.group(2)), "used_g": float(m.group(3))}
             for m in re.finditer(r'<filament id="(\d+)"[^>]*used_m="([\d.]+)" used_g="([\d.]+)"', b)}
     out = _sum_attr(out, "filament", "id", used, ("used_m", "used_g"))
+    # Filaments only B prints (the flames' red and yellow beside a body's green) must be listed too: the printer's
+    # spool mapping (and beambam's plan) reads this list, and a filament missing from it has no spool at its `T`.
+    have = {m.group(1) for m in re.finditer(r'<filament id="(\d+)"', out)}
+    extra = [m.group(0) for m in re.finditer(r'<filament id="(\d+)"[^>]*/>', b) if m.group(1) not in have]
+    if extra:
+        own = list(re.finditer(r'<filament id="\d+"[^>]*/>', out))
+        if own:
+            indent = out[:own[0].start()].rsplit("\n", 1)[-1]
+            between = [out[p.end():q.start()] for p, q in zip(own, own[1:])]
+            if all(not s.strip() for s in between):
+                # One run of filament elements (as Bambu writes them): rewritten in filament order.
+                every = sorted([m.group(0) for m in own] + extra, key=_filament_id)
+                out = out[:own[0].start()] + ("\n" + indent).join(every) + out[own[-1].end():]
+            else:
+                out = out[:own[-1].end()] + "".join("\n" + indent + el for el in extra) + out[own[-1].end():]
+        else:
+            i = out.rindex("</plate>")
+            out = out[:i] + "".join("  " + el + "\n  " for el in extra) + out[i:]
     objs = []
     for m in re.finditer(r'<object identify_id="(\d+)"([^>]*)/>', b):
         objs.append(f'<object identify_id="{int(m.group(1)) + a_objects}"{m.group(2)}/>')

@@ -522,11 +522,9 @@ exist only on the original Windows machine (ask the user for the files).
        PETG C2, cream C3, slots [0,6,9,10,4]. User: the 8.12 peg does not go in, "corners are a bit rounded".
        New `Params.peg_extra` (mm a side on top of `peg_clearance`) and `peg_round` (corner radius; `_round_peg`
        cuts the corners with a boolean, since a peg's walls can be single triangles). Flame with pink A1 stopped at
-       0 % (user: "use red not pink"). PRINTING: `printed/cyndaquil/flame4_red.gcode.3mf` = the same JSON with
-       print_piece 1 (strengthen 0 as flame2), peg_extra 0.05, peg_round 1.0, filament_map {"1":13,"5":12,...}:
-       red D1 + yellow C4 (the user's choice: B1's yellow shares D1's inlet, 26 reloads), slots [12,6,9,10,11],
-       peg 8.02 x 8.00, corners 0.35 mm in (scratchpad `peg_round_check.py`), 31 min. Next: does it fit? If so, consider
-       rounding by default (`JOIN_PEG_ROUND`) and the UI control; neither is done.
+       0 % (user: "use red not pink"). Red flame `flame4_red` (peg_extra 0.05 = 8.02 x 8.00, round 1.0) printed;
+       the user had to trim ~0.1 mm a side to fit ("0.1 mm per side"): peg_extra 0.15 -> 7.83 x 7.81 measured
+       (scratchpad `peg_round_check.py`). Next: consider rounding by default (`JOIN_PEG_ROUND`) + UI control.
        Note: `_stand_on_peg`'s narrowing is a vertex move weighted by height: a peg whose walls have no vertices
        between end and shoulder comes out tapered, not narrowed (seen on a test box; the Cyndaquil's peg is dense).
        TODO (engine): the press deforms a joint's socket non-rigidly; with `join_apart` the conform step should
@@ -536,10 +534,15 @@ exist only on the original Windows machine (ask the user for the files).
        and PETG cream came out where blue and black were meant). Make it tray numbers (UI + engine) or re-check.
      - Detail: the earlier body printed upright (before the pose feature); this one 49.8° tipped (layers across the
        face, supported side) by the auto pose, which weighs time only. Open: offer upright / a quality weight.
-   - BUILT, NOT PRINTED: spliced plates (`splice.py`, `Params.one_plate` "spliced", the user's other route): each
-     piece by layer round its own tower, two slices joined. Same Cyndaquil settings: Bambu 130 + 33 = 163 min,
-     33.2 g; `check` clean (it caught a 59 mm gap from supports -> `SPLICE_MARGIN` 10, and a Z1 travel from the
-     load line past A -> travel at the safe height first). Evidence: scratchpad `splice2/`, `splice_recheck.py`.
+   - SPLICED 4x CYNDAQUIL, WAITING FOR THE USER'S OK (first spliced print ever): `Params.copies` (4 bodies round
+     their tower, then 4 flames round theirs, 2x2 grids `copy_grid`, groups 72 mm apart: `_group_positions`). File
+     `printed/cyndaquil/splice4x.gcode.3mf` from scratchpad `seq_real.py ... auto '{"one_plate":"spliced","copies":4,
+     "bend":0,"flat_depth":0,"flat_fill":0,"strengthen":3,"supports":"auto","filament_map":{"1":13,"2":7,"3":10,"4":11,
+     "5":12},"print_turn":[0,0,0],"nozzles":[1,2,1,1,2],"peg_extra":0.15,"peg_round":1.0}'`: 234 min (178 + 56), 49.6 g,
+     211 layers, unprimed 0, check clean, slots [12,6,9,10,11]. The flame gets strengthen 3 here (printed flames had
+     0: +0.7 % volume, +0.5 mm on its widest; one Params for both pieces). Fixed on the way: `merge_slice_info`
+     dropped filaments only B prints (red/yellow missing from slice_info = no spool mapping). Previews: scratchpad
+     `gcode_preview.py FILE PREFIX end L20 P50 P75`. Earlier 2-piece splice (never printed): 163 min.
      To learn on a print: whether the mid-job load (M620/T/M621) and the G130 load line behave as at the start.
      Open: the 15 mm sparse pillars are untested in print; the bed view orders pieces as the plate, not as `_sequence_order` when the rod
      forces the tallest last; the site (beambam slice) prints the plate by layer (`plate_by_object` false there).
