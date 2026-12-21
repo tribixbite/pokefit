@@ -15,11 +15,22 @@ along a short seam (`compactness`: seam length / sqrt(area), 2 sqrt(pi) for a fl
 out from the body is well under that). `suggest` takes the best that also cuts cleanly (`misplaced`), then looks for
 more among the colours left.
 
-The cut. A plane through the seam: the plane of the seam's points (PCA) and the line from the seam to the group,
+The cut, flat. A plane through the seam: the plane of the seam's points (PCA) and the line from the seam to the group,
 each refined by Nelder-Mead on a smooth count of the group's triangles below the plane and the rest's above it
 (near the group only), and scored by what a real cut would take (`misplaced`: the triangles on the group's side
 connected to it). The solid (`manifold3d`, the browser's WASM build too) is trimmed by the plane; the connected
 pieces of that side that are mostly the group's colours are the piece, the rest stays with the body.
+
+The cut along the seam (`fit_shell`), when no plane separates the colours cleanly (a flame over a back and a head):
+seen along an axis d, the region covers an outline; the piece is the solid inside that outline (a prism along d) and
+above the region's own surface swept `SHELL` print mm down by a ball (`_under`): a shell at least that thick under its
+paint, which slides out along d (so it goes in along d too). Its walls run through the seam itself, so the surface
+splits at the paint's edge wherever the region is a height field along d; what d cannot reach (body surface inside the
+outline over the underside: under an overhang, or over the region) is what such a cut gets wrong, and d is the axis
+that gets least wrong (a search over the sphere, then refined). The body keeps a recess as deep as the shell; the
+piece is `CLEAR` smaller a side and underneath (joinpieces narrows only the peg). The peg stands on a flat landing
+flattened into the underside where the body under it is thickest (`_shell_peg`). A flat cut that is clean
+(`FLAT_CLEAN`) is kept: a plane is simpler to print and fit.
 
 Peg and socket. On the cut, where the piece's section (inset by `PEG_MARGIN`) and the body's (inset by `WALL`)
 overlap: a square at the overlap's pole of inaccessibility, along its minimum rectangle, as large as fits up to
@@ -31,16 +42,17 @@ piece's (or the body's) surface round the joint, so the joint adds no colour of 
 numpy, scipy, shapely, trimesh and manifold's plane trim and booleans only: runs in Pyodide."""
 from __future__ import annotations
 
-# TODO: flat cuts only. A colour group that wraps round the body (a Cyndaquil's flame over back and head: 20 % of it
-# on the wrong side of the best plane) needs a cut that follows the seam (the piece's surface offset inward, kept
-# insertable along the peg's axis), and a thin neck (a Charmander's tail tip, 2.8 mm) a smaller pin than PEG_SIDE_MIN.
+# TODO: a thin neck (a Charmander's flame on its 2.8 mm tail tip) holds no socket with walls round it: it would need
+# the socket in the piece and the peg on the body (joinpieces moves the peg's piece), or a pin under PEG_SIDE_MIN.
 
 import itertools
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
+import shapely
 import trimesh
+from scipy import ndimage
 from scipy.optimize import minimize
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -53,14 +65,16 @@ from .model3mf import Part, remesh_part
 from .paint import attr_paint, distinct_attrs, encode_tree
 from .planar import layer_regions
 from .repair import repaired
-from .shell import from_manifold, to_manifold
+from .shell import extrude, from_manifold, to_manifold
 
 MIN_SHARE = 0.03           # a piece's colours cover at least this share of the surface ...
 MAX_SHARE = 0.5            # ... and at most this (the body keeps the larger part)
 CONNECTED = 0.6            # the piece's region (its colours' largest connected patch group) holds this share of them
 MAX_COLOURS = 4            # colours in one suggested piece
-MISPLACED_MAX = 0.2        # share of a piece's area a flat cut may get wrong (its colour left on the body + body taken)
-SUGGEST_COMPACT = 3.0      # suggested pieces meet the body along a seam at most this long (`compactness`)
+MISPLACED_MAX = 0.2        # share of a piece's area a cut may get wrong (its colour left on the body + body taken)
+# Suggested pieces meet the body along a seam at most this long (`compactness`): a loose cap now that a cut can follow
+# the seam (the Cyndaquil's red flame: 4.5, its winding paint edge).
+SUGGEST_COMPACT = 6.0
 SUGGEST_MISPLACED = 0.12   # ... and cut at least this cleanly
 SUGGEST_SAVING = 0.75     # ... and need at most this share of the colour changes printing it whole (`changes`)
 ON_PLANE = 1e-3            # share of the figure's span within which a face's centroid lies on the cut
@@ -81,6 +95,21 @@ WALL = 1.2                 # print mm of body round and under the socket (3 wall
 FUSE = 0.1                 # print mm the peg reaches into the piece (and the socket past the cut) so they fuse / open
 SECTION = 0.05             # print mm off the cut where the sections are taken
 WELD = 1e-6                # share of the figure's size: vertices closer are one for the surface graph
+FLAT_CLEAN = 0.02          # a flat cut getting at most this share wrong is taken as it is (no cut along the seam)
+SHELL = 2.0                # print mm: a piece cut along the seam is at least this thick under its surface ...
+CLEAR = 0.15               # ... and this far (print mm) from the body's recess, a side and underneath
+SHELL_CELL = 0.15          # print mm: the cells its underside is built on
+SHELL_DIRS = 240           # axes tried for it (Fibonacci sphere), then refined ...
+SHELL_REFINE = (6.0, 3.0, 1.5)   # ... in steps of these degrees round the best few
+SHELL_GRID = 80            # cells across the region for the axis search's raster ...
+SHELL_SAMPLE = 20000       # ... body faces sampled for it ...
+SHELL_POINTS = 40000       # ... and points on the region
+# What a share of the outline cut right through the figure (no body under the piece for a socket) weighs against
+# the share of the colours cut wrong, choosing the axis.
+THROUGH_WEIGHT = 0.1
+THROUGH_MAX = 0.5          # ... and the most of it a cut along the seam may cut through
+OUTLINE_CELL = 0.05        # print mm: the raster the outline of a cut along the seam is traced on ...
+OUTLINE_SMOOTH = 0.15      # ... and how far its teeth are smoothed (`footprint`)
 
 
 @dataclass
@@ -114,6 +143,13 @@ class Joint:
     angle: float
     side: float
     depth: float
+    # A cut along the seam: the outlines of the piece and of the body's recess (lines in the frame's xy), whose walls
+    # along the frame's z belong to the joint, and the undersides of both (`height_solid` grids: origin, cell, heights
+    # at the corners relative to the frame's z = 0), which do too.
+    walls: BaseGeometry | None = None
+    surfaces: list[tuple[np.ndarray, float, np.ndarray]] = field(default_factory=list)
+    lift: float = 0.0       # how far over the frame's z = 0 the piece's own landing lies (its clearance)
+    band: float = 0.0       # faces this close to the walls (in the frame's xy) are the cut's slivers: painted to match
 
     def box(self, half: float, z0: float, z1: float) -> trimesh.Trimesh:
         """A box along the square (half side `half`) from z0 to z1 in the cut's frame, in file coordinates."""
@@ -123,6 +159,18 @@ class Joint:
                           [0, 0, 0, 1.0]])
         b.apply_transform(np.linalg.inv(self.frame) @ place)
         return b
+
+    def _floor_near(self, xy: np.ndarray) -> np.ndarray:
+        """The lowest height surface (`surfaces[0]`, the recess's floor) within two cells of each point; inf off its
+        grid or where it has no height."""
+        origin, cell, nodes = self.surfaces[0]
+        low = ndimage.minimum_filter(np.where(np.isfinite(nodes), nodes, np.inf), size=5, mode="constant",
+                                     cval=np.inf)
+        ij = np.rint((xy - origin) / cell).astype(np.int64)
+        ok = (ij >= 0).all(axis=1) & (ij[:, 0] < nodes.shape[0]) & (ij[:, 1] < nodes.shape[1])
+        out = np.full(len(xy), np.inf)
+        out[ok] = low[ij[ok, 0], ij[ok, 1]]
+        return out
 
     def region(self, centres: np.ndarray, normals: np.ndarray, eps: float, band: float = 0.0) -> np.ndarray:
         """Faces (centroids, unit normals in file coordinates) on the cut, on the peg / in the socket, or (`band`)
@@ -134,9 +182,26 @@ class Joint:
         y = -(p[:, 0] - self.centre[0]) * s + (p[:, 1] - self.centre[1]) * c
         half = self.side / 2 + eps
         on_cut = (np.abs(p[:, 2]) < eps) & (np.abs(n[:, 2]) > 0.99)
-        in_box = (np.abs(x) <= half) & (np.abs(y) <= half) & (p[:, 2] >= -self.depth - eps) & (p[:, 2] <= eps)
-        near_cut = np.abs(p[:, 2]) < band
-        return on_cut | in_box | near_cut
+        in_box = (np.abs(x) <= half) & (np.abs(y) <= half) & (p[:, 2] >= -self.depth - eps) & \
+            (p[:, 2] <= self.lift + eps)
+        # The slivers of a flat cut lie along its plane; a cut along the seam has none there (that slab would cross
+        # the figure's surface far from the piece).
+        near_cut = np.abs(p[:, 2]) < (band if self.walls is None else 0.0)
+        out = on_cut | in_box | near_cut
+        tol = max(10 * eps, 1e-5 * float(np.abs(p).max(initial=1.0)))
+        for origin, cell, nodes in self.surfaces:
+            hz = height_at(origin, cell, nodes, p[:, :2])
+            out |= np.abs(p[:, 2] - np.nan_to_num(hz, nan=np.inf)) < tol
+        if self.walls is not None:
+            # A wall face lies on an outline (manifold's float32 vertices: within ~1e-6 of the size) and along z, no
+            # lower than the underside round it (which dips under the landing's level away from the peg; the figure's
+            # far side under the outline is lower still).
+            idx = np.flatnonzero(p[:, 2] > self._floor_near(p[:, :2]) - tol)
+            if len(idx):
+                d = shapely.distance(shapely.points(p[idx, :2]), self.walls)
+                beside = np.abs(n[idx, 2]) < 0.1
+                out[idx[(beside & (d < tol)) | (d < self.band)]] = True
+        return out
 
 
 @dataclass
@@ -146,9 +211,11 @@ class Piece:
     filaments: list[int]
     part: Part
     joint: Joint | None = None          # None for the body
-    misplaced: float = 0.0              # share of the piece's colour area the flat cut got wrong
+    misplaced: float = 0.0              # share of the piece's colour area the cut got wrong
     peg_mm: float = 0.0                 # print mm
     depth_mm: float = 0.0               # print mm
+    cut: str = "flat"                   # "flat" or "shell" (along the colour seam)
+    pocket_mm: float = 0.0              # shell: how deep the body's recess is at least (print mm)
 
 
 @dataclass
@@ -320,9 +387,9 @@ def candidates(surf: Surface, active: np.ndarray | None = None, exclude: set[int
     return sorted(out, key=lambda c: c.compactness)
 
 
-def misplaced(surf: Surface, in_s: np.ndarray, active: np.ndarray, normal: np.ndarray, offset: float) -> float:
-    """What a cut by the plane would get wrong, as a share of the group's area: the group's triangles not on the
-    piece (the triangles above the plane connected to triangles mostly of the group) and the body's on it."""
+def _flat_taken(surf: Surface, in_s: np.ndarray, active: np.ndarray, normal: np.ndarray, offset: float
+                ) -> np.ndarray:
+    """The faces a cut by the plane puts on the piece: those above it connected to faces mostly of the group."""
     # A face lying in the plane (a flat side the cut runs along) is on the cut, not above it: its centroid's distance
     # is rounding noise, or a slightly tilted normal's sliver of it.
     d = surf.centre @ normal - offset
@@ -332,7 +399,13 @@ def misplaced(surf: Surface, in_s: np.ndarray, active: np.ndarray, normal: np.nd
     n = int(label.max()) + 1
     s_area = np.bincount(label, weights=surf.area * (in_s & above), minlength=n)
     r_area = np.bincount(label, weights=surf.area * (~in_s & above), minlength=n)
-    taken = above & (s_area > r_area)[label]
+    return np.asarray(above & (s_area > r_area)[label], bool)
+
+
+def misplaced(surf: Surface, in_s: np.ndarray, active: np.ndarray, normal: np.ndarray, offset: float) -> float:
+    """What a cut by the plane would get wrong, as a share of the group's area: the group's triangles not on the
+    piece (`_flat_taken`) and the body's on it."""
+    taken = _flat_taken(surf, in_s, active, normal, offset)
     group = float(surf.area[in_s & active].sum()) or 1.0
     return float(surf.area[in_s & active & ~taken].sum() + surf.area[~in_s & active & taken].sum()) / group
 
@@ -400,6 +473,286 @@ def fit_plane(surf: Surface, in_s: np.ndarray, active: np.ndarray) -> tuple[np.n
     assert best is not None
     return best[1], best[2], best[0]
 
+
+@dataclass
+class Cut:
+    """How a piece comes off the body. `flat`: by the plane `normal . x = offset` (`normal` into the piece).
+    `shell`: along the colour seam (module doc): inside `outline` (the region's footprint: polygons in
+    `cut_frame(normal, 0)`'s xy), above `under` (heights along `normal` on cells `cell` wide from `origin` in that xy;
+    +inf where it takes nothing); `below`: the figure's next surface under `under` per cell (-inf where none was seen).
+    `misplaced`: the share of the region's area the cut gets wrong."""
+    kind: Literal["flat", "shell"]
+    normal: np.ndarray
+    offset: float
+    misplaced: float
+    outline: list[Polygon] = field(default_factory=list)
+    origin: np.ndarray = field(default_factory=lambda: np.zeros(2))
+    cell: float = 0.0
+    under: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    below: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    through: float = 0.0        # shell: the share of the outline it cuts right through the figure (`_ShellScore`)
+
+
+BIG = 1e18                 # "no height" inside the grey morphology (inf would turn into nan)
+
+
+def _fibonacci(n: int) -> np.ndarray:
+    """`n` unit vectors spread evenly over the sphere."""
+    i = np.arange(n) + 0.5
+    polar = np.arccos(1.0 - 2.0 * i / n)
+    turn = np.pi * (1.0 + np.sqrt(5.0)) * i
+    return np.c_[np.cos(turn) * np.sin(polar), np.sin(turn) * np.sin(polar), np.cos(polar)]
+
+
+def _sample_triangles(tri: np.ndarray, spacing: float, limit: int = 4_000_000) -> np.ndarray:
+    """Points over triangles (k, 3, 3) no further apart than `spacing` along their edges (a barycentric lattice),
+    the spacing widened when that would pass `limit` points."""
+    if not len(tri):
+        return np.zeros((0, 3))
+    edge = np.max(np.linalg.norm(tri - np.roll(tri, 1, axis=1), axis=2), axis=1)
+    area = float(np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1).sum()) / 2
+    spacing = max(spacing, float(np.sqrt(2.0 * area / limit)), 1e-12)
+    n = np.clip(np.ceil(edge / spacing), 1, 400).astype(np.int64)
+    out = [tri.mean(axis=1)]
+    for k in np.unique(n).tolist():
+        sel = tri[n == k]
+        i, j = np.meshgrid(np.arange(k + 1), np.arange(k + 1), indexing="ij")
+        keep = (i + j) <= k
+        a, b = i[keep] / k, j[keep] / k
+        e1, e2 = sel[:, 1] - sel[:, 0], sel[:, 2] - sel[:, 0]
+        out.append((sel[:, None, 0] + a[None, :, None] * e1[:, None] + b[None, :, None] * e2[:, None])
+                   .reshape(-1, 3))
+    return np.vstack(out)
+
+
+def _footprint_grid(xy: np.ndarray, cell: float, pad: int = 3) -> tuple[np.ndarray, np.ndarray]:
+    """The cells (`cell` wide) that points `xy` cover, gaps of a cell closed and holes filled, with the grid's
+    origin (the low corner)."""
+    lo = xy.min(axis=0) - pad * cell
+    ij = np.floor((xy - lo) / cell).astype(np.int64)
+    shape = tuple(int(x) for x in ij.max(axis=0) + pad + 1)
+    grid = np.zeros(shape, bool)
+    grid[ij[:, 0], ij[:, 1]] = True
+    grid = ndimage.binary_fill_holes(ndimage.binary_closing(grid, iterations=1))
+    return grid, lo
+
+
+def _disk(radius: float, cell: float) -> np.ndarray:
+    """A disc footprint of `radius` on cells `cell` wide (at least the centre cell)."""
+    r = max(0, int(np.ceil(radius / cell)))
+    i, j = np.mgrid[-r:r + 1, -r:r + 1]
+    return np.asarray(np.hypot(i, j) * cell <= radius + 1e-9, bool)
+
+
+def _under(env: np.ndarray, t: float, cell: float) -> np.ndarray:
+    """The piece's underside over cells `cell` wide: the region's lowest height per cell (`env`, +inf where none)
+    swept down by a ball of radius `t`, so the piece is at least `t` thick across its surface, not just along the
+    axis (a steep flank would otherwise be paper thin). +inf where no region is within `t`."""
+    r = max(1, int(np.ceil(t / cell)))
+    i, j = np.mgrid[-r:r + 1, -r:r + 1]
+    dist = np.hypot(i, j) * cell
+    foot = dist <= t + 1e-12
+    ball = np.where(foot, np.sqrt(np.maximum(t * t - dist * dist, 0.0)), 0.0)
+    src = np.where(np.isfinite(env), env, BIG)
+    out = ndimage.grey_erosion(src, footprint=foot, structure=ball, mode="constant", cval=BIG)
+    return np.where(out > BIG / 2, np.inf, out)
+
+
+def _cells(xy: np.ndarray, origin: np.ndarray, cell: float, shape: tuple[int, ...]
+           ) -> tuple[np.ndarray, np.ndarray]:
+    """Cell indices (k, 2) of points `xy` and whether each falls on the grid."""
+    ij = np.floor((xy - origin) / cell).astype(np.int64)
+    ok = (ij >= 0).all(axis=1) & (ij[:, 0] < shape[0]) & (ij[:, 1] < shape[1])
+    return np.where(ok[:, None], ij, 0), ok
+
+
+class _ShellScore:
+    """What a cut along the seam with axis d gets wrong (module doc), on a raster of the region's footprint and a
+    sample of the body's faces: the body's surface inside the outline and above the piece's underside, as a share of
+    the region's area. Its `key` adds a small preference between equally clean axes for a recess that does not open
+    downwards (the body prints upright: a recess facing down is an overhang)."""
+
+    def __init__(self, surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float):
+        tri = surf.v[surf.f[in_s]]
+        self.size = float(np.linalg.norm(np.ptp(tri.reshape(-1, 3), axis=0))) or 1.0
+        self.cell = self.size / SHELL_GRID
+        points = _sample_triangles(tri, 0.7 * self.cell, limit=400_000)
+        if len(points) > SHELL_POINTS:          # a dense sculpt: a random share still covers every cell
+            points = points[np.random.default_rng(1).choice(len(points), SHELL_POINTS, replace=False)]
+        self.points = points
+        body = np.flatnonzero(active & ~in_s)
+        if len(body) > SHELL_SAMPLE:
+            body = np.random.default_rng(0).choice(body, SHELL_SAMPLE, replace=False)
+        self.centres = surf.centre[body]
+        full = float(surf.area[active & ~in_s].sum())
+        part = float(surf.area[body].sum()) or 1.0
+        self.weights = surf.area[body] * (full / part)
+        self.region_area = float(surf.area[in_s].sum()) or 1.0
+        self.t = SHELL / scale
+
+    def __call__(self, d: np.ndarray) -> tuple[float, float]:
+        """(misplaced, through): the share of the region's area the cut along axis d gets wrong, and the share of
+        its outline where no body is left under the piece (the cut goes right through the figure there, as along a
+        flame seen from its side: no socket can go there)."""
+        r = cut_frame(d, 0.0)[:3, :3]
+        p = self.points @ r.T
+        grid, lo = _footprint_grid(p[:, :2], self.cell)
+        ij, _ = _cells(p[:, :2], lo, self.cell, grid.shape)
+        env = np.full(grid.shape, np.inf)
+        np.minimum.at(env, (ij[:, 0], ij[:, 1]), p[:, 2])
+        under = _under(env, self.t, self.cell)
+        inner = ndimage.binary_erosion(grid, iterations=1)
+        c = self.centres @ r.T
+        cij, ok = _cells(c[:, :2], lo, self.cell, grid.shape)
+        at = under[cij[:, 0], cij[:, 1]]
+        taken = ok & inner[cij[:, 0], cij[:, 1]] & (c[:, 2] > at)
+        held = np.zeros(grid.shape, bool)
+        low = ok & (c[:, 2] < at)
+        held[cij[low, 0], cij[low, 1]] = True
+        # A sample of the body's faces leaves gaps between cells: a cell is held when one near it is.
+        held = ndimage.binary_dilation(held, iterations=2)
+        through = float((inner & ~held).sum()) / max(int(inner.sum()), 1)
+        return float(self.weights[taken].sum()) / self.region_area, through
+
+    def key(self, d: np.ndarray) -> float:
+        wrong, through = self(d)
+        return wrong + THROUGH_WEIGHT * through + 0.01 * max(0.0, -float(d[2]))
+
+
+def _turned(d: np.ndarray, degrees: float, k: int = 8) -> np.ndarray:
+    """`k` directions `degrees` off d, evenly round it."""
+    u = _unit(np.cross(d, [1.0, 0.0, 0.0] if abs(d[0]) < 0.9 else [0.0, 1.0, 0.0]))
+    w = np.cross(d, u)
+    a = np.radians(degrees)
+    t = np.linspace(0.0, 2 * np.pi, k, endpoint=False)
+    return np.cos(a) * d[None] + np.sin(a) * (np.cos(t)[:, None] * u[None] + np.sin(t)[:, None] * w[None])
+
+
+def footprint(surf: Surface, in_s: np.ndarray, normal: np.ndarray, cell: float, smooth: float = 0.0
+              ) -> list[Polygon]:
+    """The region's outline seen along `normal` (polygons in `cut_frame(normal, 0)`'s xy, holes filled), traced on a
+    raster of `cell` (file units), then closed and opened by `smooth`: where the surface runs almost along `normal`
+    (a shell's flanks) the raster's teeth, a cell wide in the outline, are millimetres long on the surface, and cut it
+    into strips."""
+    import contourpy
+
+    r = cut_frame(normal, 0.0)[:3, :3]
+    xy = (_sample_triangles(surf.v[surf.f[in_s]], 0.7 * cell) @ r.T)[:, :2]
+    grid, lo = _footprint_grid(xy, cell)
+    z = ndimage.gaussian_filter(grid.astype(np.float64), 0.7)
+    xs = lo[0] + (np.arange(grid.shape[0]) + 0.5) * cell
+    ys = lo[1] + (np.arange(grid.shape[1]) + 0.5) * cell
+    gen = contourpy.contour_generator(x=xs, y=ys, z=z.T, fill_type=contourpy.FillType.OuterOffset)
+    filled = gen.filled(0.5, 2.0)
+    polys = []
+    for pts, offs in zip(filled[0], filled[1]):
+        cuts = np.asarray(offs, np.int64)
+        ring = np.asarray(pts)[int(cuts[0]):int(cuts[1])]
+        if len(ring) < 4:
+            continue
+        poly = Polygon(ring).buffer(0)
+        for g in getattr(poly, "geoms", [poly]):
+            if isinstance(g, Polygon) and g.area > 4 * cell * cell:
+                polys.append(Polygon(g.exterior))
+    if smooth > 0 and polys:
+        merged = unary_union(polys).buffer(smooth).buffer(-smooth).buffer(-smooth).buffer(smooth)
+        polys = [Polygon(g.exterior) for g in getattr(merged, "geoms", [merged])
+                 if isinstance(g, Polygon) and g.area > 4 * cell * cell]
+    return [shapely.geometry.polygon.orient(q.simplify(0.25 * cell), 1.0) for q in polys]
+
+
+def fit_shell(surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float) -> Cut:
+    """The cut along the seam (module doc) whose axis gets least wrong: `SHELL_DIRS` axes, then the best few refined
+    in `SHELL_REFINE` steps; its outline traced at `OUTLINE_CELL` and its underside on cells of `SHELL_CELL` print mm,
+    with the figure's next surface under it (for the socket)."""
+    score = _ShellScore(surf, in_s, active, scale)
+    dirs = _fibonacci(SHELL_DIRS)
+    keys = np.array([score.key(d) for d in dirs])
+    best: tuple[float, np.ndarray] | None = None
+    for start in np.argsort(keys)[:4]:
+        d, k = dirs[start], float(keys[start])
+        for step in SHELL_REFINE:
+            moved = True
+            while moved:
+                moved = False
+                for e in _turned(d, step):
+                    ke = score.key(e)
+                    if ke < k - 1e-9:
+                        d, k, moved = _unit(e), ke, True
+        if best is None or k < best[0]:
+            best = (k, d)
+    assert best is not None
+    d = best[1]
+    r = cut_frame(d, 0.0)[:3, :3]
+    cell = SHELL_CELL / scale
+    p = _sample_triangles(surf.v[surf.f[in_s]], 0.7 * cell) @ r.T
+    origin = p[:, :2].min(axis=0) - 4 * cell
+    shape = tuple(int(x) for x in np.floor((p[:, :2].max(axis=0) - origin) / cell) + 5)
+    ij, _ = _cells(p[:, :2], origin, cell, shape)
+    env = np.full(shape, np.inf)
+    np.minimum.at(env, (ij[:, 0], ij[:, 1]), p[:, 2])
+    under = _under(env, SHELL / scale, cell)
+    # The figure's next surface under the underside, per cell: how deep a socket can go.
+    q = _sample_triangles(surf.v[surf.f], 0.7 * cell) @ r.T
+    qij, ok = _cells(q[:, :2], origin, cell, shape)
+    ok &= q[:, 2] < under[qij[:, 0], qij[:, 1]]
+    below = np.full(shape, -np.inf)
+    np.maximum.at(below, (qij[ok, 0], qij[ok, 1]), q[ok, 2])
+    wrong, through = score(d)
+    return Cut("shell", d, 0.0, wrong, footprint(surf, in_s, d, OUTLINE_CELL / scale, OUTLINE_SMOOTH / scale),
+               origin, cell, under, below,
+               through)
+
+
+def best_cut(surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float) -> Cut:
+    """The flat cut when it is clean (`FLAT_CLEAN`), else the cut along the seam when it is cleaner, cuts through
+    the figure under at most `THROUGH_MAX` of its outline and has room for a peg (`peg_room`), else the flat cut (the
+    Cyndaquil's red flame: flat 4.7 % wrong; along the seam 1.3 %, but only as a slab through the figure seen from
+    below, the spikes overhanging its back too closely to lift off it from behind). ValueError when the group does not
+    touch the rest of the surface."""
+    normal, offset, wrong = fit_plane(surf, in_s, active)
+    flat = Cut("flat", normal, offset, wrong)
+    if wrong <= FLAT_CLEAN:
+        return flat
+    shell = fit_shell(surf, in_s, active, scale)
+    if shell.outline and shell.misplaced < wrong - 0.005 and shell.through <= THROUGH_MAX \
+            and peg_room(shell, scale, _size(surf, in_s)):
+        return shell
+    return flat
+
+
+def _size(surf: Surface, in_s: np.ndarray) -> float:
+    """The region's size: its bounding box's diagonal (file units)."""
+    return float(np.linalg.norm(np.ptp(surf.v[surf.f[in_s]].reshape(-1, 3), axis=0))) if in_s.any() else 0.0
+
+
+def piece_faces(surf: Surface, in_s: np.ndarray, active: np.ndarray, cut: Cut) -> np.ndarray:
+    """The faces of the surface the cut puts on the piece: what the colour-change estimate counts (a piece that takes
+    strips of the body's colours prints them too: a Squirtle's shell cut along its seam took 6 % of white rim, and
+    its layers then swapped colours as often as the whole figure's)."""
+    if cut.kind == "flat":
+        return _flat_taken(surf, in_s, active, cut.normal, cut.offset)
+    p = surf.centre @ cut_frame(cut.normal, 0.0)[:3, :3].T
+    ij, ok = _cells(p[:, :2], cut.origin, cut.cell, cut.under.shape)
+    idx = np.flatnonzero(active & ~in_s & ok & (p[:, 2] > cut.under[ij[:, 0], ij[:, 1]]))
+    taken = np.zeros(len(surf.f), bool)
+    if len(idx):
+        # Inside the outline, past the band along it where the cut's slivers are painted to match (`Joint.band`).
+        whole = unary_union(cut.outline)
+        pts = shapely.points(p[idx, :2])
+        keep = shapely.contains(whole, pts) & (shapely.distance(pts, whole.boundary) > OUTLINE_SMOOTH * cut.cell
+                                                / SHELL_CELL)
+        taken[idx[keep]] = True
+    return np.asarray(active & (in_s | taken), bool)
+
+
+def outline_width(cut: Cut) -> float:
+    """How wide a cut along the seam's outline is where it is widest inside (its largest inscribed circle)."""
+    if not cut.outline:
+        return 0.0
+    poly = max(cut.outline, key=lambda q: q.area)
+    pole = polylabel(poly, tolerance=1e-3 * float(np.sqrt(poly.area)))
+    return 2.0 * float(poly.exterior.distance(pole))
 
 def changes(surf: Surface, mask: np.ndarray, axis: np.ndarray, step: float) -> int:
     """About how many filament changes printing the faces `mask` takes, layer by layer (`step` file units) along
@@ -479,10 +832,12 @@ def _split_changes(surf: Surface, regions: list[tuple[np.ndarray, np.ndarray]], 
 
 def suggest(surf: Surface, step: float, max_pieces: int = MAX_PIECES, min_seam: float = 0.0,
             names: dict[int, str] | None = None) -> Suggestion:
-    """Colour groups for a split (module doc): each piece the most cleanly cut candidate whose seam is at least
-    `min_seam` wide (a peg and its socket's walls fit: `seam_width`) and that brings the estimated colour changes to
-    at most `SUGGEST_SAVING` of the best so far; `step`: one layer in file units. `names`: a colour's name per
-    filament for the reasons in `Suggestion.skipped` (filament numbers otherwise)."""
+    """Colour groups for a split (module doc): each piece the most cleanly cut candidate (`best_cut`: flat, or along
+    the seam) whose seam is at least `min_seam` wide (a peg and its socket's walls fit: `seam_width`, `outline_width`)
+    and that brings the estimated colour changes to at most `SUGGEST_SAVING` of the best so far; `step`: one layer in
+    file units (`LAYER` print mm, which gives the print scale). `names`: a colour's name per filament for the reasons
+    in `Suggestion.skipped` (filament numbers otherwise)."""
+    scale = LAYER / step if step > 0 else 1.0
     active = np.ones(len(surf.f), bool)
     taken: set[int] = set()
     pieces: list[list[int]] = []
@@ -501,29 +856,31 @@ def suggest(surf: Surface, step: float, max_pieces: int = MAX_PIECES, min_seam: 
                 break
             in_s = region(surf, cand.filaments, active)
             try:
-                normal, _, wrong = fit_plane(surf, in_s, active)
+                cut = best_cut(surf, in_s, active, scale)
             except ValueError:
                 continue
-            if wrong > SUGGEST_MISPLACED:
+            if cut.misplaced > SUGGEST_MISPLACED:
                 continue
-            width = seam_width(surf, in_s, active, normal)
+            normal = cut.normal
+            width = seam_width(surf, in_s, active, normal) if cut.kind == "flat" else outline_width(cut)
             if width < min_seam:
                 skipped.append(f"{label(cand.filaments)}: the seam is {width / max(min_seam, 1e-12):.0%} of the "
                                "width a peg and its socket need")
                 continue
-            cost = _split_changes(surf, [*regions, (in_s, normal)], step)
+            faces = piece_faces(surf, in_s, active, cut)
+            cost = _split_changes(surf, [*regions, (faces, normal)], step)
             if cost > SUGGEST_SAVING * best:
                 skipped.append(f"{label(cand.filaments)}: cuts cleanly, but its layers print about as many colour "
                                f"changes either way ({cost} split vs {best})")
             elif found is None or cost < found[1]:
-                found = (cand, cost, in_s, normal)
+                found = (cand, cost, faces, normal)
         if found is None:
             break
-        cand, best, in_s, normal = found
+        cand, best, faces, normal = found
         pieces.append(list(cand.filaments))
-        regions.append((in_s, normal))
+        regions.append((faces, normal))
         taken |= set(cand.filaments)
-        active &= ~in_s
+        active &= ~faces
     if not pieces:
         return Suggestion([], whole, whole, skipped)
     body = sorted(int(c) for c in np.unique(surf.filament) if int(c) not in taken)
@@ -656,7 +1013,8 @@ def _paint_joints(part: Part, joints: list[Joint], default: int, eps: float, ban
         inv = np.linalg.inv(j.frame)
         middle = inv[:3, :3] @ np.array([j.centre[0], j.centre[1], 0.0]) + inv[:3, 3]
         near = ~region & (np.linalg.norm(centres - middle, axis=1) <= 1.5 * j.side + 2 * eps)
-        pool = near if near.any() else ~region
+        # A cut along the seam runs round the whole piece: its faces take the part's own main colour.
+        pool = near if near.any() and j.walls is None else ~region
         if not pool.any():
             continue
         colour = int(np.bincount(fil[pool], weights=area[pool]).argmax())
@@ -720,6 +1078,201 @@ def _cut_once(body: Any, normal: np.ndarray, offset: float, tree: cKDTree, in_s:
     return piece_m, rest, place_joint(piece_mesh, from_manifold(rest), normal, offset, scale)
 
 
+def _prism(outline: list[Polygon], normal: np.ndarray, floor: float, top: float) -> Any:
+    """The solid inside `outline` (in `cut_frame(normal, 0)`'s xy) along `normal` from `floor` to `top`."""
+    rings = []
+    for poly in outline:
+        poly = shapely.geometry.polygon.orient(poly, 1.0)
+        rings.append(np.asarray(poly.exterior.coords)[:-1, :2])
+        rings.extend(np.asarray(h.coords)[:-1, :2] for h in poly.interiors)
+    mesh = from_manifold(extrude(rings, top - floor))
+    mesh.apply_transform(np.linalg.inv(cut_frame(normal, 0.0)) @ trimesh.transformations.translation_matrix(
+        [0.0, 0.0, floor]))
+    return to_manifold(mesh)
+
+
+def _node_heights(cells: np.ndarray, cap: float) -> np.ndarray:
+    """Heights at the grid's corners from heights per cell: the lowest of the (up to four) cells round each corner,
+    so the surface through them stays under every cell's height; at most `cap`."""
+    pad = np.pad(cells, 1, constant_values=np.inf)
+    nodes = np.minimum.reduce([pad[:-1, :-1], pad[:-1, 1:], pad[1:, :-1], pad[1:, 1:]])
+    return np.minimum(nodes, cap)
+
+
+def height_solid(origin: np.ndarray, cell: float, nodes: np.ndarray, top: float) -> trimesh.Trimesh:
+    """The solid between the height field `nodes` (heights at the corners of cells `cell` wide from `origin`; each cell
+    split along its (0, 0)-(1, 1) diagonal: `height_at`) and the plane z = `top`, over the grid's rectangle, closed by
+    walls round it and a fan on top."""
+    nx, ny = nodes.shape
+    gi, gj = np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij")
+    bottom = np.column_stack([origin[0] + gi.ravel() * cell, origin[1] + gj.ravel() * cell, nodes.ravel()])
+
+    def idx(i: np.ndarray, j: np.ndarray) -> np.ndarray:
+        return i * ny + j
+
+    mi, mj = np.meshgrid(np.arange(nx - 1), np.arange(ny - 1), indexing="ij")
+    ci, cj = mi.ravel(), mj.ravel()
+    a, b, c, d = idx(ci, cj), idx(ci + 1, cj), idx(ci + 1, cj + 1), idx(ci, cj + 1)
+    faces = [np.c_[a, c, b], np.c_[a, d, c]]                        # facing down
+    # The rim, anticlockwise from above.
+    ring_i = np.concatenate([np.arange(nx - 1), np.full(ny - 1, nx - 1), np.arange(nx - 1, 0, -1), np.zeros(ny - 1,
+                                                                                                         np.int64)])
+    ring_j = np.concatenate([np.zeros(nx - 1, np.int64), np.arange(ny - 1), np.full(nx - 1, ny - 1),
+                             np.arange(ny - 1, 0, -1)])
+    rim = idx(ring_i, ring_j)
+    n0, k = len(bottom), len(rim)
+    tops = np.column_stack([bottom[rim, :2], np.full(k, top)])
+    centre = np.array([[origin[0] + (nx - 1) * cell / 2, origin[1] + (ny - 1) * cell / 2, top]])
+    t0 = n0 + np.arange(k)
+    t1 = n0 + (np.arange(k) + 1) % k
+    b1 = np.roll(rim, -1)
+    faces += [np.c_[rim, b1, t1], np.c_[rim, t1, t0], np.c_[np.full(k, n0 + k), t0, t1]]
+    return trimesh.Trimesh(np.vstack([bottom, tops, centre]), np.vstack(faces), process=False)
+
+
+def height_at(origin: np.ndarray, cell: float, nodes: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """The height field of `height_solid` at points `xy` (nan off the grid), exactly as its triangles run."""
+    f = (xy - origin) / cell
+    i = np.floor(f[:, 0]).astype(np.int64)
+    j = np.floor(f[:, 1]).astype(np.int64)
+    ok = (i >= 0) & (j >= 0) & (i < nodes.shape[0] - 1) & (j < nodes.shape[1] - 1)
+    i, j = np.where(ok, i, 0), np.where(ok, j, 0)
+    u, v = f[:, 0] - i, f[:, 1] - j
+    ha, hb, hc, hd = nodes[i, j], nodes[i + 1, j], nodes[i + 1, j + 1], nodes[i, j + 1]
+    z = np.where(u >= v, ha + u * (hb - ha) + v * (hc - hb), ha + v * (hd - ha) + u * (hc - hd))
+    return np.where(ok, z, np.nan)
+
+
+def _inside(cut: Cut) -> np.ndarray:
+    """Which cells of a cut along the seam's grid have their centre inside its outline."""
+    nx, ny = cut.under.shape
+    gx = cut.origin[0] + (np.arange(nx) + 0.5) * cut.cell
+    gy = cut.origin[1] + (np.arange(ny) + 0.5) * cut.cell
+    return np.asarray(shapely.contains_xy(unary_union(cut.outline), *np.meshgrid(gx, gy, indexing="ij")), bool)
+
+
+def peg_room(cut: Cut, scale: float, size: float) -> bool:
+    """Whether a peg and socket fit under a cut along the seam (`_shell_peg` on its maps, not checked on the
+    solid); `size`: the region's size (file units)."""
+    try:
+        _shell_peg(cut, _inside(cut), None, scale, size)
+    except ValueError:
+        return False
+    return True
+
+
+def _shell_peg(cut: Cut, inside: np.ndarray, body: Any | None, scale: float, size: float
+               ) -> tuple[tuple[int, int], float, float, float]:
+    """Where the peg and socket of a cut along the seam go: (cell, side, depth, the landing's height). The landing is
+    flat, at the piece's lowest underside round the peg (`PEG_MARGIN` of piece round it, inside the outline); the socket
+    goes down from it with `WALL` of body round and under it, checked against the body (manifold). Largest peg first
+    (`PEG_SIDE_MAX` down to `PEG_SIDE_MIN`, at most 0.45 of the region's size), then the deepest socket, then the most
+    central. `body` None: the first that the maps allow, unchecked. ValueError when none fits."""
+    mm = 1.0 / scale
+    under = np.where(np.isfinite(cut.under), cut.under, BIG)
+    below = np.where(np.isfinite(cut.below), cut.below, -BIG)
+    edt = ndimage.distance_transform_edt(inside) * cut.cell
+    frame0 = cut_frame(cut.normal, 0.0)
+    top = min(PEG_SIDE_MAX * mm, 0.45 * size)
+    for side in np.linspace(top, PEG_SIDE_MIN * mm, 11):
+        if side < PEG_SIDE_MIN * mm - 1e-9:
+            continue
+        land = (side / 2 + PEG_MARGIN * mm) * np.sqrt(2.0)
+        sock = (side / 2 + WALL * mm) * np.sqrt(2.0)
+        # Squares round the discs (separable, so fast on a fine grid; a little stricter than the discs).
+        level = ndimage.minimum_filter(under, size=2 * int(np.ceil(land / cut.cell)) + 1, mode="constant", cval=BIG)
+        floor = ndimage.maximum_filter(below, size=2 * int(np.ceil(sock / cut.cell)) + 1, mode="constant", cval=-BIG)
+        room = level - WALL * mm - floor
+        deepest = min(PEG_DEPTH * mm, max(PEG_DEPTH_MIN * mm, 0.75 * float(side)))
+        ok = (edt >= land) & (level < BIG / 2) & (room >= PEG_DEPTH_MIN * mm)
+        if not ok.any():
+            continue
+        cand = np.flatnonzero(ok.ravel())
+        rank = np.minimum(room.ravel()[cand], deepest) + 0.01 * edt.ravel()[cand]
+        for flat in cand[np.argsort(-rank)][:6].tolist():
+            i, j = np.unravel_index(flat, inside.shape)
+            depth = float(np.floor(min(room[i, j], deepest) / (0.5 * mm)) * 0.5 * mm)
+            depth = max(depth, PEG_DEPTH_MIN * mm)
+            centre = (float(cut.origin[0] + (i + 0.5) * cut.cell), float(cut.origin[1] + (j + 0.5) * cut.cell))
+            frame = frame0.copy()
+            frame[2, 3] = -float(level[i, j])
+            hull = Joint(frame, centre, 0.0, float(side), depth).box(float(side) / 2 + WALL * mm,
+                                                                     -depth - WALL * mm, -SECTION * mm)
+            if body is None or (to_manifold(hull) - body).volume() <= 1e-3 * float(hull.volume):
+                return (int(i), int(j)), float(side), depth, float(level[i, j])
+    raise ValueError(f"no peg of {PEG_SIDE_MIN:.0f} mm fits under the piece with {WALL} mm of body round its socket")
+
+
+def _cut_shell(body: Any, cut: Cut, tree: cKDTree, in_s: np.ndarray, eps: float, scale: float, size: float
+               ) -> tuple[Any, Any, Joint]:
+    """(the piece, the rest, their joint) of a cut along the seam (module doc): the peg's landing flattened into the
+    underside (`_shell_peg`), the piece = the body inside the outline narrowed by `CLEAR` and above the underside
+    raised by `CLEAR` (its bits mostly of other colours stay on the body), the body losing the full outline above the
+    underside (its recess). ValueError when the piece is empty, not a solid, or no peg fits."""
+    mm = 1.0 / scale
+    nx, ny = cut.under.shape
+    inside = _inside(cut)
+    (ci, cj), side, depth, level = _shell_peg(cut, inside, body, scale, size)
+    lo, hi = body.bounding_box()[:3], body.bounding_box()[3:]
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    top = float((corners @ cut.normal).max()) + mm
+    # The landing: flat at `level` wherever the socket's walls reach (the underside elsewhere may dip under it).
+    cx, cy = np.meshgrid(np.arange(nx) - ci, np.arange(ny) - cj, indexing="ij")
+    flat = np.hypot(cx, cy) * cut.cell <= (side / 2 + WALL * mm) * np.sqrt(2.0) + 2 * cut.cell
+    under = np.where(flat, level, cut.under)
+    nodes = _node_heights(under, top - mm)
+    floor = float(nodes.min()) - mm
+    narrow = [g for p in cut.outline for g in getattr(p.buffer(-CLEAR * mm), "geoms", [p.buffer(-CLEAR * mm)])
+              if isinstance(g, Polygon) and not g.is_empty]
+    if not narrow:
+        raise ValueError("the outline is too thin for a piece")
+    back = np.linalg.inv(cut_frame(cut.normal, 0.0))
+
+    def solid(heights: np.ndarray) -> Any:
+        m = height_solid(cut.origin, cut.cell, heights, top)
+        m.apply_transform(back)
+        return to_manifold(m)
+
+    try:
+        piece_cutter = _prism(narrow, cut.normal, floor, top) ^ solid(nodes + CLEAR * mm)
+        recess = _prism(cut.outline, cut.normal, floor, top) ^ solid(nodes)
+        inside_m = from_manifold(body ^ piece_cutter)
+    except RuntimeError as exc:
+        raise ValueError(f"the cut along the seam failed ({exc})") from exc
+    if not len(inside_m.faces):
+        raise ValueError("the cut finds no part of these colours")
+    centre = (float(cut.origin[0] + (ci + 0.5) * cut.cell), float(cut.origin[1] + (cj + 0.5) * cut.cell))
+    frame = cut_frame(cut.normal, level)
+    joint = Joint(frame, centre, 0.0, side, depth,
+                  walls=unary_union([*[p.boundary for p in narrow], *[p.boundary for p in cut.outline]]),
+                  lift=CLEAR * mm, band=OUTLINE_SMOOTH * mm, surfaces=[(cut.origin, cut.cell, nodes - level),
+                                             (cut.origin, cut.cell, nodes + CLEAR * mm - level)])
+    # Which bits are the piece: their faces off the cutter (the figure's own surface) mostly the region's.
+    tri = inside_m.vertices[inside_m.faces]
+    fc = tri.mean(axis=1)
+    nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    fa = np.linalg.norm(nrm, axis=1) / 2
+    nrm = nrm / np.maximum(2 * fa, 1e-18)[:, None]
+    off_cut = ~joint.region(fc, nrm, eps)
+    _, nearest = tree.query(fc)
+    fs = in_s[nearest]
+    keep: list[np.ndarray] = []
+    others: list[np.ndarray] = []
+    for comp in _components_of(inside_m):
+        on = comp[off_cut[comp]]
+        (keep if float(fa[on][fs[on]].sum()) > float(fa[on][~fs[on]].sum()) else others).append(comp)
+    if not keep:
+        raise ValueError("the cut finds no part of these colours")
+    piece_mesh = _submesh(inside_m, np.concatenate(keep))
+    try:
+        piece_m = to_manifold(piece_mesh)
+    except RuntimeError as exc:
+        raise ValueError(f"the cut piece is not a closed solid ({exc})") from exc
+    rest = body - recess
+    if others:
+        rest = rest + to_manifold(_submesh(inside_m, np.concatenate(others)))
+    return piece_m, rest, joint
+
 def split(parts: list[Part], default: int, groups: list[list[int]], scale: float,
           names: list[str] | None = None) -> Split:
     """Cut `parts` (one figure, file units) into a body (the colours of `groups[0]`, plus any not named) and one
@@ -752,49 +1305,62 @@ def split(parts: list[Part], default: int, groups: list[list[int]], scale: float
         in_s = region(surf, group, active)
         if not in_s.any():
             raise ValueError(f"piece {k + 1}: the figure has none of filaments {group}")
-        normal, offset, wrong = fit_plane(surf, in_s, active)
+        cut = best_cut(surf, in_s, active, scale)
+        wrong = cut.misplaced
         if wrong > MISPLACED_MAX:
-            raise ValueError(f"piece {k + 1} (filaments {', '.join(map(str, group))}): no flat cut separates these "
+            raise ValueError(f"piece {k + 1} (filaments {', '.join(map(str, group))}): no cut separates these "
                              f"colours from the rest ({wrong:.0%} of their area would end up on the wrong piece)")
-        # The seam may be too narrow for a peg (a Charmander's flame on its thin tail tip): the cut then slides
-        # towards the body, SLIDE print mm at a time, while it still gets at most MISPLACED_MAX wrong.
         joint = None
         why = ""
         slid = 0.0
-        for step in range(SLIDE_STEPS + 1):
-            # NUDGE into the piece: a cut exactly along a flat side of the body leaves that face, zero thick, on the
-            # piece (it doubled a side tail's size and so its peg).
-            o = offset - step * SLIDE / scale + NUDGE / scale
-            w = wrong if step == 0 else misplaced(surf, in_s, active, normal, o)
-            if w > MISPLACED_MAX:
+        normal, offset = cut.normal, cut.offset
+        if cut.kind == "flat":
+            # The seam may be too narrow for a peg (a Charmander's flame on its thin tail tip): the cut then slides
+            # towards the body, SLIDE print mm at a time, while it still gets at most MISPLACED_MAX wrong.
+            for step in range(SLIDE_STEPS + 1):
+                # NUDGE into the piece: a cut exactly along a flat side of the body leaves that face, zero thick, on
+                # the piece (it doubled a side tail's size and so its peg).
+                o = offset - step * SLIDE / scale + NUDGE / scale
+                w = wrong if step == 0 else misplaced(surf, in_s, active, normal, o)
+                if w > MISPLACED_MAX:
+                    break
+                try:
+                    piece_m, rest, joint = _cut_once(body, normal, o, tree, in_s, eps, scale)
+                except ValueError as exc:
+                    why = str(exc)
+                    continue
+                offset, wrong = o, w
+                if step:
+                    slid = step * SLIDE
                 break
+        else:
             try:
-                piece_m, rest, joint = _cut_once(body, normal, o, tree, in_s, eps, scale)
+                piece_m, rest, joint = _cut_shell(body, cut, tree, in_s, eps, scale, _size(surf, in_s))
             except ValueError as exc:
                 why = str(exc)
-                continue
-            offset, wrong = o, w
-            if step:
-                slid = step * SLIDE
-            break
         if joint is None:
             raise ValueError(f"piece {k + 1}: {why or 'the cut finds no part of these colours'}")
         mm = 1.0 / scale
-        peg = joint.box(joint.side / 2, -joint.depth, FUSE * mm)
+        peg = joint.box(joint.side / 2, -joint.depth, joint.lift + FUSE * mm)
         hole = joint.box(joint.side / 2, -joint.depth, FUSE * mm)
         piece_m = piece_m + to_manifold(peg)
         body = rest - to_manifold(hole)
         name = names[k] if names and k < len(names) else f"piece {k + 1}"
         part = _as_part(piece_m, src, name, default, [joint], eps, 2 * NUDGE / scale)
-        pieces.append(Piece(name, list(group), part, joint, wrong, joint.side * scale, joint.depth * scale))
+        pieces.append(Piece(name, list(group), part, joint, wrong, joint.side * scale, joint.depth * scale,
+                            cut.kind, SHELL + CLEAR if cut.kind == "shell" else 0.0))
         joints.append(joint)
-        cut_regions.append((in_s, normal))
-        active &= ~in_s
+        faces = piece_faces(surf, in_s, active, Cut("flat", normal, offset, wrong) if cut.kind == "flat" else cut)
+        cut_regions.append((faces, normal))
+        active &= ~(faces | in_s)
         if slid:
             notes.append(f"{name}: the seam is too narrow for a peg, so the cut is {slid:g} mm into the body: the piece "
                          "takes a band of the body's colour")
+        if cut.kind == "shell":
+            notes.append(f"{name}: cut along its colour seam (no flat cut fits it): a shell at least {SHELL:g} mm "
+                         f"thick in a recess of the body, {CLEAR:g} mm loose")
         if wrong > 0.02:
-            notes.append(f"{name}: the flat cut moves {wrong:.0%} of its colours' area to the other piece")
+            notes.append(f"{name}: the cut moves {wrong:.0%} of its colours' area to the other piece")
         left = np.isin(surf.filament, group) & active & ~in_s
         if left.any():
             share = float(surf.area[left].sum() / surf.area[np.isin(surf.filament, group)].sum())

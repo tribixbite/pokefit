@@ -272,7 +272,9 @@ export interface SplitGroups {
 /** A split's result (`split_by_colour`): the new file of pieces and what was made. */
 export interface SplitResult {
   name: string;
-  pieces: { name: string; filaments: number[]; peg_mm: number; depth_mm: number; misplaced: number }[];
+  /** `cut`: "flat" (a plane) or "shell" (along the colour seam: a shell `pocket_mm` thick in a recess of the body). */
+  pieces: { name: string; filaments: number[]; peg_mm: number; depth_mm: number; misplaced: number;
+    cut: "flat" | "shell"; pocket_mm: number }[];
   notes: string[];
   params: Partial<Params>;
   /** Estimated colour changes printed whole and as these pieces. */

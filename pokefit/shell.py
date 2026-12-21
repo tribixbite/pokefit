@@ -69,6 +69,15 @@ def from_manifold(man: mf.Manifold) -> trimesh.Trimesh:
                            np.asarray(mesh.tri_verts, np.int64), process=False)
 
 
+def extrude(polygons: list[np.ndarray], height: float) -> mf.Manifold:
+    """Polygons in the xy plane (each (k, 2); outer rings anticlockwise, holes clockwise) extruded from z = 0 to
+    `height`: manifold's own extrusion, natively through a CrossSection, in the browser through `_manifold_js`."""
+    rings = [np.ascontiguousarray(p, np.float64) for p in polygons]
+    if hasattr(mf, "CrossSection"):
+        return mf.Manifold.extrude(mf.CrossSection(rings, mf.FillRule.Positive), float(height))
+    return mf.Manifold.extrude_polygons(rings, float(height))
+
+
 def cap_height(radius: float, chord_diameter: float) -> float:
     """Height of the plane above the sphere centre where the chord has this diameter."""
     half = chord_diameter / 2

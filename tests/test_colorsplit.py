@@ -67,6 +67,56 @@ def test_the_hat_is_suggested_and_cut_off_with_a_peg_that_joinpieces_seats() -> 
     assert np.allclose(j.transform[:3, :3], np.eye(3), atol=1e-6)
 
 
+def _wavy_cap() -> list[Part]:
+    """A ball 20 across (filament 1) whose cap above a wavy line (z = 4 + 2 sin 3a round it: three lobes up and
+    down) is filament 2: no plane separates them, a cut along the seam seen from above does."""
+    m = trimesh.creation.icosphere(subdivisions=5, radius=10.0)
+    m.apply_translation([0, 0, 10])
+    c = m.triangles_center
+    wave = 14 + 2.0 * np.sin(3 * np.arctan2(c[:, 1], c[:, 0]))
+    extra = {i: f'paint_color="{encode_tree(2)}"' for i in np.flatnonzero(c[:, 2] > wave).tolist()}
+    return [Part("ball", 1, np.asarray(m.vertices, float), np.asarray(m.faces, np.int64), extra)]
+
+
+def test_a_wavy_cap_is_cut_along_its_seam_as_a_shell_that_joinpieces_seats() -> None:
+    parts = _wavy_cap()
+    surf = cs.surface(parts, 1)
+    in_s = cs.region(surf, [2])
+    _, _, flat = cs.fit_plane(surf, in_s, np.ones(len(surf.f), bool))
+    assert flat > 0.1                                       # the lobes either side of any plane
+    cut = cs.best_cut(surf, in_s, np.ones(len(surf.f), bool), 1.0)
+    assert cut.kind == "shell" and cut.misplaced < 0.01 and cut.through < 0.05
+    assert abs(cut.normal[2]) > 0.95                        # lifted off upwards (or downwards: the same cut)
+    sug = cs.suggest(surf, cs.LAYER)
+    assert sug.groups == [[1], [2]]
+    assert sug.split < cs.SUGGEST_SAVING * sug.whole
+    res = cs.split(parts, 1, sug.groups, scale=1.0, names=["ball", "cap"])
+    ball, cap = res.pieces
+    assert cap.cut == "shell" and ball.cut == "flat"
+    for pc in (ball, cap):
+        assert trimesh.Trimesh(pc.part.vertices, pc.part.faces).is_watertight
+    # The cap is a shell (SHELL thick, solid only over the peg's flat landing): less than the ball above the wave's
+    # lowest point (a cap 8 high: 35 % of the ball) and far less than a flat cut there would leave the body.
+    v_cap = to_manifold(trimesh.Trimesh(cap.part.vertices, cap.part.faces)).volume()
+    v_fig = to_manifold(trimesh.Trimesh(parts[0].vertices, parts[0].faces)).volume()
+    v_ball = to_manifold(trimesh.Trimesh(ball.part.vertices, ball.part.faces)).volume()
+    assert 0.1 * v_fig < v_cap < 0.45 * v_fig
+    # The clearance round and under the shell is the only volume lost (the peg fills its socket).
+    assert v_ball + v_cap == pytest.approx(v_fig, rel=0.03)
+    assert v_ball + v_cap < v_fig
+    # Each prints only its own colour: the cut, the recess, the peg and the socket are painted to match.
+    fc = cs.face_filaments(cap.part, 1)
+    fb = cs.face_filaments(ball.part, 1)
+    area_c = trimesh.Trimesh(cap.part.vertices, cap.part.faces).area_faces
+    area_b = trimesh.Trimesh(ball.part.vertices, ball.part.faces).area_faces
+    assert area_c[fc == 2].sum() > 0.99 * area_c.sum()
+    assert area_b[fb == 1].sum() > 0.99 * area_b.sum()
+    assert cap.peg_mm >= cs.PEG_SIDE_MIN
+    j = find_joint("ball", [ball.part], "cap", [cap.part])
+    assert j is not None and j.piece_has_peg
+    assert np.allclose(j.transform[:3, :3], np.eye(3), atol=1e-6)
+
+
 def test_a_piece_whose_colours_share_no_layer_with_the_body_is_not_suggested() -> None:
     # A hat on top: whole, the hat's layers print only its colour already; a split would add a hand-off.
     box = trimesh.creation.box(extents=[30, 20, 20])
@@ -135,3 +185,27 @@ def test_split_by_colour_writes_a_file_that_opens_joined_and_printed_spliced(tmp
     assert np.allclose(np.ptp(a, axis=0), np.ptp(b, axis=0), atol=0.25)
     with pytest.raises(ValueError, match="already made of pieces"):
         pl.split_by_colour(s2, p2, [[1, 3], [2]], tmp_path / "again")
+
+
+def _field_volume(origin: np.ndarray, cell: float, nodes: np.ndarray) -> float:
+    """The volume under a height field split along each cell's (0, 0)-(1, 1) diagonal (mean of each triangle's
+    corners x its area)."""
+    a, b, c, d = nodes[:-1, :-1], nodes[1:, :-1], nodes[1:, 1:], nodes[:-1, 1:]
+    return float(((a + b + c) / 3 + (a + c + d) / 3).sum() * cell * cell / 2)
+
+
+def test_a_height_solid_is_watertight_and_height_at_follows_its_triangles() -> None:
+    rng = np.random.default_rng(3)
+    nodes = 1.0 + rng.random((9, 7))
+    origin, cell = np.array([2.0, -1.0]), 0.5
+    m = cs.height_solid(origin, cell, nodes, 5.0)
+    assert m.is_watertight and m.is_winding_consistent and m.volume > 0
+    # The solid is everything between the height field and the plane at 5 over the grid; off it, height_at is nan.
+    xy = origin + rng.random((400, 2)) * cell * np.array([8, 6])
+    z = cs.height_at(origin, cell, nodes, xy)
+    ok = np.isfinite(z)
+    assert ok.all() and np.isnan(cs.height_at(origin, cell, nodes, origin[None] - 0.1)).all()
+    assert m.volume == pytest.approx(5.0 * 4.0 * 3.0 - _field_volume(origin, cell, nodes), rel=1e-9)
+    inside = m.contains(np.c_[xy[ok], z[ok] + 1e-3])
+    below = m.contains(np.c_[xy[ok], z[ok] - 1e-3])
+    assert inside.mean() > 0.97 and not below.any()

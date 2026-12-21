@@ -84,9 +84,10 @@ def main() -> None:
     ap.add_argument("out", type=Path)
     ap.add_argument("--size", type=int, default=400)
     ap.add_argument("--zoom", help="X,Z,SPAN: a front close-up round X, Z (mm), SPAN mm across")
+    ap.add_argument("--object", type=int, help="render this object (0-based, in file order) instead of the default")
     a = ap.parse_args()
     proj = read_project(a.file, as_written=True)
-    obj = proj.default_object()
+    obj = proj.default_object() if a.object is None else proj.objects[a.object]
     cols = proj.colours
     vs, fs, cs, base = [], [], [], 0
     for p in world_parts(obj):

@@ -4351,7 +4351,8 @@ def colour_split_groups(session: Session, params: Params) -> dict[str, Any]:
     sug = colorsplit.suggest(surf, colorsplit.LAYER / scale,
                              min_seam=(colorsplit.PEG_SIDE_MIN + 2 * colorsplit.WALL) / scale, names=named)
     note = "" if sug.groups else (
-        "No group of colours comes off with a flat cut along one seam, holds a peg and saves colour changes "
+        "No group of colours comes off cleanly along one seam (flat, or a cut following it), holds a peg and saves "
+        "colour changes "
         f"(about {sug.whole} printed whole)" + (f": {'; '.join(sug.skipped[:3])}" if sug.skipped else "") +
         ". Pick the colours of each piece by hand to try anyway.")
     return {"colours": rows, "groups": sug.groups, "note": note, "changes": {"whole": sug.whole, "split": sug.split}}
@@ -4363,7 +4364,7 @@ def split_by_colour(session: Session, params: Params, groups: list[list[int]], o
     group is a piece plugged in with a peg) and write them as the objects of a new 3MF, `<stem>_split.3mf`, recording
     (`SPLIT_MADE_KEYS`) that it prints as its pieces, spliced: opened, it joins into the same figure (joinpieces.py)
     and prints each piece round its own prime tower. Returns {file, name, pieces: [{name, filaments, peg_mm,
-    depth_mm, misplaced}], notes, params}. ValueError when the colours do not cut off cleanly or no peg fits."""
+    depth_mm, misplaced, cut ("flat" / "prism": along the colour seam), pocket_mm}], notes, params}. ValueError when the colours do not cut off cleanly or no peg fits."""
     from . import colorsplit
 
     if session.joined(params) is not None:
@@ -4396,7 +4397,8 @@ def split_by_colour(session: Session, params: Params, groups: list[list[int]], o
     return {"file": str(path), "name": path.name, "notes": res.notes, "params": made_params,
             "changes": {"whole": res.changes[0], "split": res.changes[1]},
             "pieces": [{"name": pc.name, "filaments": pc.filaments, "peg_mm": round(pc.peg_mm, 2),
-                        "depth_mm": round(pc.depth_mm, 2), "misplaced": round(pc.misplaced, 4)}
+                        "depth_mm": round(pc.depth_mm, 2), "misplaced": round(pc.misplaced, 4), "cut": pc.cut,
+                        "pocket_mm": round(pc.pocket_mm, 2)}
                        for pc in res.pieces]}
 
 

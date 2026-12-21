@@ -328,6 +328,27 @@ if (!file) {
     `${split.changes.split}; reopened with ${joins.length} joint(s), pieces ${JSON.stringify(reopened.report.object.pieces)}`;
 }
 console.log(`[${secs()} s] split by colour: ${colourSplit}`);
+// The cut along a colour seam (manifold-3d's WASM extrude + intersect): a ball whose cap above a wavy line is another
+// colour (no plane separates them) comes off as a shell in a recess of the ball, and the two pieces plug together.
+const seamCut = pyodide.runPython(`
+import numpy as np, trimesh
+from pokefit import colorsplit as cs
+from pokefit.joinpieces import find_joint
+from pokefit.model3mf import Part
+from pokefit.paint import encode_tree
+m = trimesh.creation.icosphere(subdivisions=5, radius=10.0)
+m.apply_translation([0, 0, 10])
+c = m.triangles_center
+up = np.flatnonzero(c[:, 2] > 14 + 2.0 * np.sin(3 * np.arctan2(c[:, 1], c[:, 0])))
+parts = [Part("ball", 1, np.asarray(m.vertices, float), np.asarray(m.faces, np.int64),
+              {int(i): f'paint_color="{encode_tree(2)}"' for i in up})]
+res = cs.split(parts, 1, [[1], [2]], scale=1.0, names=["ball", "cap"])
+ball, cap = res.pieces
+tight = all(trimesh.Trimesh(p.part.vertices, p.part.faces).is_watertight for p in res.pieces)
+joint = find_joint("ball", [ball.part], "cap", [cap.part])
+f"{cap.cut} cut, peg {cap.peg_mm} mm, watertight {tight}, joined {joint is not None and joint.piece_has_peg}"
+`) as string;
+console.log(`[${secs()} s] cut along a seam: ${seamCut}`);
 // Weak points (joints.py) and the export's reinforcement volumes (modifier meshes simplified by the WASM meshopt).
 const weakRep = JSON.parse(api.weak(sitting.session, JSON.stringify(sitting.report.params)));
 const [reinfJson] = api.run_export(sitting.session, JSON.stringify({ ...sitting.report.params, reinforce: true }))
@@ -366,6 +387,9 @@ if (stamp.stamp?.length !== 9 || !(stamp.faces > 0) || !(splitShown > 0)) proble
 if (!(shapeView.shape?.length >= 1) || !(atob(shapeView.shape[0]).length > 0)) problems.push("shape map view");
 if (outlined.params.fill_area !== "shape" || outlined.status === undefined) problems.push("fill outline");
 if (pieces.length !== 3) problems.push(`split by piece (${pieces.length} patches, expected 3)`);
+if (!seamCut.startsWith("shell cut") || !seamCut.endsWith("watertight True, joined True")) {
+  problems.push(`cut along a seam (${seamCut})`);
+}
 if (!Array.isArray(weakRep.points) || weakRep.points.some((w: { face: number; view_faces: number[] }) => w.face < 0 || !w.view_faces.length) ||
     !Array.isArray(reinf.reinforced)) {
   problems.push("weak points / reinforcement");

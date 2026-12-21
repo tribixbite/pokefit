@@ -100,10 +100,11 @@
   choice, "each round its own prime tower", slices each piece by layer with its own tower and joins the print
   files into one job, the pieces one after another (local app; printed with two pieces: 4 Cyndaquils in 234 min
   instead of 524 joined).
-- Print as pieces by colour (Colours card): a painted figure in one piece is cut flat where a group of its colours
-  meets the rest (a hat, a flame, a tail tip that comes off along one seam), a square peg on the piece and a socket
-  in the body, and opened as a new file of pieces that prints them one after another, each round its own prime
-  tower. It suggests a grouping only when the cut is clean, the seam holds a peg and the estimated colour changes
+- Print as pieces by colour (Colours card): a painted figure in one piece is cut where a group of its colours
+  meets the rest (a hat, a flame, a tail tip that comes off along one seam): flat when a plane separates them, else
+  along the seam itself (a shell at least 2 mm thick that lifts out of a recess in the body, 0.15 mm loose); a
+  square peg on the piece and a socket in the body; opened as a new file of pieces that prints them one after
+  another, each round its own prime tower. It suggests a grouping only when the cut is clean, the seam holds a peg and the estimated colour changes
   drop; any grouping can be tried by hand.
 - Purges between colours are Bambu Studio's own, computed from the colours that print: the spools' once the
   printer was read (Bambu's command-line slicer keeps whatever purges a project lists).

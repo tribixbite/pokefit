@@ -548,17 +548,21 @@ exist only on the original Windows machine (ask the user for the files).
      `_sequence_order` when the rod forces the tallest last; the site (beambam slice) prints the plate by layer.
    - SPLIT BY COLOUR (2026-12-21, not printed, not pushed): Colours card "Print as pieces by colour"
      (`web/src/colorsplit.ts`, `pokefit/colorsplit.py`, `pipeline.colour_split_groups` / `split_by_colour`,
-     `POST /api/split_groups` + `/api/split`, worker `splitGroups` / `split`). A one-object painted figure is cut flat
-     where a colour group's main region meets the rest, a square peg + socket, written as `<stem>_split.3mf` that
-     reopens joined, `join_apart`, ALL_PIECES, `one_plate` spliced (N pieces). Verified: tests, engine smoke (critter
-     leg: est. 64 -> 1 changes), local UI (tailbox test figure), a spliced Bambu slice of a split fused Cyndaquil (2
-     pieces, check clean after the fix below). Measured on the user's figures: NOTHING is suggested on any of 8
-     (scratchpad `split_why.py FILE`, `split_try.py FILE OUT`): Cyndaquil fused (flame wraps back + head, best flat
-     cut misplaces 20 %: forced split 342 min vs 131 joined), Charmander (flame seam 2.8 mm < 5.4 mm peg + walls),
-     Bulbasaur (bulb cuts at 3 % but green spots stay on the body: est. 75 vs 85 changes; sliced 81 vs 68 min),
-     Squirtle, Jolteon, Eevee, Umbreon, Pikachu (no clean flat cut). Next, if wanted: a cut that follows the seam
-     (offset of the piece's surface inward, insertable along the peg axis) instead of a plane; a smaller pin for thin
-     necks; a sliced time estimate (two slices) before splitting instead of the per-layer change count.
+     `POST /api/split_groups` + `/api/split`, worker `splitGroups` / `split`). A one-object painted figure is cut where
+     a colour group's main region meets the rest: flat, or ALONG THE SEAM (`best_cut` -> `fit_shell`, 2026-12-21: a
+     shell >= 2 mm thick lifting out of a recess along d, 0.15 mm loose, peg on a flattened landing), a square peg +
+     socket, written as `<stem>_split.3mf` that reopens joined, `join_apart`, ALL_PIECES, `one_plate` spliced.
+     Verified: tests (wavy-cap ball: shell cut, joined; height solid), engine smoke (critter leg flat; wavy cap shell
+     under Pyodide), Bambu slices (scratchpad `split_try.py FILE OUT GROUPS`): Squirtle shell split [[1,2,7],[3]]
+     slices and splices clean, 250 min vs 203 whole; fused Cyndaquil flat split [[2,3,4,5],[1]] 369 min vs 196.
+     The estimate now counts the faces each cut really gives a piece (`piece_faces`): the old one (region only) said
+     292 -> 206 for that Cyndaquil split, the new 292 -> 270 (refused), matching Bambu's verdict. NOTHING is
+     suggested on any of the user's 8 figures (scratchpad `suggest_all.py FILE...`): Cyndaquil (flat; along the seam
+     only as a slab through it), Charmander (flame seam 52 % of peg + walls; belly shell cut 137 vs 160: under the
+     0.8 saving), Bulbasaur 97 vs 85, Squirtle shell 229 vs 214, Jolteon (no peg room under its shell), Eevee,
+     Umbreon, Pikachu (no candidate). Open: the per-layer change count misses most of what a split costs in Bambu
+     (two towers, the piece lying on its peg): a sliced estimate (two slices) before splitting would judge it; a
+     smaller pin / socket in the piece for thin necks (Charmander's tail tip); nothing printed.
      Found on the way: Bambu's rib-wall prime tower reaches ~13 mm past its 35 mm square, so a spliced piece could
      come within the extruder clearance of the one before: `_slice_spliced` now moves a piece along the row until
      `splice.shortfall` (every move, travels included) is 0, re-slicing at most `SHIFT_TRIES`.

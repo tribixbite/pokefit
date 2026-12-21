@@ -8,8 +8,9 @@ made in shell.py / magnets.py / pipeline.py / checks.py:
   Manifold(Mesh(vert_properties=..., tri_verts=...)), .status(), Error.NoError,
   .to_mesh().vert_properties / .tri_verts, .volume(), .bounding_box(),
   Manifold.cylinder(h, r_low, r_high, segments), Manifold.sphere(r, segments),
+  Manifold.extrude_polygons(polygons, height) (the native API's extrude of a CrossSection),
   .translate((x, y, z)), .scale((x, y, z)), .trim_by_plane((nx, ny, nz), offset),
-  a + b (union), a - b (difference).
+  a + b (union), a - b (difference), a ^ b (intersection).
 
 Each wrapper owns its WebAssembly object and frees it when collected.
 """
@@ -65,6 +66,13 @@ class Manifold:
     def sphere(radius: float, circular_segments: int = 0) -> "Manifold":
         return Manifold(_js=manifoldWasm.Manifold.sphere(radius, circular_segments))
 
+    @staticmethod
+    def extrude_polygons(polygons: list[np.ndarray], height: float) -> "Manifold":
+        """Polygons (each (k, 2), outer rings anticlockwise, holes clockwise: fill rule Positive) extruded from
+        z = 0 to `height`."""
+        rings = to_js([np.asarray(p, np.float64).tolist() for p in polygons])
+        return Manifold(_js=manifoldWasm.Manifold.extrude(rings, float(height)))
+
     # queries
     def status(self) -> str:
         return str(self._js.status())
@@ -99,3 +107,7 @@ class Manifold:
 
     def __sub__(self, other: "Manifold") -> "Manifold":
         return Manifold(_js=self._js.subtract(other._js))
+
+    def __xor__(self, other: "Manifold") -> "Manifold":
+        """Intersection (the native API's `^`)."""
+        return Manifold(_js=self._js.intersect(other._js))
