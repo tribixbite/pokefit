@@ -570,6 +570,13 @@ exist only on the original Windows machine (ask the user for the files).
      (pokefit.party, Pyodide): opens all four, the suggestion matches the local engine, Sylveon slices through the
      beambam daemon (21 min 1.6 g); a failed split's reason was wiped by the re-run suggestion (fixed). Reproduce the
      site's engine on a real file: `node web/scripts/engine-split.ts FILE ['[[body],[piece]]'] ['{params}']`.
+     The axis search's best score can still leave no peg room: on the site's oriented 24 mm Piplup the best axis cut
+     36 % through; `fit_shell` now builds its refined axes in score order until one is `usable` (11 % seam cut, splits
+     in Pyodide). LIVE (pokefit.party, 2026-12-22): Charmander at 24 mm suggested (130 -> 79), split along its belly
+     seam in the browser, reopened joined; 4 copies sliced through the beambam daemon 3 h 16 min 34.2 g: the daemon
+     prints the plate BY LAYER (the page says so); spliced = local app only (same plate 2 h 15 min 26.3 g).
+     Vulpix (1.63M triangles, the user's prefs turn auto-simplify off) took 10-18 min to open in the browser at 3.5 GB
+     (near wasm32's 4 GB): a dense file without simplify is the browser's limit.
      Print card "Copies" (2026-12-22, `copiesInput` -> `Params.copies`; was script-only): local UI, Charmander split
      at 24 mm, spliced, 4 copies sliced 2 h 15 min 26.3 g with supports (= the script's).
      Open: the per-layer change count misses most of what a split costs in Bambu

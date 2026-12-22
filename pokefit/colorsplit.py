@@ -101,6 +101,8 @@ CLEAR = 0.15               # ... and this far (print mm) from the body's recess,
 SHELL_CELL = 0.15          # print mm: the cells its underside is built on
 SHELL_DIRS = 240           # axes tried for it (Fibonacci sphere), then refined ...
 SHELL_REFINE = (6.0, 3.0, 1.5)   # ... in steps of these degrees round the best few
+SHELL_STARTS = 6           # axes of the coarse search refined ...
+SHELL_TRIES = 4            # ... and how many of them are built before giving up on a usable one (`fit_shell`)
 SHELL_GRID = 80            # cells across the region for the axis search's raster ...
 SHELL_SAMPLE = 20000       # ... body faces sampled for it ...
 SHELL_POINTS = 40000       # ... and points on the region
@@ -665,28 +667,9 @@ def footprint(surf: Surface, in_s: np.ndarray, normal: np.ndarray, cell: float, 
     return [shapely.geometry.polygon.orient(q.simplify(0.25 * cell), 1.0) for q in polys]
 
 
-def fit_shell(surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float) -> Cut:
-    """The cut along the seam (module doc) whose axis gets least wrong: `SHELL_DIRS` axes, then the best few refined
-    in `SHELL_REFINE` steps; its outline traced at `OUTLINE_CELL` and its underside on cells of `SHELL_CELL` print mm,
-    with the figure's next surface under it (for the socket)."""
-    score = _ShellScore(surf, in_s, active, scale)
-    dirs = _fibonacci(SHELL_DIRS)
-    keys = np.array([score.key(d) for d in dirs])
-    best: tuple[float, np.ndarray] | None = None
-    for start in np.argsort(keys)[:4]:
-        d, k = dirs[start], float(keys[start])
-        for step in SHELL_REFINE:
-            moved = True
-            while moved:
-                moved = False
-                for e in _turned(d, step):
-                    ke = score.key(e)
-                    if ke < k - 1e-9:
-                        d, k, moved = _unit(e), ke, True
-        if best is None or k < best[0]:
-            best = (k, d)
-    assert best is not None
-    d = best[1]
+def _shell_at(surf: Surface, in_s: np.ndarray, d: np.ndarray, score: _ShellScore, scale: float) -> Cut:
+    """The cut along the seam lifted along axis d: its outline traced at `OUTLINE_CELL`, its underside on cells of
+    `SHELL_CELL` print mm, with the figure's next surface under it (for the socket)."""
     r = cut_frame(d, 0.0)[:3, :3]
     cell = SHELL_CELL / scale
     p = _sample_triangles(surf.v[surf.f[in_s]], 0.7 * cell) @ r.T
@@ -704,8 +687,48 @@ def fit_shell(surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float)
     np.maximum.at(below, (qij[ok, 0], qij[ok, 1]), q[ok, 2])
     wrong, through = score(d)
     return Cut("shell", d, 0.0, wrong, footprint(surf, in_s, d, OUTLINE_CELL / scale, OUTLINE_SMOOTH / scale),
-               origin, cell, under, below,
-               through)
+               origin, cell, under, below, through)
+
+
+def usable(cut: Cut, scale: float, size: float) -> bool:
+    """Whether a cut along the seam can be made: it has an outline, cuts through the figure under at most
+    `THROUGH_MAX` of it, and a peg and socket fit under it (`peg_room`)."""
+    return bool(cut.outline) and cut.through <= THROUGH_MAX and peg_room(cut, scale, size)
+
+
+def fit_shell(surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float) -> Cut:
+    """The cut along the seam (module doc) whose axis gets least wrong among those that can be made (`usable`):
+    `SHELL_DIRS` axes, the best `SHELL_STARTS` refined in `SHELL_REFINE` steps, then built in order of their score
+    until one is usable (at most `SHELL_TRIES`; else the best-scored). The score cannot see whether a peg fits: on a
+    24 mm Piplup, turned to stand in the ball, the best axis cut 36 % through and left no room for a socket while the
+    next was usable."""
+    score = _ShellScore(surf, in_s, active, scale)
+    dirs = _fibonacci(SHELL_DIRS)
+    keys = np.array([score.key(d) for d in dirs])
+    found: list[tuple[float, np.ndarray]] = []
+    for start in np.argsort(keys)[:SHELL_STARTS]:
+        d, k = dirs[start], float(keys[start])
+        for step in SHELL_REFINE:
+            moved = True
+            while moved:
+                moved = False
+                for e in _turned(d, step):
+                    ke = score.key(e)
+                    if ke < k - 1e-9:
+                        d, k, moved = _unit(e), ke, True
+        # Starts that climb to the same axis are tried once.
+        if all(float(d @ f) < np.cos(np.radians(SHELL_REFINE[0])) for _, f in found):
+            found.append((k, d))
+    found.sort(key=lambda kd: kd[0])
+    size = _size(surf, in_s)
+    first: Cut | None = None
+    for _, d in found[:SHELL_TRIES]:
+        cut = _shell_at(surf, in_s, d, score, scale)
+        if usable(cut, scale, size):
+            return cut
+        first = first or cut
+    assert first is not None
+    return first
 
 
 def best_cut(surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float) -> Cut:
@@ -719,8 +742,7 @@ def best_cut(surf: Surface, in_s: np.ndarray, active: np.ndarray, scale: float) 
     if wrong <= FLAT_CLEAN:
         return flat
     shell = fit_shell(surf, in_s, active, scale)
-    if shell.outline and shell.misplaced < wrong - 0.005 and shell.through <= THROUGH_MAX \
-            and peg_room(shell, scale, _size(surf, in_s)):
+    if shell.misplaced < wrong - 0.005 and usable(shell, scale, _size(surf, in_s)):
         return shell
     return flat
 

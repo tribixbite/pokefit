@@ -977,10 +977,14 @@ function renderObjects(rep: Report): void {
   $<HTMLInputElement>("copiesInput").value = String(rep.params.copies ?? 1);
   const fallback = onePlate && (rep.params.one_plate ?? "by object") !== "by layer" && !o.plate_by_object;
   $("plateNote").hidden = !fallback;
-  $("plateNote").textContent = fallback
-    ? "Here the plate prints layer by layer round the prime tower: one piece after another needs pokefit's own slice " +
-      "(the local app with Bambu Studio), which puts each tool change on the piece's pillar first."
-    : "";
+  // The site slices through beambam, which prints a plate of pieces layer by layer round one tower: one piece after
+  // another (a pillar each, or spliced round a tower each) needs pokefit's own slice with Bambu Studio.
+  $("plateNote").textContent = !fallback ? ""
+    : rep.params.one_plate === "spliced"
+      ? "Here the plate prints layer by layer round one prime tower: one piece after another, each round its own " +
+        "tower, needs pokefit's own slice (the local app with Bambu Studio), which slices each piece alone and joins them."
+      : "Here the plate prints layer by layer round the prime tower: one piece after another needs pokefit's own slice " +
+        "(the local app with Bambu Studio), which puts each tool change on the piece's pillar first.";
   $("joinText").textContent = joins.length
     ? `Join ${joins.map((j) => j.name).join(", ")} (peg into its ${j0Size(joins[0].size)} socket): one piece to print`
     : "";
