@@ -206,6 +206,18 @@ def test_a_height_solid_is_watertight_and_height_at_follows_its_triangles() -> N
     ok = np.isfinite(z)
     assert ok.all() and np.isnan(cs.height_at(origin, cell, nodes, origin[None] - 0.1)).all()
     assert m.volume == pytest.approx(5.0 * 4.0 * 3.0 - _field_volume(origin, cell, nodes), rel=1e-9)
-    inside = m.contains(np.c_[xy[ok], z[ok] + 1e-3])
-    below = m.contains(np.c_[xy[ok], z[ok] - 1e-3])
-    assert inside.mean() > 0.97 and not below.any()
+    # height_at is the solid's floor: each sample lies on the downward-facing triangle under it (barycentric,
+    # brute force; trimesh's `contains` needs rtree, which CI lacks).
+    tri = m.vertices[m.faces[m.face_normals[:, 2] < -1e-9]]       # the walls stand exactly upright
+    a, b, c = tri[:, 0, :2], tri[:, 1, :2], tri[:, 2, :2]
+    q = xy[:, None, :]
+    den = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
+    l1 = ((b[:, 1] - c[:, 1]) * (q[..., 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (q[..., 1] - c[:, 1])) / den
+    l2 = ((c[:, 1] - a[:, 1]) * (q[..., 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (q[..., 1] - c[:, 1])) / den
+    l3 = 1 - l1 - l2
+    hit = (l1 >= -1e-9) & (l2 >= -1e-9) & (l3 >= -1e-9)
+    assert hit.any(axis=1).all()
+    k = hit.argmax(axis=1)
+    r = np.arange(len(xy))
+    zf = l1[r, k] * tri[k, 0, 2] + l2[r, k] * tri[k, 1, 2] + l3[r, k] * tri[k, 2, 2]
+    assert np.allclose(zf, z, atol=1e-9)
