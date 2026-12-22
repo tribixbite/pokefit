@@ -8,7 +8,7 @@
  * Every call rejects with the engine's error text.
  */
 import type {
-  WeakReport,
+  WeakReport, HistoryTask, PrintHistory, ReprintCopy, ReprintResult, ReprintSource,
   InletAdvice, PoseFace, PoseReply, PoseSearchProgress, SavingsReply, Turn,
   ColourPiece, Config, SplitGroups, SplitResult, ExportResponse, Job, LoadResponse, Params, PickRequest, PickResult, PrepareResult, PreviewFaces, PrintMapping, PrintPlan, PrintProgress, RegionView, Report, LimbRegion, SliceVariants, SteelRow,
 } from "./types";
@@ -603,6 +603,31 @@ async function waitJob<T>(job: string, everyMs: number, onTick: ((seconds: numbe
     if (j.state === "done" && j.result) return j.result;
     if (j.state === "error") throw new Error(j.error ?? failed);
   }
+}
+
+/** Past prints: the Bambu Cloud's list (when beambam is logged in) and the print files on the printer. Reads only;
+ *  local version (the beambam CLI). */
+export async function printHistory(limit = 30): Promise<PrintHistory> {
+  if (mode !== "local") throw new Error("Print history needs the local version with beambam.");
+  return postJson<PrintHistory>("/api/printer/history", { limit });
+}
+
+/** Download what "Print again" needs for `task`: its print file (settings) and its MakerWorld design (meshes). */
+export async function reprintSource(task: HistoryTask, onTick?: (seconds: number) => void): Promise<ReprintSource> {
+  if (mode !== "local") throw new Error("Printing again needs the local version with beambam.");
+  const { job } = await postJson<{ job: string }>("/api/printer/reprint_source", { task });
+  return waitJob<ReprintSource>(job, 1000, onTick && ((s) => onTick(s)), "could not fetch the print's model");
+}
+
+/** Slice a reprint: `copies` of the source's objects on the last print's settings. Sends nothing to the printer. */
+export async function reprint(source: ReprintSource, copies: ReprintCopy[], byObject: boolean,
+  onTick?: (seconds: number) => void): Promise<ReprintResult> {
+  if (mode !== "local") throw new Error("Printing again needs the local version with beambam.");
+  const { job } = await postJson<{ job: string }>("/api/printer/reprint", {
+    source: source.source, print_file: source.print_file || undefined, copies, by_object: byObject,
+    title: source.title,
+  });
+  return waitJob<ReprintResult>(job, 1500, onTick && ((s) => onTick(s)), "slicing failed");
 }
 
 /** What a sliced print file would print, each filament from its AMS slot (no printer action). */

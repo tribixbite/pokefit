@@ -5,6 +5,24 @@ measurements decisions still need. Paths under `~/Downloads`, `%APPDATA%` or `C:
 exist only on the original Windows machine (ask the user for the files).
 
 ## To do (prioritised)
+0. **Print history and "Print again"** (2026-12-22, local app; Printer card fold, `web/src/history.ts`,
+   `pokefit/reprint.py`, `printer.print_history`; server `/api/printer/history|reprint_source|reprint`).
+   - Done and checked in the local UI: history = Bambu Cloud tasks (`beambam cloud-history --json`: the user ran
+     `beambam cloud-login`, session in `~/.x2d/cloud_session.json`, valid to 2027-12) + `beambam files cache`.
+     Print again on the 21 Dec Yoto card holders (12 pink, by layer, 3 h 54 min): the printer's file is G-code only
+     (no mesh), so meshes come from MakerWorld design 1655738 (`beambam cloud-pull-design`, cached in
+     `pokefit_out/reprint/designs/`), settings from the printed file. 4 x #FFF144 then 4 x #46A8F9 by object:
+     Bambu 3 h 27 min, 40.6 g, 1 change (flushed 137.6 into the chute: `unprimed_changes` now counts a
+     `M620.10 L>0` flush as primed). Send panel: yellow -> B1 same colour; blue flagged (the AMS unit that held
+     #46A8F9 stopped reporting after the printer paused with error 0700-8003 on 22 Dec). NOT PRINTED (needs the
+     user's OK; the printer shows PAUSE/error).
+   - Open: (a) slices with the last print's filament preset (Generic PLA Silk) for every colour: beambam warns
+     profile vs loaded spool; use each chosen spool's preset (as `Session.print_settings` does). (b) Our prints do
+     not appear in the cloud history (beambam sends task_id 0; Bambu Studio's `lan_file` jobs do, after it registers
+     a cloud task): find Studio's task-registration call, or print through `beambam cloud-print`, and check on the
+     next approved print. (c) The design's default profile is fetched (beambam has no instance id option). (d) The
+     site cannot show history: the daemon has no history routes. (e) "Add magnet pockets" = open the design in the
+     editor (not wired from the panel yet). (f) Bambu's captcha after ~10 quick design downloads.
 1. **First real print** — pressed once, with the user's OK in chat (2026-11-25, from https://pokefit.party): jolteon
    (2 h 44 min, 4 filaments, all on the left nozzle) uploaded and the X2D went PREPARE → RUNNING in 8 s; stopped by
    plan 2 s later (`POST /control/stop`: err 0), bed still 25 °C, nozzles 27 °C, so nothing extruded (print_error

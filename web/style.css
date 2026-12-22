@@ -592,3 +592,22 @@ body.painting .fit-pill, body.painting .view-legend { display: none; }
 label.split-row { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 10px; }
 .split-row .swatch { width: 24px; height: 24px; border-radius: 7px; cursor: default; flex: none; }
 .split-row select { margin-left: auto; min-height: 36px; }
+
+/* Printer card: print history and "Print again" (src/history.ts). */
+.hist-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.hist-row { border: 1px solid var(--line, #2a2f3a); border-radius: 10px; padding: 8px; }
+.hist-top { display: flex; align-items: center; gap: 10px; }
+.hist-cover { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: #0003; flex: none; }
+.hist-text { flex: 1; min-width: 0; }
+.hist-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-meta { font-size: 12px; }
+.hist-swatches { display: flex; gap: 4px; margin-top: 4px; }
+.hist-swatch { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #fff4; }
+.hist-panel { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.hist-object { display: flex; flex-direction: column; gap: 6px; }
+.hist-object-name { font-size: 13px; }
+.hist-group { align-items: center; gap: 8px; flex-wrap: wrap; }
+.hist-group input[type="number"] { width: 64px; min-height: 36px; }
+.hist-group input[type="color"] { width: 44px; height: 36px; padding: 0; border: none; background: none; }
+.hist-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.hist-chip { width: 28px; height: 28px; min-height: 28px; border-radius: 50%; border: 1px solid #fff5; padding: 0; cursor: pointer; }

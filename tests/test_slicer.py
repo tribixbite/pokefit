@@ -305,3 +305,8 @@ def test_unprimed_tool_changes_are_counted() -> None:
     assert unprimed_changes(start + bare + bare) == 2
     assert unprimed_changes(start + towered + labelled) == 0
     assert unprimed_changes(start + "; CHANGE_LAYER\nT255\n; FEATURE: Outer wall\n") == 0   # not a filament
+    # The firmware's flush into the chute before the change primes it (by object, one colour per piece); L0 does not.
+    flush = "; CHANGE_LAYER\nM620 S1A\nM620.10 A0 F187 L137.6 H0.4 T240\nM620.10 A1 F187 L137.6 H0.4 T240\nT1 H-1\n" \
+            "; FEATURE: Outer wall\nG1 E.1\n"
+    assert unprimed_changes(start + flush) == 0
+    assert unprimed_changes(start + flush.replace("L137.6", "L0")) == 1

@@ -897,3 +897,71 @@ export interface SlotMatch {
   used?: boolean;
   manual: boolean;
 }
+
+/** One past print (`printer.history_entry`): the Bambu Cloud's record, or a print file still on the printer. */
+export interface HistoryTask {
+  id: string;
+  title: string;
+  design: string;
+  design_id: number;
+  instance_id: number;
+  profile: string;
+  plate: number;
+  /** finished / failed / cancelled / printing, or "on the printer" for a file the cloud does not list. */
+  status: string;
+  /** cloud_slice (MakerWorld / Handy), lan_file (Bambu Studio over the network), auto_repeat, file. */
+  mode: string;
+  start: string;
+  seconds: number;
+  grams: number;
+  colours: string[];
+  cover: string;
+  snapshot: string;
+  /** The print file in the printer's cache/ folder ("" when gone): the settings a reprint uses. */
+  printer_file: string;
+}
+
+export interface PrintHistory {
+  tasks: HistoryTask[];
+  cloud: boolean;
+  note: string;
+  errors: string[];
+}
+
+/** An object of a reprint's source; identical ones listed once (`objects`: all their ids). */
+export interface ReprintObject {
+  id: string;
+  name: string;
+  faces: number;
+  size: [number, number, number];
+  /** Copies the last print made (0 when unknown). */
+  count: number;
+  objects: string[];
+}
+
+export interface ReprintSource {
+  source: string;
+  source_name: string;
+  print_file: string;
+  objects: ReprintObject[];
+  colours: string[];
+  title: string;
+}
+
+export interface ReprintCopy {
+  object: string;
+  count: number;
+  colour: string;
+}
+
+export interface ReprintResult {
+  file: string;
+  seconds: number;
+  grams: number;
+  grams_per_filament: number[];
+  colours: string[];
+  order: { object: string; filaments: number[] }[];
+  warnings: string[];
+  by_object: boolean;
+  url: string;
+}

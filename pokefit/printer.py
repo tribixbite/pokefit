@@ -658,3 +658,151 @@ def control_print(verb: str, timeout: float = TIMEOUT_S) -> str:
     if out.returncode != 0:
         raise PrinterError(f"beambam {verb} refused or failed ({out.returncode}): {text[-400:]}")
     return text[-400:] or f"{verb}: sent"
+
+
+# ---------------------------------------------------------------------------------------------- print history
+# What the printer and the user's Bambu account remember of past prints, for "Print history" (Printer card) and a
+# reprint with changes (`reprint.py`). Through the beambam CLI: its daemon has no history routes yet.
+# TODO: daemon routes (/cloud/history, /files, /pull) so the site can show history too.
+
+HISTORY_TIMEOUT_S = 90.0
+CLOUD_STATUS = {1: "printing", 2: "finished", 3: "cancelled", 4: "failed"}
+
+
+def _beambam_run(args: list[str], timeout: float = HISTORY_TIMEOUT_S) -> str:
+    """stdout of `beambam <args>`; PrinterError with its last words when it fails."""
+    cmd = beambam_command()
+    if cmd is None:
+        raise PrinterError("beambam not found: install it (pip install -e <beambam>) or set POKEFIT_BEAMBAM")
+    try:
+        out = subprocess.run([*cmd, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=timeout, stdin=subprocess.DEVNULL,
+                             env={**os.environ, "PYTHONIOENCODING": "utf-8", "MSYS_NO_PATHCONV": "1"},
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PrinterError(f"beambam {args[0]} failed: {exc}") from exc
+    if out.returncode != 0:
+        raise PrinterError(f"beambam {args[0]}: {(out.stderr or out.stdout).strip()[-400:]}")
+    return out.stdout
+
+
+def _json_out(text: str) -> Any:
+    """The JSON a beambam command printed (after any progress lines)."""
+    start = min((i for i in (text.find("["), text.find("{")) if i >= 0), default=-1)
+    if start < 0:
+        raise PrinterError(f"beambam printed no JSON: {text[-200:]}")
+    return json.loads(text[start:])
+
+
+def cloud_logged_in() -> bool:
+    """Whether beambam holds a Bambu Cloud session (`beambam cloud-login`, which the user runs: it asks for the
+    password or an emailed code)."""
+    try:
+        return bool(_json_out(_beambam_run(["cloud-status"], 30.0)).get("logged_in"))
+    except (PrinterError, ValueError, AttributeError):
+        return False
+
+
+def _py_literal(raw: Any) -> Any:
+    """Bambu's history sends some fields as Python-repr strings ("[{'ams': 3, ...}]")."""
+    if not isinstance(raw, str) or not raw[:1] in "[{":
+        return raw
+    import ast
+    try:
+        return ast.literal_eval(raw)
+    except (ValueError, SyntaxError):
+        return None
+
+
+def printer_file_name(title: str) -> str:
+    """The name the printer gives a job's file in its `cache/` folder: the title with "/" written "2f"."""
+    return title.replace("/", "2f") + ".gcode.3mf"
+
+
+def history_entry(task: dict[str, Any], on_printer: dict[str, str]) -> dict[str, Any]:
+    """One cloud task (`beambam cloud-history --json`) as the Printer card lists it. `on_printer`: file name ->
+    path of the print files in the printer's `cache/` folder (a reprint takes its settings from there)."""
+    title = str(task.get("title") or task.get("designTitle") or "")
+    mapping = _py_literal(task.get("amsDetailMapping")) or []
+    colours = [f"#{str(m.get('targetColor') or m.get('sourceColor') or '')[:6]}" for m in mapping
+               if isinstance(m, dict) and (m.get("targetColor") or m.get("sourceColor"))]
+    return {
+        "id": str(task.get("id") or ""),
+        "title": title,
+        "design": str(task.get("designTitle") or ""),
+        "design_id": int(task.get("designId") or 0),
+        "instance_id": int(task.get("instanceId") or 0),
+        "profile": str(task.get("instanceTitle") or ""),
+        "plate": int(task.get("plateIndex") or 1),
+        "status": CLOUD_STATUS.get(int(task.get("status") or 0), str(task.get("status"))),
+        # cloud_slice: printed from MakerWorld / Handy; lan_file: sent over the network by Bambu Studio;
+        # auto_repeat: the printer's own repeat.
+        "mode": str(task.get("mode") or ""),
+        "start": str(task.get("startTime") or ""),
+        "seconds": int(task.get("costTime") or 0),
+        "grams": float(task.get("weight") or 0.0),
+        "colours": colours,
+        "cover": str(task.get("cover") or ""),
+        "snapshot": str(task.get("snapShot") or ""),
+        "printer_file": on_printer.get(printer_file_name(title), ""),
+    }
+
+
+def print_history(limit: int = 30) -> dict[str, Any]:
+    """Past prints: the Bambu Cloud's record (finished, failed, cancelled; with the MakerWorld design they came from)
+    when beambam is logged in, plus the print files still in the printer's `cache/` folder that the cloud does not
+    list (prints sent by beambam itself are not reported to the cloud). Reads only."""
+    files: dict[str, str] = {}
+    files_error = ""
+    try:
+        for f in _json_out(_beambam_run(["files", "cache", "--json"])):
+            if not f.get("is_dir") and str(f.get("name", "")).endswith(".gcode.3mf"):
+                files[str(f["name"])] = str(f["path"])
+    except (PrinterError, ValueError) as exc:
+        files_error = str(exc)
+    tasks: list[dict[str, Any]] = []
+    cloud = cloud_logged_in()
+    cloud_error = ""
+    if cloud:
+        try:
+            tasks = [history_entry(t, files) for t in _json_out(_beambam_run(
+                ["cloud-history", "--limit", str(int(limit)), "--json"]))]
+        except (PrinterError, ValueError) as exc:
+            cloud_error = str(exc)
+    # The printer keeps one file per name (the latest job's): only the newest task of that name prints from it.
+    seen: set[str] = set()
+    for t in tasks:
+        if t["printer_file"] in seen:
+            t["printer_file"] = ""
+        seen.add(t["printer_file"])
+    listed = {t["printer_file"] for t in tasks}
+    for name, path in sorted(files.items()):
+        if path not in listed:
+            tasks.append({"id": "", "title": name[:-len(".gcode.3mf")], "design": "", "design_id": 0,
+                          "instance_id": 0, "profile": "", "plate": 1, "status": "on the printer", "mode": "file",
+                          "start": "", "seconds": 0, "grams": 0.0, "colours": [], "cover": "", "snapshot": "",
+                          "printer_file": path})
+    note = "" if cloud else ("Log in to Bambu Cloud for the full history with each print's MakerWorld design: run "
+                             "`beambam cloud-login` (it asks for your password or an emailed code).")
+    return {"tasks": tasks, "cloud": cloud, "note": note, "errors": [e for e in (files_error, cloud_error) if e]}
+
+
+def pull_printer_file(remote: str, dest: Path) -> Path:
+    """Copy a file off the printer's storage (`beambam pull`, FTPS). Reads only."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _beambam_run(["pull", remote, str(dest)], 300.0)
+    if not dest.is_file():
+        raise PrinterError(f"beambam pull wrote nothing for {remote}")
+    return dest
+
+
+def pull_design(design_id: int, dest_dir: Path) -> Path:
+    """Download a MakerWorld design's 3MF (its default profile) with the user's Bambu Cloud session (`beambam
+    cloud-pull-design`). Bambu puts a captcha in front after ~10 quick downloads: callers keep what they got.
+    TODO: pick the profile the print used (`instance_id`): beambam takes only an index today."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    text = _beambam_run(["cloud-pull-design", str(int(design_id)), "--out-dir", str(dest_dir), "--json"], 300.0)
+    path = Path(str(_json_out(text[text.rfind("{"):]).get("path") or ""))
+    if not path.is_file():
+        raise PrinterError(f"beambam cloud-pull-design wrote no file: {text[-300:]}")
+    return path

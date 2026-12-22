@@ -34,12 +34,16 @@ API (all JSON unless noted):
   POST /api/printer/camera {on}                                    -> {url | null} (beambam camera child)
   POST /api/printer/control {action: pause|resume|stop}            -> {message} (changes the running print)
   POST /api/printer/print {file, slots, confirm?, accept_warnings?} -> preview (+ beambam mapping), or with confirm {job} (starts a print)
+  POST /api/printer/history {limit?}                                -> {tasks, cloud, note, errors} (reads only)
+  POST /api/printer/reprint_source {task}                          -> {job} -> {source, print_file, objects, colours}
+  POST /api/printer/reprint {source, print_file?, copies, by_object, title} -> {job} -> sliced {file, seconds, grams, order}
 """
 from __future__ import annotations
 
 import base64
 import json
 import mimetypes
+import re
 import os
 import sys
 import threading
@@ -56,12 +60,15 @@ from .pipeline import (CACHE_DIR, DEFAULT_REFERENCE, ROOT, Params, Session, anal
                        pose_search_start, pose_search_step,
                        open_session, pick, pieces_of_colour, prepare_paint, preview_faces, preview_glb, safe_stem,
                        slice_variants, split_by_colour, steel_table)
+from . import reprint
 from .gltf import GLTF_SUFFIXES
+from .model3mf import read_project
 from .presets import PresetLibrary, default_system_profiles, load_settings_file
 from .printer import (CAMERA_PORT, CONTROL_VERBS, control_print, DAEMON_PORTS, AmsSlot, CameraProxy, PrinterError, ams_slots, beambam_command, beambam_url,
                       PlanChanged, confirm_plan, print_file_check, print_plan,
                       find_local_daemon, print_file_summary,
-                      PLATE_MARKERS, plate_id, print_progress, read_state, send_print, track_switch)
+                      PLATE_MARKERS, plate_id, print_history, print_progress, pull_design, pull_printer_file,
+                      read_state, send_print, track_switch)
 from .slicer import find_exe, reference_settings
 from .steel import CATALOGUE, DEFAULT_STEEL
 
@@ -169,6 +176,43 @@ def _start_job(fn: Any, jid: str | None = None) -> str:
 
 # Photos -> 3D: a local ComfyUI with Pixal3D (pokefit/imageto3d.py, AGENTS.md "Photos to 3D").
 COMFY_URL = os.environ.get("POKEFIT_COMFY", "http://127.0.0.1:8188")
+
+
+REPRINT_DIR = OUT_DIR / "reprint"
+
+
+def _out_file(rel: str, suffixes: tuple[str, ...]) -> Path:
+    """A file under the output folder named by the page (path-traversal guarded)."""
+    f = (OUT_DIR / rel).resolve()
+    if not rel or not f.is_relative_to(OUT_DIR.resolve()) or not f.is_file() or not f.name.endswith(suffixes):
+        raise ApiError(404, f"no such file: {rel}")
+    return f
+
+
+def _reprint_source(task: dict[str, Any]) -> dict[str, Any]:
+    """Download a history entry's print file (settings) and, when it holds no mesh, its MakerWorld design (kept per
+    design: Bambu puts a captcha in front of quick repeated downloads). ValueError when no mesh can be had."""
+    key = re.sub(r"[^\w.-]+", "_", str(task.get("id") or task.get("title") or "print"))[:60]
+    folder = REPRINT_DIR / key
+    print_file: Path | None = None
+    remote = str(task.get("printer_file") or "")
+    if remote:
+        print_file = folder / "printed.gcode.3mf"
+        if not print_file.is_file():
+            pull_printer_file(remote, print_file)
+    source: Path | None = print_file if print_file and reprint.print_file_has_mesh(print_file) else None
+    design_id = int(task.get("design_id") or 0)
+    if source is None and design_id:
+        cached = sorted((REPRINT_DIR / "designs" / str(design_id)).glob("*.3mf"))
+        source = cached[0] if cached else pull_design(design_id, REPRINT_DIR / "designs" / str(design_id))
+    if source is None:
+        raise ValueError("this print's file holds only G-code and it names no MakerWorld design: open the model it "
+                         "was made from to print it again")
+    colours = [str(c) for c in task.get("colours") or []]
+    rel = (lambda f: str(f.relative_to(OUT_DIR)).replace("\\", "/"))
+    return {"source": rel(source), "source_name": source.name, "print_file": rel(print_file) if print_file else "",
+            "objects": reprint.source_objects(source, print_file), "colours": colours,
+            "title": str(task.get("title") or source.stem)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -492,6 +536,53 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"job": _start_job(lambda: {"output": send_print(f, slots, accept_warnings=accept,
                                                                     beambam_digest=bb_digest), **summary},
                                       jid)})
+
+    def post_printer_history(self, q: dict[str, str]) -> None:
+        """Past prints (Printer card "Print history"): the Bambu Cloud's list and the printer's own print files."""
+        try:
+            limit = max(1, min(100, int(self._json_body().get("limit") or 30)))
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "limit must be a number") from exc
+        self._json(print_history(limit))
+
+    def post_printer_reprint_source(self, q: dict[str, str]) -> None:
+        """Fetch what a reprint of a history entry needs (a job: downloads): its print file off the printer (the
+        settings it printed with) and, when that holds no mesh, its MakerWorld design (the meshes). Reads only."""
+        task = self._json_body().get("task")
+        if not isinstance(task, dict):
+            raise ApiError(400, "task (a history entry) expected")
+        self._json({"job": _start_job(lambda: _reprint_source(task))})
+
+    def post_printer_reprint(self, q: dict[str, str]) -> None:
+        """Slice a reprint (a job): `copies` [{object, count, colour}] of `source`'s objects on the settings of
+        `print_file` (else the source's own), by object (in the order given) or by layer. The print file it makes
+        goes to the Send to printer panel like any slice; nothing is sent here."""
+        body = self._json_body()
+        source = _out_file(str(body.get("source") or ""), (".3mf",))
+        print_file = _out_file(str(body["print_file"]), (".gcode.3mf",)) if body.get("print_file") else None
+        try:
+            copies = [reprint.CopySpec(str(c["object"]), int(c["count"]), str(c["colour"]))
+                      for c in body.get("copies") or [] if int(c["count"]) > 0]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ApiError(400, "copies must be [{object, count, colour}]") from exc
+        if not copies or any(not re.fullmatch(r"#[0-9A-Fa-f]{6}", c.colour) for c in copies):
+            raise ApiError(400, "give at least one copy, each with a colour #RRGGBB")
+        by_object = body.get("by_object") is not False
+        title = str(body.get("title") or "reprint")[:80]
+
+        def run() -> dict[str, Any]:
+            settings = (reprint.print_file_settings(print_file) if print_file else
+                        read_project(source, as_written=True).settings)
+            if not settings:
+                raise ValueError("the source carries no Bambu settings to print with")
+            material = reprint.used_filament(print_file) if print_file else 0
+            res = reprint.slice_reprint(source, copies, settings, source.parent / "out", by_object, material, title)
+            rel = str(res.print_file.relative_to(OUT_DIR)).replace("\\", "/")
+            return {"file": rel, "seconds": res.seconds, "grams": res.grams,
+                    "grams_per_filament": res.grams_per_filament, "colours": res.colours,
+                    "order": [{"object": o, "filaments": t} for o, t in res.order], "warnings": res.warnings,
+                    "by_object": by_object, "url": "/api/download?file=" + quote(rel)}
+        self._json({"job": _start_job(run)})
 
     def post_load_path(self, q: dict[str, str]) -> None:
         body = self._json_body()

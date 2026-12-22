@@ -18,6 +18,7 @@ import {
 } from "./simplify";
 import { closeSlotPicker, slotPicker, type SlotChoice } from "./slotpicker";
 import { SliceGate } from "./slicegate";
+import { initHistory } from "./history";
 import { openPrintConfirm, planNamesSlicedNozzles, remapFilamentMap, type ConfirmSource } from "./printconfirm";
 import { bindPrintSettings, poseText, showPrintSettings } from "./printsettings";
 import { renderProjectSync } from "./projectsync";
@@ -401,6 +402,7 @@ function renderPrinter(cfg: Config): void {
   $("photosRow").hidden = !cfg.photos;
   $("amsRow").hidden = !cfg.printer_link;
   $("printerCard").hidden = !cfg.printer_link;
+  $("historyFold").hidden = api.engineMode() !== "local";
   $("amsClear").hidden = !cfg.ams.length;
   renderProjectSync($("projectSync"), cfg, { adopt: adoptPrinter, download: downloadProject,
     plate: () => state.params.bed_type ?? null });
@@ -1518,7 +1520,7 @@ let printerCard: PrinterCard;
 
 /** Open the confirm panel for `src`, closing the previous one; refuses (false) while that one is busy. */
 function openConfirm(src: ConfirmSource, initial: number[] | null, header: (string | HTMLElement)[],
-  notes: string[] = []): boolean {
+  notes: string[] = [], box: HTMLElement = $("printPlan")): boolean {
   if (confirmPanel && confirmPanel.busy > 0) {
     toast("Wait for the panel below: it is slicing again or sending the print.");
     return false;
@@ -1534,7 +1536,7 @@ function openConfirm(src: ConfirmSource, initial: number[] | null, header: (stri
     }
   };
   const tracked: ConfirmSource = { ...src, start: track(src.start), renozzle: src.renozzle && track(src.renozzle) };
-  me.stop = openPrintConfirm($("printPlan"), tracked, initial, header, notes);
+  me.stop = openPrintConfirm(box, tracked, initial, header, notes);
   confirmPanel = me;
   return true;
 }
@@ -1641,13 +1643,18 @@ function bedTemp(plan: PrintPlan): string {
   return t.length ? String(Math.max(...t)) : "?";
 }
 
-async function showPrintPlan(current: { file: string; slots: number[]; guessed?: number[]; notes?: string[] }): Promise<void> {
+/**
+ * `current.reprint`: a file made by "Print again" (Printer card history), not a slice of the open figure: the
+ * panel goes in `current.box` and offers no re-slice (nozzle picks, track-switch ways), which would slice the figure.
+ */
+async function showPrintPlan(current: { file: string; slots: number[]; guessed?: number[]; notes?: string[];
+  reprint?: boolean; box?: HTMLElement }): Promise<void> {
   if (confirmPanel && confirmPanel.busy > 0) {
     toast("Wait for the panel below: it is slicing again or sending the print.");
     return;
   }
   const slots = current.slots;
-  const box = $("printPlan");
+  const box = current.box ?? $("printPlan");
   box.replaceChildren(h("div", { cls: "muted", textContent: "Reading the print file…" }));
   let plan: PrintPlan;
   try {
@@ -1660,11 +1667,11 @@ async function showPrintPlan(current: { file: string; slots: number[]; guessed?:
   let fresh = true;                       // the panel's first plan is the one just read
   const session = state.session;
   const src: ConfirmSource = {
-    ...inletHooks(session),
+    ...(current.reprint ? {} : inletHooks(session)),
     seconds: () => last?.check?.seconds ?? null,
     pollMs: 6000,                         // `beambam status` alone takes ~2.6 s without its daemon
-    nozzles: () => state.params.nozzles ?? null,
-    async renozzle(nozzles, onTick) {
+    nozzles: () => (current.reprint ? null : state.params.nozzles ?? null),
+    renozzle: current.reprint ? undefined : async (nozzles, onTick) => {
       if (!session) throw new Error("Open the figure again first.");
       const p = state.params;        // the figure this panel is for, even if another opens meanwhile
       const before = p.nozzles ?? null;
@@ -1709,7 +1716,7 @@ async function showPrintPlan(current: { file: string; slots: number[]; guessed?:
     ...(current.notes ?? []),
     printCheckView(plan)],
   // Shown when the plan's nozzles do not match the file's (`nozzlesKnown`): an older beambam.
-  ["Update beambam to choose each filament's nozzle here."]);
+  ["Update beambam to choose each filament's nozzle here."], box);
 }
 
 /** beambam's check of the G-code before "Start print": time, weight, waste (purge + prime tower), nozzle swaps, its warnings. */
@@ -2263,6 +2270,12 @@ function bind(): void {
   printerCard = new PrinterCard($<HTMLButtonElement>("watchBtn"), $("printerStatus"), $<HTMLImageElement>("camView"), {
     row: $("printControls"), pause: $<HTMLButtonElement>("pauseBtn"), stop: $<HTMLButtonElement>("stopBtn"),
     confirm: $<HTMLButtonElement>("stopYes"), keep: $<HTMLButtonElement>("stopKeep"),
+  });
+  // Print history (local version: the server reads it through the beambam CLI; shown by renderPrinter).
+  initHistory($<HTMLDetailsElement>("historyFold"), $("historyList"), {
+    trays: () => state.config?.ams ?? [],
+    freshTrays: liveTrays,
+    send: (file, slots, guessed, notes, box) => void showPrintPlan({ file, slots, guessed, notes, reprint: true, box }),
   });
   $("amsClear").addEventListener("click", () => void printer(true));
   // The same switch beside the slot map: read the AMS, or go back to the project's slots.

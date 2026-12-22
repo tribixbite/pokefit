@@ -622,6 +622,12 @@
         </div>
         <p id="printerStatus" class="muted printer-status" aria-live="polite"></p>
         <img id="camView" class="cam-view" alt="Live view inside the printer" hidden />
+        <details class="adv" id="historyFold" hidden><summary>Print history · print again</summary>
+          <p class="hint">Your past prints (the Bambu Cloud's list and the files on the printer). Print one again with
+            other colours or more copies: pokefit fetches its model and settings and slices a new plate; you check the
+            spools and press Start print yourself.</p>
+          <div id="historyList" class="hist-list"></div>
+        </details>
       </section>
       <footer class="foot muted">pokefit · <span id="engineWhere">in your browser</span> · <span id="timing"></span> · <button id="resetPrefs" class="linkbtn" title="Settings you change (ball, steel, magnets, height, shape) are remembered in this browser for the next figure.">reset settings</button> · <a href="https://github.com/tribixbite/pokefit" rel="noopener">source</a></footer>
     </aside>

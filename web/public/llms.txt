@@ -263,7 +263,7 @@
 
 - Licence: GNU AGPL v3.0 or later (source: https://github.com/tribixbite/pokefit).
 - Local version with beambam: reads the printer's AMS spools and matches the figure's colours to them; the
-  Printer card shows the printer's live camera and progress, with Pause/Resume and Stop (Stop asks once more) while a print runs. "Send to printer" on a sliced file shows
+  Printer card shows the printer's live camera and progress, with Pause/Resume and Stop (Stop asks once more) while a print runs. In the local version it also lists past prints (the Bambu Cloud's history when beambam is logged in, and the files on the printer) with "Print again": choose copies and colours per object, printed one after another or layer by layer; pokefit fetches the model (the MakerWorld design when the printer's file holds only G-code) and the last print's settings, slices, and the usual send panel follows. "Send to printer" on a sliced file shows
   which spool feeds each filament plus beambam's check of the G-code (time, grams, tool changes, purge, nozzle
   swaps, warnings; it reads the file only) before an explicit "Start print". With a Filament Track Switch (X2D), when
   filaments on different nozzles come in through the same switch inlet (each switch would unload one and reload the

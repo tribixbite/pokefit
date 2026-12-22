@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -180,15 +181,21 @@ def unprimed_changes(gcode: str) -> int:
     with no prime-tower extrusion first. Each one starts the part with whatever the nozzle has after a switch (on
     the X2D a full unload and reload when both filaments share a track-switch inlet, then a 2 mm prime): the failed
     Cyndaquils, printed "by object" without a tower, had 152 such changes on a 22 mm figure (NOTES 31). 0 for a
-    print with a tower, or of one filament."""
+    print with a tower, or of one filament. A change the firmware flushes into the chute first (`M620.10 ... L<mm>`
+    with L > 0 in its change block) is primed: by object, one colour per piece, Bambu flushes 138 mm at the one change
+    between the pieces (a plate of Yoto holders, yellow then blue); the failed Cyndaquils' switches had L0."""
     count = 0
     layered = False             # past the first layer change: the start G-code's own load is not counted
     pending = False             # a tool change waiting for its first feature
     primed = False
     tower = False               # inside "; WIPE_TOWER_START" .. "_END": Bambu changes tools on the tower
+    flushed = False             # the change block being read flushes into the chute (M620.10 with L > 0)
     for line in gcode.splitlines():
         if line.startswith(("; CHANGE_LAYER", ";LAYER_CHANGE")):
             layered = True
+        elif line.startswith("M620.10 ") and " A" in line:
+            m = re.search(r" L([\d.]+)", line)
+            flushed = flushed or bool(m and float(m.group(1)) > 0)
         elif line.startswith("; WIPE_TOWER_START"):
             tower = True
         elif line.startswith("; WIPE_TOWER_END"):
@@ -196,7 +203,7 @@ def unprimed_changes(gcode: str) -> int:
         elif layered and line[:1] == "T" and line[1:2].isdigit():
             tool = line.split()[0][1:]
             if tool.isdigit() and int(tool) < 64:          # T255 etc. are not filament changes
-                pending, primed = True, tower
+                pending, primed, flushed = True, tower or flushed, False
         elif pending and line.startswith(("; FEATURE:", ";TYPE:")):
             feature = line.split(":", 1)[1].strip()
             if feature in _PRIME_FEATURES:

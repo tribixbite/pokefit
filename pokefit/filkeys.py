@@ -28,6 +28,10 @@ def per_filament(settings: dict[str, Any], key: str, n: int) -> bool:
     val = settings.get(key)
     if key not in filament_keys() or not isinstance(val, list) or n < 1:
         return False
+    if len(val) == 1 and n > 1:
+        # One value for every filament: Bambu Studio 2.9.2 print files write some (filament_retract_length_toolchange
+        # ["nil"], ironing_fan_speed ["-1"], ...) so; kept as it is, it still holds for any number of filaments.
+        return False
     if len(val) == 0 or len(val) % n:
         raise ValueError(f"project setting {key!r} has {len(val)} values, not a block per filament for {n} "
                          f"filaments")
