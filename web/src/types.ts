@@ -72,6 +72,9 @@ export interface Params {
    *  own; only where pokefit slices it locally), "spliced" (each piece in turn round its own prime tower, two
    *  slices joined: pokefit/splice.py, untested on a printer) or "by layer" (all pieces round one prime tower). */
   one_plate?: "by object" | "by layer" | "spliced";
+  /** Copies of the figure on the plate (the print file only; analysis and estimates are for one). A plate of pieces
+   *  "by object" cannot take copies (each would need the extruder's clearance). */
+  copies?: number;
   /** How the print lies on the bed (pokefit/printpose.py): null = automatic, else [rx, ry, rz] degrees (an older
    *  [rx, ry] means rz 0). */
   print_turn?: Turn | [number, number] | null;

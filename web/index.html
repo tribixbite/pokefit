@@ -574,6 +574,8 @@
         </div>
         <div class="row" id="sliceRow">
           <label class="check" id="x10Row"><input id="x10Toggle" type="checkbox" checked /> also a plate of 10</label>
+          <label class="range-row" id="copiesRow" title="Copies of the figure on the plate, in the print file (the estimates above are for one). A plate of pieces stands each piece's copies together: one after another, each round its own prime tower, prints all copies of a piece round its tower, then the next piece's.">Copies
+            <input id="copiesInput" type="number" min="1" max="16" step="1" value="1" inputmode="numeric" aria-label="Copies on the plate" /></label>
           <button id="sliceBtn" class="btn primary">Slice</button>
         </div>
         <div id="sliceOut" class="slice-out"></div>

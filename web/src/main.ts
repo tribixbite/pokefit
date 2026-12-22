@@ -441,7 +441,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
   busy(true, `Loading ${name}…`);
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
-    object_id: null, join: null, join_apart: false, print_piece: ALL_PIECES, one_plate: "by object", print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
+    object_id: null, join: null, join_apart: false, print_piece: ALL_PIECES, one_plate: "by object", copies: 1, print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
     texture_details: 0, limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
     fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
@@ -974,6 +974,7 @@ function renderObjects(rep: Report): void {
   const onePlate = pieces.length >= 2 && chosen < 0;
   $("plateRow").hidden = !onePlate;
   $<HTMLSelectElement>("plateSelect").value = rep.params.one_plate ?? "by object";
+  $<HTMLInputElement>("copiesInput").value = String(rep.params.copies ?? 1);
   const fallback = onePlate && (rep.params.one_plate ?? "by object") !== "by layer" && !o.plate_by_object;
   $("plateNote").hidden = !fallback;
   $("plateNote").textContent = fallback
@@ -1325,13 +1326,16 @@ async function doSlice(): Promise<void> {
         : mode === "plate" ? `Supports from the plate only: ${needs ? "Bambu added some" : "none needed"}`
           : needs === null ? "Supports: unknown" : needs ? "Supports needed" : "No supports needed",
     });
+    // The rows are the plate as sliced: `Params.copies` figures (written into the print file; a change of copies
+    // clears this output, so the setting is the one sliced).
+    const n = Math.max(1, state.params.copies ?? 1);
     const per = res.x10?.ok ? h("div", { cls: "muted", textContent:
       `10× plate: ${formatDuration(res.x10.seconds / 10)} and ${(res.x10.grams / 10).toFixed(1)} g per figure` }) : "";
     const tbl = h("table", { cls: "tbl" },
       h("thead", {}, h("tr", {}, ...["", "time", "filament", ""].map((t) => h("th", { textContent: t })))),
       h("tbody", {},
-        ...(mode === "auto" ? [sliceLine("1× no supports", res.off), sliceLine("1× auto supports", res.auto)]
-          : [sliceLine(mode === "off" ? "1× no supports" : "1× supports from the plate", res.auto)]),
+        ...(mode === "auto" ? [sliceLine(`${n}× no supports`, res.off), sliceLine(`${n}× auto supports`, res.auto)]
+          : [sliceLine(`${n}× ${mode === "off" ? "no supports" : "supports from the plate"}`, res.auto)]),
         res.x10 ? sliceLine(`10× ${needs ? "with" : "no"} supports`, res.x10) : h("tr")));
     applySlicerVerdict(res);
     const warn = [...new Set([...res.off.warnings, ...res.auto.warnings])].filter(Boolean);
@@ -2101,6 +2105,14 @@ function bind(): void {
     pose.reset();
     $("sliceOut").replaceChildren();          // sliced the other way
     void runAnalyse();
+  });
+  /** Copies on the plate: only the print file changes (the analysis is for one figure), so just the slice is stale. */
+  $<HTMLInputElement>("copiesInput").addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const n = Math.max(1, Math.min(16, Math.round(Number(input.value) || 1)));
+    input.value = String(n);
+    state.params.copies = n;
+    $("sliceOut").replaceChildren();
   });
   /** Join the file's pieces into the figure, or leave them apart: another shape, so paint and pockets start over. */
   $<HTMLInputElement>("joinPieces").addEventListener("change", async (e) => {

@@ -570,6 +570,8 @@ exist only on the original Windows machine (ask the user for the files).
      (pokefit.party, Pyodide): opens all four, the suggestion matches the local engine, Sylveon slices through the
      beambam daemon (21 min 1.6 g); a failed split's reason was wiped by the re-run suggestion (fixed). Reproduce the
      site's engine on a real file: `node web/scripts/engine-split.ts FILE ['[[body],[piece]]'] ['{params}']`.
+     Print card "Copies" (2026-12-22, `copiesInput` -> `Params.copies`; was script-only): local UI, Charmander split
+     at 24 mm, spliced, 4 copies sliced 2 h 15 min 26.3 g with supports (= the script's).
      Open: the per-layer change count misses most of what a split costs in Bambu
      (two towers, the piece lying on its peg): a sliced estimate (two slices) before splitting would judge it; a
      smaller pin / socket in the piece for thin necks (Charmander's tail tip); nothing printed.
