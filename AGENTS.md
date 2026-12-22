@@ -72,9 +72,12 @@ fresh, and newer numpy/Pillow stubs have twice failed CI on code a stale global 
 .venv/Scripts/python -m mypy       # strict-ish, must be clean
 .venv/Scripts/python -m pytest -q  # ~145 tests, ~100 s; real-file/Bambu tests skip without their files
 cd web && bun run typecheck && bun test && bun run build
-node scripts/engine-smoke.ts       # the whole engine under Pyodide in Node 24 (~25 s): load, analyse,
+node scripts/engine-smoke.ts       # (from web/) the whole engine under Pyodide in Node 24 (~25 s): load, analyse,
                                    # magnets, colorize, export, GLB flat + textured colour
 ```
+`node web/scripts/engine-split.ts FILE ['[[body],[piece]]'] ['{params}']` runs the site's engine (Pyodide) on a real
+file's colour split: tell an engine difference from a page one. The site remembers settings (localStorage
+`pokefit.prefs.v1`, e.g. `figure_height`): reproduce with those params, not the defaults.
 End-to-end checks worth doing for engine changes (see `.claude/skills/pokefit-verify`):
 open a real file in the local UI, export, and `python scripts/verify_export.py <export.3mf>` (paint
 summary + Bambu slice: time, grams, colour changes, purge).

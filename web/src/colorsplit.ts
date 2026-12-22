@@ -144,11 +144,13 @@ export class ColourSplit {
     this.running = true;
     this.updateButton();
     this.host.busy(true, "Cutting the figure into pieces…");
+    let opened = false;
     try {
       const { result, file } = await this.host.split(groups);
       this.host.busy(false);
       const pegs = result.pieces.slice(1).map((p) => `${p.name}: ${p.peg_mm.toFixed(1)} mm peg, ${p.depth_mm.toFixed(1)} mm deep`);
       await this.host.open(file);
+      opened = true;
       const est = result.changes ? ` About ${result.changes.split} colour changes instead of ${result.changes.whole}.` : "";
       this.host.toast(`Opened ${result.name}: ${result.pieces.length} pieces, printed one after another on one plate, ` +
         `each round its own prime tower. ${pegs.join("; ")}.${est}${result.notes.length ? " " + result.notes.join(" ") : ""}`);
@@ -158,8 +160,9 @@ export class ColourSplit {
       this.running = false;
       this.host.busy(false);
       this.updateButton();
-      // The new file's reset asked while this ran: say what the opened file offers (it is already in pieces).
-      if ($<HTMLDetailsElement>("splitBox").open) void this.refresh(true);
+      // The new file's reset asked while this ran: say what the opened file offers (it is already in pieces). After
+      // a failed split the figure is unchanged: keep its reason on show (a refresh replaced it with the suggestion).
+      if (opened && $<HTMLDetailsElement>("splitBox").open) void this.refresh(true);
     }
   }
 }

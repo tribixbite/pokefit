@@ -589,6 +589,6 @@ body.painting .fit-pill, body.painting .view-legend { display: none; }
 
 /* Print as pieces by colour (colorsplit.ts): a row per colour, which piece it goes to. */
 .split-rows { display: grid; gap: 6px; margin: 6px 0 10px; }
-.split-row { align-items: center; gap: 10px; }
+label.split-row { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 10px; }
 .split-row .swatch { width: 24px; height: 24px; border-radius: 7px; cursor: default; flex: none; }
 .split-row select { margin-left: auto; min-height: 36px; }

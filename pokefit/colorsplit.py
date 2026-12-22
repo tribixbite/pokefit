@@ -616,7 +616,11 @@ class _ShellScore:
 
     def key(self, d: np.ndarray) -> float:
         wrong, through = self(d)
-        return wrong + THROUGH_WEIGHT * through + 0.01 * max(0.0, -float(d[2]))
+        # An axis that cuts through more than THROUGH_MAX is unusable (`best_cut` refuses it): it ranks behind every
+        # usable one. Weighting it alone let a slab through a 24 mm Piplup (2 % wrong, through 1.0) beat a usable
+        # shell; the 2 mm shell is a larger share of a smaller figure, so more axes cut through.
+        unusable = 1.0 if through > THROUGH_MAX else 0.0
+        return wrong + THROUGH_WEIGHT * through + unusable + 0.01 * max(0.0, -float(d[2]))
 
 
 def _turned(d: np.ndarray, degrees: float, k: int = 8) -> np.ndarray:

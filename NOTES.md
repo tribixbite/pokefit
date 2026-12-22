@@ -560,7 +560,17 @@ exist only on the original Windows machine (ask the user for the files).
      suggested on any of the user's 8 figures (scratchpad `suggest_all.py FILE...`): Cyndaquil (flat; along the seam
      only as a slab through it), Charmander (flame seam 52 % of peg + walls; belly shell cut 137 vs 160: under the
      0.8 saving), Bulbasaur 97 vs 85, Squirtle shell 229 vs 214, Jolteon (no peg room under its shell), Eevee,
-     Umbreon, Pikachu (no candidate). Open: the per-layer change count misses most of what a split costs in Bambu
+     Umbreon, Pikachu (no candidate). 2026-12-22, 4 new files (git-ignored `printed/new4/`: piplup, sylveon,
+     vulpix, flareon) and the user's remembered 24 mm height (site prefs `figure_height` 24): nothing suggested on
+     Piplup (teal+yellow seam cut 242 vs 264 at 35 mm; at 24 mm the axis search took a slab THROUGH the figure until
+     `_ShellScore.key` ranked through > THROUGH_MAX last: now a 12 % seam cut), Vulpix, Flareon (red body between
+     cream mane and tail: flat 23 % wrong); Sylveon is one colour. Charmander IS suggested at 24 mm (belly, est. 130
+     -> 79): Bambu, 4 copies, whole 133 min 30.9 g vs split spliced 135 min 26.3 g (3 mm peg, clean check). Piplup
+     forced [[3,5],[1,4]] at 35 mm, 4 copies: whole 399 min 97.4 g vs spliced 603 min 132.9 g. Live site
+     (pokefit.party, Pyodide): opens all four, the suggestion matches the local engine, Sylveon slices through the
+     beambam daemon (21 min 1.6 g); a failed split's reason was wiped by the re-run suggestion (fixed). Reproduce the
+     site's engine on a real file: `node web/scripts/engine-split.ts FILE ['[[body],[piece]]'] ['{params}']`.
+     Open: the per-layer change count misses most of what a split costs in Bambu
      (two towers, the piece lying on its peg): a sliced estimate (two slices) before splitting would judge it; a
      smaller pin / socket in the piece for thin necks (Charmander's tail tip); nothing printed.
      Found on the way: Bambu's rib-wall prime tower reaches ~13 mm past its 35 mm square, so a spliced piece could
