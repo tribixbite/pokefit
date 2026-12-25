@@ -32,8 +32,9 @@ exist only on the original Windows machine (ask the user for the files).
      tag (`nametag.py`, by layer with tower). Settings for the caddy parts came from the printer's file of the last
      caddy body print (`printer.pull_printer_file`, X2D 5 walls 10 % infill Generic PLA). `slicer.unprimed_changes`
      takes the G-code TEXT (`seqprint.print_file_gcode(f)[1]`), not a path: a path returns 0 for anything.
-     25 Dec: 2 more caps in yellow B1 (`printed/yoto_caddy/caps_one.py`, sent with `scripts/send_print.py --slots 4
-     --send`): 34 min, 12.2 g, RUNNING.
+     25 Dec: 2 more caps in yellow B1 (`caps_one.py`, `send_print.py --slots 4`), printed; then a second name tag
+     (`nametag.py SRC SETTINGS OUT TEXT_COLOUR PLATE_COLOUR`): text C1 #2850E0 on plate B1 #FFF144, `--slots 8,4`,
+     23.6 min, 6.0 g, 0 unprimed, RUNNING. AMS on 25 Dec: C1 is now blue #2850E0 and B2 is empty.
    - Open: (a) slices with the last print's filament preset (Generic PLA Silk) for every colour: beambam warns
      profile vs loaded spool; use each chosen spool's preset (as `Session.print_settings` does). (b) Our prints do
      not appear in the cloud history (beambam sends task_id 0; Bambu Studio's `lan_file` jobs do, after it registers
