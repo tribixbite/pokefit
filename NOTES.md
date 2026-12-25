@@ -9,13 +9,29 @@ exist only on the original Windows machine (ask the user for the files).
    `pokefit/reprint.py`, `printer.print_history`; server `/api/printer/history|reprint_source|reprint`).
    - Done and checked in the local UI: history = Bambu Cloud tasks (`beambam cloud-history --json`: the user ran
      `beambam cloud-login`, session in `~/.x2d/cloud_session.json`, valid to 2027-12) + `beambam files cache`.
-     Print again on the 21 Dec Yoto card holders (12 pink, by layer, 3 h 54 min): the printer's file is G-code only
-     (no mesh), so meshes come from MakerWorld design 1655738 (`beambam cloud-pull-design`, cached in
-     `pokefit_out/reprint/designs/`), settings from the printed file. 4 x #FFF144 then 4 x #46A8F9 by object:
-     Bambu 3 h 27 min, 40.6 g, 1 change (flushed 137.6 into the chute: `unprimed_changes` now counts a
-     `M620.10 L>0` flush as primed). Send panel: yellow -> B1 same colour; blue flagged (the AMS unit that held
-     #46A8F9 stopped reporting after the printer paused with error 0700-8003 on 22 Dec). NOT PRINTED (needs the
-     user's OK; the printer shows PAUSE/error).
+     A printer's print file is G-code only, so meshes come from the MakerWorld design (`beambam cloud-pull-design`,
+     cached in `pokefit_out/reprint/designs/`) and settings from the printed file.
+   - **NEXT PRINT (queued): Yoto card holders, 4 white then 4 darker blue, by object** (the user asked for "darker
+     blue and white", 22 Dec). File: `printed/yoto_reprint/yoto_wb.gcode.3mf` (git-ignored; Bambu 3 h 27 min,
+     40.6 g, filament 1 = white #FFFFFF, filament 2 = blue #2850E0, 0 unprimed changes). It was sliced for slot 7
+     (B4) white + slot 5 (B2) blue, but on 24 Dec B4 holds pink #F95D73 and no white spool is loaded: the white
+     must be loaded first (or the user names another slot). Steps for the agent:
+     1. `POKEFIT_BEAMBAM_URL=http://127.0.0.1:8765 .venv/Scripts/python scripts/send_print.py
+        printed/yoto_reprint/yoto_wb.gcode.3mf --slots <white>,5` (reads only: printer state, the file's T/M104/
+        unprimed check, a camera frame `printed/yoto_reprint/yoto_wb_plate.jpg`, beambam's spool plan).
+        The daemon must be running: `C:/git/beambam/.venv/Scripts/beambam.exe daemon --http 127.0.0.1:8765
+        --cors-origin https://pokefit.party --camera` (check `curl -s 127.0.0.1:8765/state` first).
+     2. Look at the frame (plate clear?) and the plan (colour per slot). Slots the user names are binding: never
+        substitute a same-coloured slot. A RUNNING/PAUSE job is the user's: never pause, resume or stop it.
+     3. With the user's OK for this print: the same command with `--send` (it waits for RUNNING).
+     On 24 Dec 18:40 the printer was PAUSED (error 117604392) on a caddy job the user started themselves.
+   - Printed 23-24 Dec by script (files and scripts in `printed/ams_rails/`, `printed/yoto_caddy/`): the user's AMS
+     2 Pro -> 1" extrusion rails (6, PETG, laid on the 2 mm backbone; how they fit is not known yet); the Yoto caddy
+     handle + 4 heart caps as ONE spliced plate of two single-colour slices (`caddy_splice.py`: a hand-off's nozzle
+     load line runs at X100 Y0, keep finished pieces 60 mm from it: `splice.check_all` caught it); the caddy's name
+     tag (`nametag.py`, by layer with tower). Settings for the caddy parts came from the printer's file of the last
+     caddy body print (`printer.pull_printer_file`, X2D 5 walls 10 % infill Generic PLA). `slicer.unprimed_changes`
+     takes the G-code TEXT (`seqprint.print_file_gcode(f)[1]`), not a path: a path returns 0 for anything.
    - Open: (a) slices with the last print's filament preset (Generic PLA Silk) for every colour: beambam warns
      profile vs loaded spool; use each chosen spool's preset (as `Session.print_settings` does). (b) Our prints do
      not appear in the cloud history (beambam sends task_id 0; Bambu Studio's `lan_file` jobs do, after it registers

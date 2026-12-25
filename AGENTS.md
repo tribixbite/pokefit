@@ -343,6 +343,9 @@ page's websocket). Android freezes a backgrounded browser's renderer: `cmd activ
 press Start print without the user's OK. Before Start print, check the plate is clear: one JPEG from the daemon's
 `GET /camera.mjpeg` (read until the first `FFD8`..`FFD9`), and the print file itself (per-filament type and
 `M104` temperatures, `slicer.unprimed_changes` = 0): the send panel's spool rows show what the slice assumed.
+From a shell, `scripts/send_print.py FILE --slots a,b` runs all of these checks (printer idle, file, camera frame,
+beambam's plan) and sends only with `--send` (needs `POKEFIT_BEAMBAM_URL`; module doc). AMS slot = unit x 4 + tray
+(A1 = 0, B4 = 7, D2 = 13). Slots the user names are binding, even when another slot reports the same colour.
 
 ## Where things stand
 
