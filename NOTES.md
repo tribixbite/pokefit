@@ -14,10 +14,10 @@ exist only on the original Windows machine (ask the user for the files).
    - **NEXT PRINT (queued): Yoto card holders, 4 white then 4 darker blue, by object** (the user asked for "darker
      blue and white", 22 Dec). File: `printed/yoto_reprint/yoto_wb.gcode.3mf` (git-ignored; Bambu 3 h 27 min,
      40.6 g, filament 1 = white #FFFFFF, filament 2 = blue #2850E0, 0 unprimed changes). It was sliced for slot 7
-     (B4) white + slot 5 (B2) blue, but on 24 Dec B4 holds pink #F95D73 and no white spool is loaded: the white
-     must be loaded first (or the user names another slot). Steps for the agent:
+     (B4) white + slot 5 (B2) blue, but on 25 Dec B4 holds pink #F95D73, no white spool is loaded and B2 is empty
+     (the #2850E0 blue now sits in C1 = slot 8): the white must be loaded first and the user names the slots. Steps for the agent:
      1. `POKEFIT_BEAMBAM_URL=http://127.0.0.1:8765 .venv/Scripts/python scripts/send_print.py
-        printed/yoto_reprint/yoto_wb.gcode.3mf --slots <white>,5` (reads only: printer state, the file's T/M104/
+        printed/yoto_reprint/yoto_wb.gcode.3mf --slots <white>,<blue>` (reads only: printer state, the file's T/M104/
         unprimed check, a camera frame `printed/yoto_reprint/yoto_wb_plate.jpg`, beambam's spool plan).
         The daemon must be running: `C:/git/beambam/.venv/Scripts/beambam.exe daemon --http 127.0.0.1:8765
         --cors-origin https://pokefit.party --camera` (check `curl -s 127.0.0.1:8765/state` first).
