@@ -35,6 +35,13 @@ exist only on the original Windows machine (ask the user for the files).
      25 Dec: 2 more caps in yellow B1 (`caps_one.py`, `send_print.py --slots 4`), printed; then a second name tag
      (`nametag.py SRC SETTINGS OUT TEXT_COLOUR PLATE_COLOUR`): text C1 #2850E0 on plate B1 #FFF144, `--slots 8,4`,
      23.6 min, 6.0 g, 0 unprimed, RUNNING. AMS on 25 Dec: C1 is now blue #2850E0 and B2 is empty.
+     25 Dec: the name tag paused on HMS 0702-8028 (Bambu's text: "Failed to feed filament to the extruder", e.g. a wrong
+     AMS-track switch binding). It was not the binding (C1 printed fine through it on 10-14 Dec, cloud history): the
+     user fixed the freshly moved spool. Decode codes from `C:/Program Files/Bambu Studio/resources/hms/hms_en_20P.json`
+     (`ecode` = print_error in hex). Then a reindeer hoof-print snow stamp, designed for speed
+     (`printed/reindeer/stamp.py SETTINGS OUT '#RRGGBB' 0.76 4.5`: two egg-cut halves 108 x 95 mm as 0.76 mm plates
+     face down + a 1.6 mm cross of ribs as the handle, 0.28 layers, the eSUN PLA+ spool's 16 mm3/s, fast first
+     layer): Bambu 14 min 49 s total (5 min 9 s of it start-up), 8.1 g, A2 brown, RUNNING.
    - Open: (a) slices with the last print's filament preset (Generic PLA Silk) for every colour: beambam warns
      profile vs loaded spool; use each chosen spool's preset (as `Session.print_settings` does). (b) Our prints do
      not appear in the cloud history (beambam sends task_id 0; Bambu Studio's `lan_file` jobs do, after it registers
