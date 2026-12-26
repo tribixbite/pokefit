@@ -80,7 +80,8 @@ exist only on the original Windows machine (ask the user for the files).
    `web/dist`): open records it, rotate 45 deg + height 21 autosaved, reload -> Recent -> reopened at 45 deg, same
    single record; two-step Delete removed project and file (first try failed: the 4 s arm window ran out, now 6 s
    and kept across re-renders); no console errors. Not saved: figures from photos or `?path=` (no file), files over
-   120 MB. Open: no thumbnails; no rename.
+   120 MB. LIVE (pokefit.party after 2edaff2, CI green): a generated STL opened, rotate 30 autosaved, reload ->
+   Recent -> reopened at 30, one record; test project deleted again. Open: no thumbnails; no rename.
 0d. **Printed Pokemon library** (2026-12-26): `printed/pokemon/` (git-ignored): 13 figures, one 3MF each,
    `index.json`: per figure `height_mm` apart from `footprint_mm` (x/y) and `footprint_min_rect_mm` (smallest
    rectangle from above, for box sizes), pockets, prints per cloud task; Cyndaquil (2 pieces) also `assembled`
