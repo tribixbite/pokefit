@@ -61,6 +61,31 @@ exist only on the original Windows machine (ask the user for the files).
      next approved print. (c) The design's default profile is fetched (beambam has no instance id option). (d) The
      site cannot show history: the daemon has no history routes. (e) "Add magnet pockets" = open the design in the
      editor (not wired from the panel yet). (f) Bambu's captcha after ~10 quick design downloads.
+0b. **Share links** (2026-12-26, idea from Boxsmith's `share.js`; `web/src/share.ts` + tests, main.ts `load(...,
+   {url, shared})`, `copyShareLink`, Export card "Copy share link"): `?url=<model>#fit=<token>`, token = format byte 1
+   + deflate (fflate, preset `DICTIONARY`) of `{p: Params that differ from main.ts defaults}`, base64url. Printer
+   settings (`NOT_SHARED`: slot, settings_source, process, filament_map, nozzles) stay out; `pockets` and `magnets`
+   always go (null = automatic), else an earlier export reopens with its old pockets (`pipeline.reopened`); paint /
+   limbs carry `simplify`. A link's values apply from the first engine call, win over `made_with`, and are never
+   remembered as prefs (`madeBefore`/`madeValues`). CHECKED in Chrome on the browser engine (served `web/dist` on
+   8772, `printed/pokemon/` with CORS on 8773): height 22, 3 magnets, piece paint applied; the page's own link decodes
+   to the same fit (156 chars). Open: (a) the Share box was not seen in a screenshot (the tab's captures timed out);
+   (b) the link also carries load-time values main.ts `defaults` lacks (join, copies, one_plate, print_turn...):
+   harmless bytes; (c) Reshape's UI list is not rebuilt from shared `limbs` (the engine applies them); (d) a
+   dropped file has no URL: the user types where it is hosted (GitHub raw allows CORS; release assets do not).
+0d. **Printed Pokemon library** (2026-12-26): `printed/pokemon/` (git-ignored): 13 figures, one 3MF each (from plates
+   of copies: one object written alone by `write_project`, paint and pockets checked equal), `index.json` (size,
+   pockets, prints per cloud task), rebuilt by `.venv/Scripts/python printed/pokemon/build_library.py SURVEY_DIR`
+   (survey*.json from a pocket survey, `tasks_all.json` = all 161 cloud tasks via beambam's client
+   `/v1/user-service/my/tasks?limit=20&offset=N` (the CLI's `cloud-history` stops at 20), `task_objects.json` =
+   `get_task(id)` plate objects: exact copies per plate, no file download). Found: Squirtle mini (48 printed) has
+   NO pockets in any local file (same 15,530 triangles as the raw STL; the printed plate came from a Bambu project
+   not on this PC); Jolteon (14) pockets 3.9-4.2 mm deep (magnet ~2 mm up inside); Squirtle from photos 3 x 2.09 mm
+   (failed print); Eevee mini and both Umbreons have 1 pocket. Jigglypuff (3) and Cyndaquil (~8) counts are from the
+   tracker: beambam LAN prints are not in the cloud history. Zips were sent to the user (30 MB limit: Mew apart).
+0c. **Saved projects in the browser** (asked 2026-12-26, Boxsmith's `projects.js` keeps named designs in
+   localStorage): model bytes + paint + settings in IndexedDB, a "Recent" list; shares the share-link encoding and
+   reuses what reopening an export does (`pipeline.reopened`). Not started.
 1. **First real print** — pressed once, with the user's OK in chat (2026-11-25, from https://pokefit.party): jolteon
    (2 h 44 min, 4 filaments, all on the left nozzle) uploaded and the X2D went PREPARE → RUNNING in 8 s; stopped by
    plan 2 s later (`POST /control/stop`: err 0), bed still 25 °C, nozzles 27 °C, so nothing extruded (print_error

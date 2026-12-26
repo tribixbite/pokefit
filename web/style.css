@@ -215,6 +215,9 @@ svg.underside.drawing { cursor: crosshair; touch-action: none; }
 .tbl tr.current td:first-child { font-weight: 700; }
 .tbl button { min-height: 30px; padding: 0 10px; font-size: 12px; }
 .export-out a { color: #8fbaff; word-break: break-all; }
+.share-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.share-box .row input[type="url"] { flex: 1 1 14em; min-width: 0; }
+.share-link { width: 100%; font-size: 12px; }
 .err { color: var(--fail); font-size: 13px; }
 .foot { text-align: center; padding: 4px 0 12px; }
 

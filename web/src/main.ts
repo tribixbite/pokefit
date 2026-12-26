@@ -10,6 +10,7 @@ import { ColourSplit } from "./colorsplit";
 import { textOn } from "./colour";
 import { formatDuration, pct } from "./geometry";
 import { handoffFile, trustedOrigin, urlFileName } from "./handoff";
+import { applicableParams, decodeFit, hashToken, sharedParams, shareUrl } from "./share";
 import { PrinterCard } from "./printer";
 import { ReferencePanel } from "./reference";
 import { Viewer } from "./scene";
@@ -221,6 +222,9 @@ const pose = new PosePanel({
 
 /** The prefs a figure opened with (prefs.ts): what "Changes to your model" calls carried over from the last figure. */
 let carried: Partial<Params> = { ...remembered };
+/** The open figure's public address (`?url=`, or typed in the Export card): what a share link names. Null for a
+ * dropped or picked file. */
+let modelUrl: string | null = null;
 
 // ------------------------------------------------------------------ helpers
 
@@ -246,6 +250,36 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
   Object.assign(e, rest);
   e.append(...kids);
   return e;
+}
+
+/**
+ * Export card "Copy share link": the open fit as a link (share.ts) to the model at the typed public URL. The model
+ * must be the same file as the one open (paint names its triangles), so a URL other than the one it came from is
+ * the user's word for that.
+ */
+async function copyShareLink(): Promise<void> {
+  const out = $("shareOut");
+  const say = (cls: string, text: string): void => void out.replaceChildren(h("p", { cls }, text));
+  if (!state.session) return say("err", "Open a figure first.");
+  const typed = $<HTMLInputElement>("shareModelUrl").value.trim();
+  if (!typed || !urlFileName(typed)) {
+    return say("err", "Give a public link to the model file: https://…, ending in .3mf, .stl, .obj, .glb or .gltf.");
+  }
+  const link = shareUrl(location.origin + location.pathname, { url: typed, params: sharedParams(state.params, defaults) });
+  const field = h("input", { type: "url", readOnly: true, value: link, cls: "share-link" });
+  field.setAttribute("aria-label", "Share link");
+  field.addEventListener("focus", () => field.select());
+  const tail = ` ${link.length.toLocaleString()} characters.` +
+    (typed !== modelUrl ? " It opens the file at that link: it must be the same file as the one open here." : "");
+  const note = h("p", { cls: "muted" }, "Select the link and copy it." + tail);
+  // The link shows at once; copying comes after. Chrome holds a clipboard write while the page lacks focus, and it
+  // can be refused (no permission, an http page): then the field is copied by hand.
+  out.replaceChildren(field, note);
+  const copied = await Promise.race([
+    navigator.clipboard?.writeText(link).then(() => true, () => false) ?? Promise.resolve(false),
+    new Promise<boolean>((r) => window.setTimeout(() => r(false), 3000)),
+  ]);
+  if (copied) note.textContent = "Copied." + tail;
 }
 
 // ------------------------------------------------------------------ loading
@@ -290,15 +324,34 @@ async function init(): Promise<void> {
   const query = new URLSearchParams(location.search);
   const path = query.get("path");
   if (path) await load((p) => api.loadPath(path, p), path.split(/[\\/]/).pop() ?? path);
+  // A share link (share.ts): `#fit=` holds the fit's settings, the model is `?url=` (or named in the token).
+  let shared: Partial<Params> = {};
+  let url = query.get("url");
+  const token = hashToken(location.hash);
+  if (token) {
+    try {
+      const fit = decodeFit(token);
+      shared = applicableParams(fit.params, defaults);
+      url ??= fit.url;
+      if (!url) toast("This share link names no model file, so there is nothing to open.");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
   // ?url=<model URL>: fetch it (the server must allow cross-origin reads).
-  const url = query.get("url");
   const urlName = url ? urlFileName(url) : null;
   if (url && urlName) {
+    const from = url;
     await load(async (p) => {
-      const res = await fetch(url);
+      let res: Response;
+      try {
+        res = await fetch(from);
+      } catch {
+        throw new Error(`Cannot fetch ${urlName}: its server does not allow other sites to read it (CORS), or it is offline.`);
+      }
       if (!res.ok) throw new Error(`Cannot fetch ${urlName}: HTTP ${res.status}`);
       return api.loadFile(new File([await res.blob()], urlName), p);
-    }, urlName);
+    }, urlName, { url: from, shared });
   } else if (url) {
     toast("?url= must point to a .3mf, .stl, .obj, .glb or .gltf file.");
   }
@@ -439,16 +492,25 @@ function engineStatus(text: string): void {
  * Open a file: `fn` gets the settings a new figure starts from (the remembered ones, per-file fields reset), so
  * the engine simplifies and analyses it with them in one go.
  */
-async function load(fn: (params: Params) => Promise<import("./types").LoadResponse>, name: string): Promise<void> {
+async function load(fn: (params: Params) => Promise<import("./types").LoadResponse>, name: string,
+  opts: { url?: string | null; shared?: Partial<Params> } = {}): Promise<void> {
   busy(true, `Loading ${name}…`);
+  const shared = opts.shared ?? {};
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
-  const fresh: Params = { ...state.params, ...madeBefore, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
+  const user: Params = { ...state.params, ...madeBefore };
+  const fresh: Params = { ...user, figure_scale: null, pockets: null, rotate_x: 0, rotate_y: 0, rotate_z: 0,
     object_id: null, join: null, join_apart: false, print_piece: ALL_PIECES, one_plate: "by object", copies: 1, print_turn: null, filament_map: null, colours: null, paint: null, colour_map: null, texture_colours: null,
     texture_details: 0, limbs: null, strengthen: 0, strengthen_at: null, nozzles: null,
     // A circle or outline belongs to the last figure; filling everywhere is a preference.
-    fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel" };
+    fill_circle: null, fill_shape: null, fill_area: state.params.fill_area === "all" ? "all" : "steel",
+    // A share link's fit applies from the first call: its paint names the triangles of the file as opened with its
+    // Simplify and figure (share.ts).
+    ...shared };
   try {
     const res = await fn(fresh);
+    modelUrl = opts.url ?? null;
+    $<HTMLInputElement>("shareModelUrl").value = modelUrl ?? "";
+    $("shareOut").replaceChildren();
     state.session = res.session;
     colorize.reset();
     state.params.limbs = null;
@@ -481,10 +543,28 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
         `${Number(r.params.simplify).toLocaleString()}. Simplify → Off keeps every triangle.`);
     } else autoSimplified = null;
     madeBefore = {};
-    const made = applyMadeWith(r.object.made_with);
+    // A share link's settings win over what a reopened export recorded.
+    const sharedKeys = Object.keys(shared);
+    const madeWith = r.object.made_with
+      ? Object.fromEntries(Object.entries(r.object.made_with).filter(([k]) => !sharedKeys.includes(k))) as Partial<Params>
+      : r.object.made_with;
+    let made = applyMadeWith(madeWith);
+    if (sharedKeys.length) {
+      // Like a reopened export's settings, a link's are this figure's, never remembered as the user's own
+      // (`remember` puts the user's values back unless they changed these since).
+      const p = state.params as unknown as Record<string, unknown>;
+      const u = user as unknown as Record<string, unknown>;
+      for (const k of sharedKeys) {
+        if (JSON.stringify(u[k]) === JSON.stringify(p[k])) continue;
+        (madeBefore as Record<string, unknown>)[k] = u[k];
+        madeValues[k] = p[k];
+      }
+      made = true;
+    }
     // An earlier export's pockets: the engine put the magnets back there as it opened the file
-    // (pokefit/pipeline.py `reopened`), so its analysis is the one to show, not a reason for another.
-    const old = r.object.old_pockets ?? [];
+    // (pokefit/pipeline.py `reopened`), so its analysis is the one to show, not a reason for another. A share link's
+    // own pockets come first.
+    const old = sharedKeys.includes("pockets") ? [] : r.object.old_pockets ?? [];
     const placed = old.length > 0 && r.params.pockets !== null;
     if (placed) {
       state.params.magnets = r.params.magnets;
@@ -492,7 +572,16 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
       state.params.pocket_diameter = r.params.pocket_diameter;
       syncControls();
     }
-    const differs = REMEMBERED_KEYS.some((k) => r.params[k] !== state.params[k]);
+    // The engine opens an earlier export with its recorded settings and old pockets (pipeline `reopened`): a share
+    // link's own values go back on top, and the figure is analysed again where that changed anything.
+    if (sharedKeys.length) {
+      Object.assign(state.params, shared);
+      syncControls();
+    }
+    const got = r.params as unknown as Record<string, unknown>;
+    const want = state.params as unknown as Record<string, unknown>;
+    const differs = REMEMBERED_KEYS.some((k) => r.params[k] !== state.params[k]) ||
+      sharedKeys.some((k) => JSON.stringify(got[k]) !== JSON.stringify(want[k]));
     shownGeometry = geometryKey();
     await showFigure(res.session, null, false);
     if (differs) await runAnalyse(!made);
@@ -2374,6 +2463,7 @@ function bind(): void {
   if (location.hash === "#about") showAbout(true);
   $("sliceBtn").addEventListener("click", () => void doSlice());
   $("exportBtn").addEventListener("click", () => void doExport());
+  $("shareBtn").addEventListener("click", () => void copyShareLink());
   $("steelCompare").addEventListener("click", () => void compareSteel());
 }
 

@@ -249,6 +249,11 @@
   exports keep Bambu's own "Auto For Flush" nozzle assignment, which matched or beat the planner.
 - Handoff from other apps: `?url=<model URL>` (CORS), or open pokefit and post
   `{type: "pokefit:load", name, data: ArrayBuffer}` after it announces `pokefit:ready` (trusted origins only).
+- Share links (Export card, "Copy share link"): `?url=<model URL>#fit=<token>` opens the model and rebuilds the
+  fit (size, ball, magnets and pockets, paint steps, colours, reshaped limbs, print pose). The token is the settings
+  that differ from the defaults, deflated with a preset dictionary, base64url; printer and slot settings stay out.
+  The model must be the same file at a public URL whose server allows cross-origin reads (paint names its
+  triangles).
 - Multi-figure 3MF files: a picker chooses which figure to fit.
 
 ## Local version

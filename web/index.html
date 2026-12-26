@@ -606,6 +606,15 @@
         </div>
         <button id="exportBtn" class="btn primary">Export files</button>
         <div id="exportOut" class="export-out"></div>
+        <div class="share-box">
+          <p class="hint"><b>Share this fit.</b> A link that opens the model and rebuilds this fit (size, magnets, pockets, paint, colours, pose). The model is not in the link: give a public link to the file, from a server that lets other sites read it (a raw GitHub link works). Your printer and slot settings stay out.</p>
+          <div class="row">
+            <input id="shareModelUrl" type="url" inputmode="url" spellcheck="false" autocomplete="off"
+              placeholder="https://…/figure.3mf" aria-label="Public link to the model file" />
+            <button id="shareBtn" class="btn">Copy share link</button>
+          </div>
+          <div id="shareOut" class="export-out" aria-live="polite"></div>
+        </div>
       </section>
 
       <section class="card" id="printerCard" hidden>
