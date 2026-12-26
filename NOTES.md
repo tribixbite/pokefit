@@ -41,7 +41,14 @@ exist only on the original Windows machine (ask the user for the files).
      (`ecode` = print_error in hex). Then a reindeer hoof-print snow stamp, designed for speed
      (`printed/reindeer/stamp.py SETTINGS OUT '#RRGGBB' 0.76 4.5`: two egg-cut halves 108 x 95 mm as 0.76 mm plates
      face down + a 1.6 mm cross of ribs as the handle, 0.28 layers, the eSUN PLA+ spool's 16 mm3/s, fast first
-     layer): Bambu 14 min 49 s total (5 min 9 s of it start-up), 8.1 g, A2 brown, RUNNING.
+     layer): Bambu 14 min 49 s total (5 min 9 s of it start-up), 8.1 g, A2 brown, sent.
+     26 Dec: a laser-cut gift box for 24 magnet figures (8 x 3 x 1" inside) in Boxsmith (boxsmith.svideo.org, a
+     friend's tool): share link `printed/magnet_box/boxsmith_link.txt` (the whole design is in the URL hash, deflate +
+     base64url JSON; drop unused `cfg.artwork` entries to shorten it). Pockets for the 0.6" steel discs = an engraved
+     SVG on the outer floor (the inner layer has no floor). Boxsmith fits imported art into a fixed box (182.07 x
+     63.94 mm on this floor) whatever its size: 15.6 mm pockets at 23.78 x 24.16 mm, not 1". Its page screenshots time
+     out (WebGL); drive it by DOM, read exports by hooking `URL.createObjectURL` (no download). Example render:
+     `printed/magnet_box/scene.py` (pokefit's z-buffer renderer, painted figures' `obj.parts` upright).
    - Open: (a) slices with the last print's filament preset (Generic PLA Silk) for every colour: beambam warns
      profile vs loaded spool; use each chosen spool's preset (as `Session.print_settings` does). (b) Our prints do
      not appear in the cloud history (beambam sends task_id 0; Bambu Studio's `lan_file` jobs do, after it registers
