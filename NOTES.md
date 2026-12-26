@@ -73,19 +73,30 @@ exist only on the original Windows machine (ask the user for the files).
    (b) the link also carries load-time values main.ts `defaults` lacks (join, copies, one_plate, print_turn...):
    harmless bytes; (c) Reshape's UI list is not rebuilt from shared `limbs` (the engine applies them); (d) a
    dropped file has no URL: the user types where it is hosted (GitHub raw allows CORS; release assets do not).
-0d. **Printed Pokemon library** (2026-12-26): `printed/pokemon/` (git-ignored): 13 figures, one 3MF each (from plates
-   of copies: one object written alone by `write_project`, paint and pockets checked equal), `index.json` (size,
-   pockets, prints per cloud task), rebuilt by `.venv/Scripts/python printed/pokemon/build_library.py SURVEY_DIR`
-   (survey*.json from a pocket survey, `tasks_all.json` = all 161 cloud tasks via beambam's client
-   `/v1/user-service/my/tasks?limit=20&offset=N` (the CLI's `cloud-history` stops at 20), `task_objects.json` =
-   `get_task(id)` plate objects: exact copies per plate, no file download). Found: Squirtle mini (48 printed) has
-   NO pockets in any local file (same 15,530 triangles as the raw STL; the printed plate came from a Bambu project
-   not on this PC); Jolteon (14) pockets 3.9-4.2 mm deep (magnet ~2 mm up inside); Squirtle from photos 3 x 2.09 mm
-   (failed print); Eevee mini and both Umbreons have 1 pocket. Jigglypuff (3) and Cyndaquil (~8) counts are from the
-   tracker: beambam LAN prints are not in the cloud history. Zips were sent to the user (30 MB limit: Mew apart).
-0c. **Saved projects in the browser** (asked 2026-12-26, Boxsmith's `projects.js` keeps named designs in
-   localStorage): model bytes + paint + settings in IndexedDB, a "Recent" list; shares the share-link encoding and
-   reuses what reopening an export does (`pipeline.reopened`). Not started.
+0c. **Saved projects** (2026-12-26, `web/src/projects.ts` + tests, main.ts "saved projects" block, header "Recent"
+   panel + the empty view's list): every figure opened from a file/drop/handoff/link is kept in IndexedDB (file once
+   per SHA-256, fit = `sharedParams`), autosaved every 3 s when it changed; reopening = `load()` with the saved
+   settings as `shared` and `project` (continues that record). CHECKED in Chrome on the browser engine (local
+   `web/dist`): open records it, rotate 45 deg + height 21 autosaved, reload -> Recent -> reopened at 45 deg, same
+   single record; two-step Delete removed project and file (first try failed: the 4 s arm window ran out, now 6 s
+   and kept across re-renders); no console errors. Not saved: figures from photos or `?path=` (no file), files over
+   120 MB. Open: no thumbnails; no rename.
+0d. **Printed Pokemon library** (2026-12-26): `printed/pokemon/` (git-ignored): 13 figures, one 3MF each,
+   `index.json`: per figure `height_mm` apart from `footprint_mm` (x/y) and `footprint_min_rect_mm` (smallest
+   rectangle from above, for box sizes), pockets, prints per cloud task; Cyndaquil (2 pieces) also `assembled`
+   (19.48 x 33.14 x 22.49 via pokefit's join at the printed scale 0.7498). Rebuild:
+   `.venv/Scripts/python printed/pokemon/build_library.py SURVEY_DIR` (survey*.json = pocket survey, in the session
+   scratchpad `pkdex/`). Cloud history: `printed/pokemon/cloud_history/` (`fetch_history.py` -> tasks.json, all 161
+   tasks 2026-10-05..12-23; task_details.json = raw `get_task` records; task_plates.json). Printer storage:
+   `beambam files /` lists ~50 old print files (root) + 7 in cache/; pulled the Squirtle-ish ones to
+   `printed/pokemon/printer_files/` (none is the mini Squirtle plate: `eevee_v1.stl` now holds an Eevee plate).
+   KEY METHOD: a task's `plate_N.json` (cloud configs, small) gives each object's FIRST-LAYER bbox and area, so
+   pockets show as missing area. Squirtle mini (48 printed): first layer 16.17 x 17.62 mm, 115.33 mm2 vs the local
+   file's 142.54: two 4.18 pockets (27.4); so the prints HAD 2 pockets though no local file has them (Downloads,
+   printed/, .pokefit_cache, Temp all checked). Re-cut: `printed/squirtle_mini_2pockets.3mf` (pocket_wall 0.5; at 0.8
+   only 1 fits; fill 2.5 also gives 2): 115.72 mm2. `oldpockets.strip_pockets` does NOT find its pockets on reopen
+   (also the 1-pocket export): not looked into. Jolteon pockets 3.9-4.2 deep; Jolteon's first layer 98.89 vs cloud
+   99.16 (validates the method). Jigglypuff (3) and Cyndaquil (~8) counts from the tracker (LAN prints).
 1. **First real print** — pressed once, with the user's OK in chat (2026-11-25, from https://pokefit.party): jolteon
    (2 h 44 min, 4 filaments, all on the left nozzle) uploaded and the X2D went PREPARE → RUNNING in 8 s; stopped by
    plan 2 s later (`POST /control/stop`: err 0), bed still 25 °C, nozzles 27 °C, so nothing extruded (print_error

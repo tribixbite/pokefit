@@ -90,9 +90,21 @@
     <div id="fileName" class="file-name">no figure loaded</div>
     <span id="engineChip" class="engine-chip" hidden></span>
     <button id="aboutBtn" class="btn" aria-controls="about" aria-expanded="false">About</button>
+    <button id="recentBtn" class="btn" aria-controls="recentPanel" aria-expanded="false" hidden>Recent</button>
     <label class="btn primary" for="fileInput">Open figure</label>
     <input id="fileInput" type="file" accept=".3mf,.stl,.obj,.glb,.gltf" hidden />
   </header>
+
+  <!-- Saved projects (projects.ts): every figure opened here, kept in this browser with its fit. -->
+  <div id="recentPanel" class="recent-panel" role="dialog" aria-label="Recent figures" hidden>
+    <div class="recent-head">
+      <h2>Recent figures</h2>
+      <button id="recentClose" class="btn" aria-label="Close">Close</button>
+    </div>
+    <p class="muted recent-note">Saved in this browser as you work: the model and its fit (size, magnets, paint,
+      colours, pose). Nothing is uploaded. The oldest go after 24.</p>
+    <ul id="recentList" class="recent-list"></ul>
+  </div>
 
   <!-- Busy pill: a child of the page, fixed to the window (style.css .busy), so no scrolling hides it. -->
   <div id="busy" class="busy" role="status" aria-live="polite" hidden><span class="spinner"></span><span id="busyText">Analysing…</span></div>
@@ -126,6 +138,10 @@
           <p class="drop-title">Drop a Pokémon 3MF / STL here</p>
           <p class="drop-sub">or use <b>Open figure</b>. It is scaled to fit the ball, gets magnet pockets in its underside, and is checked for printing. Everything runs on your device.</p>
           <p id="photosRow" class="drop-sub" hidden><button id="photosBtn" class="btn">Make one from photos…</button></p>
+          <div id="recentDrop" class="recent-drop" hidden>
+            <p class="recent-drop-title">Recent</p>
+            <ul id="recentDropList" class="recent-list"></ul>
+          </div>
         </div>
       </div>
     </section>

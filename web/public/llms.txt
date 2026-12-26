@@ -254,6 +254,10 @@
   that differ from the defaults, deflated with a preset dictionary, base64url; printer and slot settings stay out.
   The model must be the same file at a public URL whose server allows cross-origin reads (paint names its
   triangles).
+- Saved projects ("Recent", header button and the empty view): every figure opened from a file or a link is kept in
+  the browser's IndexedDB (nothing uploaded): the model file once per content (SHA-256) and the fit (the same settings
+  a share link carries), saved every few seconds as it changes. Tap one to reopen it as left; Delete asks on the row.
+  The 24 most recent are kept; files over 120 MB and figures made from photos or a local path are not.
 - Multi-figure 3MF files: a picker chooses which figure to fit.
 
 ## Local version

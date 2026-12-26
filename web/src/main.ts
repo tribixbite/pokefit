@@ -11,6 +11,7 @@ import { textOn } from "./colour";
 import { formatDuration, pct } from "./geometry";
 import { handoffFile, trustedOrigin, urlFileName } from "./handoff";
 import { applicableParams, decodeFit, hashToken, sharedParams, shareUrl } from "./share";
+import { Projects, browserBackend, savedAgo, sizeText, type ProjectMeta } from "./projects";
 import { PrinterCard } from "./printer";
 import { ReferencePanel } from "./reference";
 import { Viewer } from "./scene";
@@ -225,6 +226,11 @@ let carried: Partial<Params> = { ...remembered };
 /** The open figure's public address (`?url=`, or typed in the Export card): what a share link names. Null for a
  * dropped or picked file. */
 let modelUrl: string | null = null;
+/** Saved projects in this browser (projects.ts); null where IndexedDB is unavailable. */
+const projectBackend = browserBackend();
+const projects = projectBackend ? new Projects(projectBackend) : null;
+/** A storage failure is said once per page, not on every autosave. */
+let projectError = false;
 
 // ------------------------------------------------------------------ helpers
 
@@ -280,6 +286,119 @@ async function copyShareLink(): Promise<void> {
     new Promise<boolean>((r) => window.setTimeout(() => r(false), 3000)),
   ]);
   if (copied) note.textContent = "Copied." + tail;
+}
+
+// ------------------------------------------------------------------ saved projects
+
+/** The open figure's settings as a project keeps them (the same subset a share link carries). */
+function projectParams(): Partial<Params> {
+  return sharedParams(state.params, defaults);
+}
+
+/** Say a storage failure once (quota full, site data blocked); saving then stops quietly. */
+function projectFailed(e: unknown): void {
+  if (projectError) return;
+  projectError = true;
+  toast(`This browser would not save the figure for Recent: ${(e as Error).message}`);
+}
+
+/** Save the open figure's fit if it changed (every few seconds, and when the page is hidden). */
+async function saveProject(): Promise<void> {
+  if (!projects?.current || !state.session || projectError) return;
+  try {
+    if (await projects.save(projectParams())) void renderRecent();
+  } catch (e) {
+    projectFailed(e);
+  }
+}
+
+/** Reopen a saved project: its file through `load()` with its settings on top, as a share link does. */
+async function openProject(id: string): Promise<void> {
+  if (!projects) return;
+  showRecent(false);
+  const got = await projects.get(id).catch(() => null);
+  if (!got) {
+    toast("That saved figure is gone (deleted, or this browser cleared its site data).");
+    void renderRecent();
+    return;
+  }
+  const { meta, file } = got;
+  await load((p) => api.loadFile(file, p), meta.name,
+    { url: meta.url, shared: applicableParams(meta.params, defaults), file, project: meta.id });
+}
+
+/** The row whose Delete was pressed once (a second press within `DELETE_ARMED_MS` deletes). */
+let deleteArmed: { id: string; timer: number } | null = null;
+const DELETE_ARMED_MS = 6000;
+
+/** One row of the Recent list: open by tapping it; Delete asks again on the row before it deletes. */
+function recentRow(meta: ProjectMeta): HTMLLIElement {
+  const current = meta.id === projects?.current;
+  const li = h("li", { cls: "recent-item" + (current ? " current" : "") });
+  const paint = Array.isArray(meta.params.paint) ? meta.params.paint.length : 0;
+  const bits = [savedAgo(meta.saved), sizeText(meta.bytes)];
+  if (paint) bits.push(`${paint} paint step${paint > 1 ? "s" : ""}`);
+  if (current) bits.unshift("open now");
+  const open = h("button", { cls: "recent-open", type: "button", disabled: current,
+    title: current ? "This figure is open" : `Open ${meta.name} as you left it` });
+  open.append(h("span", { cls: "recent-name", textContent: meta.name }), h("span", { cls: "recent-meta", textContent: bits.join(" · ") }));
+  open.addEventListener("click", () => void openProject(meta.id));
+  const armed = deleteArmed?.id === meta.id;
+  const del = h("button", { cls: "btn" + (armed ? " danger" : ""), type: "button", textContent: armed ? "Delete?" : "Delete",
+    title: "Delete this saved figure" });
+  del.setAttribute("aria-label", `Delete ${meta.name}`);
+  del.addEventListener("click", () => {
+    if (deleteArmed?.id !== meta.id) {
+      // First press: ask on the row (no browser dialog). The armed row survives a re-render (an autosave).
+      if (deleteArmed) window.clearTimeout(deleteArmed.timer);
+      deleteArmed = { id: meta.id, timer: window.setTimeout(() => { deleteArmed = null; void renderRecent(); }, DELETE_ARMED_MS) };
+      void renderRecent();
+      return;
+    }
+    window.clearTimeout(deleteArmed.timer);
+    deleteArmed = null;
+    void projects?.remove(meta.id).then(() => renderRecent(), (e) => toast((e as Error).message));
+  });
+  li.append(open, del);
+  return li;
+}
+
+/** Fill the Recent panel and the empty view's list; the header button shows once anything is saved. */
+async function renderRecent(): Promise<void> {
+  if (!projects) return;
+  let list: ProjectMeta[];
+  try {
+    list = await projects.list();
+  } catch (e) {
+    projectFailed(e);
+    return;
+  }
+  $("recentBtn").hidden = list.length === 0;
+  $("recentList").replaceChildren(...list.map(recentRow));
+  if (!list.length) showRecent(false);
+  // The empty view lists the newest few (the current figure is never shown there: none is open).
+  const drop = list.filter((m) => m.id !== projects.current).slice(0, 5);
+  $("recentDrop").hidden = drop.length === 0;
+  $("recentDropList").replaceChildren(...drop.map(recentRow));
+}
+
+/** Open or close the header's Recent panel. */
+function showRecent(on: boolean): void {
+  $("recentPanel").hidden = !on;
+  $("recentBtn").setAttribute("aria-expanded", String(on));
+  if (on) $("recentClose").focus();
+}
+
+/** After a figure opened: record it (or continue the saved project it came from). */
+async function recordProject(file: File | undefined, url: string | null, reopened: string | null): Promise<void> {
+  if (!projects || !file || projectError) return;
+  try {
+    const id = await projects.opened(file, projectParams(), { url, reopened });
+    if (!id) toast("This file is too large to keep in Recent.");
+  } catch (e) {
+    projectFailed(e);
+  }
+  void renderRecent();
 }
 
 // ------------------------------------------------------------------ loading
@@ -342,6 +461,7 @@ async function init(): Promise<void> {
   const urlName = url ? urlFileName(url) : null;
   if (url && urlName) {
     const from = url;
+    let fetched: File | undefined;
     await load(async (p) => {
       let res: Response;
       try {
@@ -350,8 +470,10 @@ async function init(): Promise<void> {
         throw new Error(`Cannot fetch ${urlName}: its server does not allow other sites to read it (CORS), or it is offline.`);
       }
       if (!res.ok) throw new Error(`Cannot fetch ${urlName}: HTTP ${res.status}`);
-      return api.loadFile(new File([await res.blob()], urlName), p);
-    }, urlName, { url: from, shared });
+      fetched = new File([await res.blob()], urlName);
+      return api.loadFile(fetched, p);
+      // `file` is read after the fetch above has run (load() records the project once the figure is open).
+    }, urlName, { url: from, shared, get file() { return fetched; } });
   } else if (url) {
     toast("?url= must point to a .3mf, .stl, .obj, .glb or .gltf file.");
   }
@@ -359,7 +481,7 @@ async function init(): Promise<void> {
   window.addEventListener("message", (e) => {
     if (!trustedOrigin(e.origin)) return;
     const file = handoffFile(e.data);
-    if (file) void load((p) => api.loadFile(file, p), file.name);
+    if (file) void load((p) => api.loadFile(file, p), file.name, { file });
   });
   if (window.opener) {
     try {
@@ -493,8 +615,11 @@ function engineStatus(text: string): void {
  * the engine simplifies and analyses it with them in one go.
  */
 async function load(fn: (params: Params) => Promise<import("./types").LoadResponse>, name: string,
-  opts: { url?: string | null; shared?: Partial<Params> } = {}): Promise<void> {
+  opts: { url?: string | null; shared?: Partial<Params>; file?: File; project?: string | null } = {}): Promise<void> {
   busy(true, `Loading ${name}…`);
+  // The project being saved is the open figure's: none while another loads (a failed load leaves none open to save).
+  await saveProject();
+  if (projects) projects.current = null;
   const shared = opts.shared ?? {};
   // A reopened export's own base settings were the last figure's, not the user's: start from the user's again.
   const user: Params = { ...state.params, ...madeBefore };
@@ -594,6 +719,7 @@ async function load(fn: (params: Params) => Promise<import("./types").LoadRespon
     else if (old.length) await placeOldPockets(old);
     carriedToast();
     viewer.view("iso");
+    await recordProject(opts.file, modelUrl, opts.project ?? null);
   } catch (e) {
     toast((e as Error).message);
   } finally {
@@ -1908,7 +2034,7 @@ function bind(): void {
   const fileInput = $<HTMLInputElement>("fileInput");
   fileInput.addEventListener("change", () => {
     const f = fileInput.files?.[0];
-    if (f) void load((p) => api.loadFile(f, p), f.name);
+    if (f) void load((p) => api.loadFile(f, p), f.name, { file: f });
     fileInput.value = "";
   });
   const vp = $("viewport");
@@ -1921,7 +2047,7 @@ function bind(): void {
     const f = e.dataTransfer?.files?.[0];
     // A picture (official art, a photo of a print) is a colour reference, not a figure.
     if (f && f.type.startsWith("image/")) { void reference.useFile(f); if (state.session) drop.classList.add("hidden"); }
-    else if (f) void load((p) => api.loadFile(f, p), f.name);
+    else if (f) void load((p) => api.loadFile(f, p), f.name, { file: f });
     else if (state.session) drop.classList.add("hidden");
   });
 
@@ -2464,6 +2590,19 @@ function bind(): void {
   $("sliceBtn").addEventListener("click", () => void doSlice());
   $("exportBtn").addEventListener("click", () => void doExport());
   $("shareBtn").addEventListener("click", () => void copyShareLink());
+  // Recent (projects.ts): the header button opens the list; Close, Escape or a click elsewhere closes it.
+  const recent = $("recentPanel");
+  $("recentBtn").addEventListener("click", () => { showRecent(recent.hidden); if (!recent.hidden) void renderRecent(); });
+  $("recentClose").addEventListener("click", () => showRecent(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !recent.hidden) showRecent(false); });
+  document.addEventListener("pointerdown", (e) => {
+    const t = e.target as Node;
+    if (!recent.hidden && !recent.contains(t) && !$("recentBtn").contains(t)) showRecent(false);
+  });
+  // The open figure's fit is saved as it changes, and when the page is hidden (tab switched, closed).
+  window.setInterval(() => void saveProject(), 3000);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) void saveProject(); });
+  window.addEventListener("pagehide", () => void saveProject());
   $("steelCompare").addEventListener("click", () => void compareSteel());
 }
 
@@ -2473,4 +2612,5 @@ $("slotMapSummary").addEventListener("click", () => openSlotMap(true));
 document.querySelector<HTMLAnchorElement>('a[href="#slotMapBox"]')?.addEventListener("click", () => openSlotMap(true));
 bind();
 colorize.render();
+void renderRecent();
 void init();
