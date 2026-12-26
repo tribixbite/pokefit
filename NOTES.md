@@ -42,13 +42,18 @@ exist only on the original Windows machine (ask the user for the files).
      (`printed/reindeer/stamp.py SETTINGS OUT '#RRGGBB' 0.76 4.5`: two egg-cut halves 108 x 95 mm as 0.76 mm plates
      face down + a 1.6 mm cross of ribs as the handle, 0.28 layers, the eSUN PLA+ spool's 16 mm3/s, fast first
      layer): Bambu 14 min 49 s total (5 min 9 s of it start-up), 8.1 g, A2 brown, sent.
-     26 Dec: a laser-cut gift box for 24 magnet figures (8 x 3 x 1" inside) in Boxsmith (boxsmith.svideo.org, a
-     friend's tool): share link `printed/magnet_box/boxsmith_link.txt` (the whole design is in the URL hash, deflate +
-     base64url JSON; drop unused `cfg.artwork` entries to shorten it). Pockets for the 0.6" steel discs = an engraved
-     SVG on the outer floor (the inner layer has no floor). Boxsmith fits imported art into a fixed box (182.07 x
-     63.94 mm on this floor) whatever its size: 15.6 mm pockets at 23.78 x 24.16 mm, not 1". Its page screenshots time
-     out (WebGL); drive it by DOM, read exports by hooking `URL.createObjectURL` (no download). Example render:
-     `printed/magnet_box/scene.py` (pokefit's z-buffer renderer, painted figures' `obj.parts` upright).
+     26 Dec: a laser-cut gift box for 24 magnet figures in Boxsmith (boxsmith.svideo.org, a friend's tool), now with
+     a 1" cell per figure: inside 224.2 x 82.2 x 25.4 mm (8 x 25.4 + 7 x 3 walls), `cfg.doubleBottom` insert (walnut)
+     with 24 x 15.6 mm holes CUT through it at 28.4 mm pitch over the solid floor (Luma's approach; checked on the
+     exported sheet: centred, pitch exact). Link `printed/magnet_box/boxsmith_link.txt`, rebuilt by
+     `node build_link.mjs boxsmith_base.json boxsmith_link.txt out.json` with Boxsmith's own `share.js` (copied to
+     `boxsmith_src/`; links are zlib with a preset dictionary now: decode with its `decodeLink`). Art coordinates must
+     be 0..100 units (its compact packing rejects larger) with `patterns.innerbase.artWidth` giving the real width.
+     Boxsmith has no dividers: `printed/magnet_box/dividers.py out.svg` draws the egg-crate (2 long + 7 cross half-lap
+     strips, 25.0 mm tall, 3.1 mm slots, kerf 0.15, fit-test comb). Exports: hook `URL.createObjectURL`, click
+     "All SVG sheets as ZIP", unzip in-page with `DecompressionStream('deflate-raw')` (the per-sheet button ignores
+     the sheet select). Render: `scene.py example.png` (imports dividers.py dims). Open: holes 3 mm deep (insert =
+     wall stock) vs the spec's 1-2 mm: `cfg.innerThickness` 1.5 would do it but also thins the inner walls.
    - Open: (a) slices with the last print's filament preset (Generic PLA Silk) for every colour: beambam warns
      profile vs loaded spool; use each chosen spool's preset (as `Session.print_settings` does). (b) Our prints do
      not appear in the cloud history (beambam sends task_id 0; Bambu Studio's `lan_file` jobs do, after it registers
