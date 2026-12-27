@@ -104,12 +104,17 @@ exist only on the original Windows machine (ask the user for the files).
    only 1 fits; fill 2.5 also gives 2): 115.72 mm2. `oldpockets.strip_pockets` does NOT find its pockets on reopen
    (also the 1-pocket export): not looked into. Jolteon pockets 3.9-4.2 deep; Jolteon's first layer 98.89 vs cloud
    99.16 (validates the method). Jigglypuff (3) and Cyndaquil (~8) counts from the tracker (LAN prints).
-   Storage box (26 Dec, `printed/pokemon/box_sizes.py` -> box_sizes.json: each figure standing, lying on a side with
-   its height horizontal, and the oriented min box): lying, every figure is <= 24.06 mm thick (Jolteon, Eevee 24.04)
-   except Jigglypuff 30.4 (round); floors <= 25.4 wide (Charmander detailed) x 30.9 long (Umbreon small), except
-   Umbreon 37.0, Cyndaquil assembled ~33 x 22.5 x 18.3, Mew 54.7 x 20.6 x 11.1 (flat). Proposed inside cells:
-   standard 27 x 32 x 25.4 deep; tall row 32 x 38 x 32 (Jigglypuff, Umbreon, Cyndaquil whole); Mew = two standard
-   cells without the divider. Standing, the 1" Boxsmith cells hold almost none (Eevee 28 tall, footprints >25.4).
+   Storage box, figures lying on a side (27 Dec; the user: skip Mew, Jigglypuff printed smaller, every cell the same
+   size). `printed/magnet_box/boxes.json` holds both boxes ("standing" = the 26 Dec 1" box, "lying"); build_link.mjs,
+   dividers.py and scene.py take the box name as their last argument (standing still rebuilds the old link and
+   divider sheet byte for byte). Lying: 8 x 3 cells 26.5 wide x 37.5 front-back, 25.4 clear height, inside 233 x
+   118.5 x 25.4, plain walnut insert, 2 long + 7 cross strips 25.0 tall: `boxsmith_link_lying.txt`,
+   `dividers_lying.svg`, `example_lying.png` (`scene.py example_lying.png 1600 lying` prints each library figure's
+   pose and clear space; sizes from `printed/pokemon/box_sizes.py`). Tightest: Jolteon 1.3 up, Eevee 1.4 up,
+   Charmander (detailed) 1.1 across, Umbreon 1.5 front-back; Jigglypuff fits at 80 % (about 24.8 mm tall).
+   9 of 11 lie feet to the back wall (a D20 steel plate glued there would catch the magnets: drawn, not tried);
+   Bulbasaur and Charmander (detailed) only fit feet to a side divider. Boxsmith opens the link at 233 x 118.5 x
+   25.4 (checked in Chrome; it added the project to Boxsmith's local list).
 1. **First real print** — pressed once, with the user's OK in chat (2026-11-25, from https://pokefit.party): jolteon
    (2 h 44 min, 4 filaments, all on the left nozzle) uploaded and the X2D went PREPARE → RUNNING in 8 s; stopped by
    plan 2 s later (`POST /control/stop`: err 0), bed still 25 °C, nozzles 27 °C, so nothing extruded (print_error
