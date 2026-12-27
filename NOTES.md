@@ -108,13 +108,16 @@ exist only on the original Windows machine (ask the user for the files).
    size). `printed/magnet_box/boxes.json` holds both boxes ("standing" = the 26 Dec 1" box, "lying"); build_link.mjs,
    dividers.py and scene.py take the box name as their last argument (standing still rebuilds the old link and
    divider sheet byte for byte). Lying: 8 x 3 cells 26.5 wide x 37.5 front-back, 25.4 clear height, inside 233 x
-   118.5 x 25.4, plain walnut insert, 2 long + 7 cross strips 25.0 tall: `boxsmith_link_lying.txt`,
+   118.5 x 25.4, walnut insert with the divider grid ENGRAVED (Boxsmith has no dividers; a plain insert showed no
+   grid): lines 5 mm short of the walls (full width: "SVG exceeds the available area") inside a 3 mm frame (Boxsmith
+   engraves all inside the art's outline but enclosed holes: without it the end rows came out solid); checked on its
+   exported walnut sheet: 24 clear cells, strips 3 wide on the divider lines. 2 long + 7 cross strips 25.0 tall: `boxsmith_link_lying.txt`,
    `dividers_lying.svg`, `example_lying.png` (`scene.py example_lying.png 1600 lying` prints each library figure's
    pose and clear space; sizes from `printed/pokemon/box_sizes.py`). Tightest: Jolteon 1.3 up, Eevee 1.4 up,
    Charmander (detailed) 1.1 across, Umbreon 1.5 front-back; Jigglypuff fits at 80 % (about 24.8 mm tall).
    9 of 11 lie feet to the back wall (a D20 steel plate glued there would catch the magnets: drawn, not tried);
    Bulbasaur and Charmander (detailed) only fit feet to a side divider. Boxsmith opens the link at 233 x 118.5 x
-   25.4 (checked in Chrome; it added the project to Boxsmith's local list).
+   25.4 (each link opened adds a copy to Boxsmith's local project list: 4 test copies there).
 1. **First real print** — pressed once, with the user's OK in chat (2026-11-25, from https://pokefit.party): jolteon
    (2 h 44 min, 4 filaments, all on the left nozzle) uploaded and the X2D went PREPARE → RUNNING in 8 s; stopped by
    plan 2 s later (`POST /control/stop`: err 0), bed still 25 °C, nozzles 27 °C, so nothing extruded (print_error
