@@ -81,7 +81,10 @@ exist only on the original Windows machine (ask the user for the files).
    single record; two-step Delete removed project and file (first try failed: the 4 s arm window ran out, now 6 s
    and kept across re-renders); no console errors. Not saved: figures from photos or `?path=` (no file), files over
    120 MB. LIVE (pokefit.party after 2edaff2, CI green): a generated STL opened, rotate 30 autosaved, reload ->
-   Recent -> reopened at 30, one record; test project deleted again. Open: no thumbnails; no rename.
+   Recent -> reopened at 30, one record; test project deleted again. 26 Dec LIVE with `printed/pokemon/Eevee.3mf`: its 2
+   old pockets found, height 28 autosaved, reload -> Recent -> 28 with the same pockets while the remembered height
+   (prefs) stayed 24; no console errors. Phone width (390 px iframe): the panel ran 3 px off the left (`100vw` counts
+   a desktop scrollbar) -> `max-width: calc(100% - 24px)`. Open: no thumbnails; no rename.
 0d. **Printed Pokemon library** (2026-12-26): `printed/pokemon/` (git-ignored): 13 figures, one 3MF each,
    `index.json`: per figure `height_mm` apart from `footprint_mm` (x/y) and `footprint_min_rect_mm` (smallest
    rectangle from above, for box sizes), pockets, prints per cloud task; Cyndaquil (2 pieces) also `assembled`
@@ -98,6 +101,12 @@ exist only on the original Windows machine (ask the user for the files).
    only 1 fits; fill 2.5 also gives 2): 115.72 mm2. `oldpockets.strip_pockets` does NOT find its pockets on reopen
    (also the 1-pocket export): not looked into. Jolteon pockets 3.9-4.2 deep; Jolteon's first layer 98.89 vs cloud
    99.16 (validates the method). Jigglypuff (3) and Cyndaquil (~8) counts from the tracker (LAN prints).
+   Storage box (26 Dec, `printed/pokemon/box_sizes.py` -> box_sizes.json: each figure standing, lying on a side with
+   its height horizontal, and the oriented min box): lying, every figure is <= 24.06 mm thick (Jolteon, Eevee 24.04)
+   except Jigglypuff 30.4 (round); floors <= 25.4 wide (Charmander detailed) x 30.9 long (Umbreon small), except
+   Umbreon 37.0, Cyndaquil assembled ~33 x 22.5 x 18.3, Mew 54.7 x 20.6 x 11.1 (flat). Proposed inside cells:
+   standard 27 x 32 x 25.4 deep; tall row 32 x 38 x 32 (Jigglypuff, Umbreon, Cyndaquil whole); Mew = two standard
+   cells without the divider. Standing, the 1" Boxsmith cells hold almost none (Eevee 28 tall, footprints >25.4).
 1. **First real print** — pressed once, with the user's OK in chat (2026-11-25, from https://pokefit.party): jolteon
    (2 h 44 min, 4 filaments, all on the left nozzle) uploaded and the X2D went PREPARE → RUNNING in 8 s; stopped by
    plan 2 s later (`POST /control/stop`: err 0), bed still 25 °C, nozzles 27 °C, so nothing extruded (print_error

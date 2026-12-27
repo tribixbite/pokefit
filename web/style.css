@@ -618,7 +618,7 @@ label.split-row { flex-direction: row; flex-wrap: nowrap; align-items: center; g
 /* Saved projects: the header's Recent panel and the list on the empty view (projects.ts). */
 .recent-panel {
   position: fixed; z-index: 40; top: calc(64px + env(safe-area-inset-top)); right: 12px;
-  width: min(440px, calc(100vw - 24px)); max-height: min(70dvh, 640px); overflow-y: auto;
+  width: 440px; max-width: calc(100% - 24px); max-height: min(70dvh, 640px); overflow-y: auto; /* 100% of a fixed box = the viewport without a desktop scrollbar (100vw counts it) */
   padding: 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card);
   box-shadow: 0 18px 48px rgba(0, 0, 0, .55);
 }
