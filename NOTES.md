@@ -5,6 +5,14 @@ measurements decisions still need. Paths under `~/Downloads`, `%APPDATA%` or `C:
 exist only on the original Windows machine (ask the user for the files).
 
 ## To do (prioritised)
+00. **Box builder + Thingiverse in beambam** (2026-12-27). beambam commit 296d892 on local `main`, NOT pushed
+   (a push deploys beambam.boo): "Make a box" (`site/src/lib/box/`, spec `docs/specs/box-builder.md`, CLI
+   `site/scripts/box.ts <boxsmith-export.json> <out>`). pokebox-8x3-04 model: `printed/magnet_box/pokebox_04_print3/`
+   (3 plate 3MFs + `assembled.obj` + renders; export JSON `printed/magnet_box/pokebox_04.json`). Sliced via the
+   daemon: shell 4.6 h 82 g ("floating regions": tops of the wall cut-outs), lid 4.1 h 65 g, liner+lid liner 7.4 h
+   118 g; not printed. Thingiverse import: a subagent worked in a beambam worktree; merge its branch, re-run
+   `bun run check`/`bun test src/lib`, then ask the user before pushing. Discs (thing:5421631, 4 x, B2 slot 5,
+   `printed/thingiverse_5421631/discs.py`) printed 27 Dec.
 0. **Print history and "Print again"** (2026-12-22, local app; Printer card fold, `web/src/history.ts`,
    `pokefit/reprint.py`, `printer.print_history`; server `/api/printer/history|reprint_source|reprint`).
    - Done and checked in the local UI: history = Bambu Cloud tasks (`beambam cloud-history --json`: the user ran
