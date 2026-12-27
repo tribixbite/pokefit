@@ -113,7 +113,8 @@ exist only on the original Windows machine (ask the user for the files).
    engraves all inside the art's outline but enclosed holes: without it the end rows came out solid); checked on its
    exported walnut sheet: 24 clear cells, strips 3 wide on the divider lines. 2 long + 7 cross strips 25.0 tall: `boxsmith_link_lying.txt`,
    `dividers_lying.svg`, `example_lying.png` (`scene.py example_lying.png 1600 lying` prints each library figure's
-   pose and clear space; sizes from `printed/pokemon/box_sizes.py`). Tightest: Jolteon 1.3 up, Eevee 1.4 up,
+   pose and clear space; sizes from `printed/pokemon/box_sizes.py`; it draws the engraved grid, and a 4th
+   argument `empty` leaves the figures out: `assembled_lying_empty.png`). Tightest: Jolteon 1.3 up, Eevee 1.4 up,
    Charmander (detailed) 1.1 across, Umbreon 1.5 front-back; Jigglypuff fits at 80 % (about 24.8 mm tall).
    9 of 11 lie feet to the back wall (a D20 steel plate glued there would catch the magnets: drawn, not tried);
    Bulbasaur and Charmander (detailed) only fit feet to a side divider. Boxsmith opens the link at 233 x 118.5 x
