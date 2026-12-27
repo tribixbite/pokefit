@@ -1475,7 +1475,7 @@ class Report:
     object: dict[str, Any]
     ball: dict[str, Any]
     fit: dict[str, Any]
-    pockets: list[dict[str, float]]
+    pockets: list[dict[str, float | None]]   # x, y, z (z None: no figure under it)
     checks: list[dict[str, Any]]
     status: str
     steels: list[dict[str, Any]]

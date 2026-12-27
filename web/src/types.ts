@@ -444,7 +444,8 @@ export interface Underside {
 export interface PocketPos {
   x: number;
   y: number;
-  z: number;
+  /** Seat above the bed; null when no figure is under the pocket (placed off the underside: not cut). */
+  z: number | null;
 }
 
 export interface SteelRow {

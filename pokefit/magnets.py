@@ -45,6 +45,7 @@ round). Nothing is cut where a rule fails; the failure is reported with numbers.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -101,8 +102,14 @@ class Pocket:
     y: float
     z: float = 0.0             # seat: height of the pocket's open end above the bed
 
-    def to_dict(self) -> dict[str, float]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, float | None]:
+        """JSON-safe: a pocket with no figure under it (seat inf: placed by hand off the underside, or an earlier
+        export's pockets on a smaller figure) has z None. Python's json writes inf as `Infinity`, which the page's
+        JSON.parse rejects (Eevee.3mf opened at a remembered 6 mm failed to load)."""
+        d: dict[str, float | None] = dict(asdict(self))
+        if not math.isfinite(self.z):
+            d["z"] = None
+        return d
 
 
 # ------------------------------------------------------------- cross-sections

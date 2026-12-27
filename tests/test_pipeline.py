@@ -146,6 +146,10 @@ def test_manual_pockets_keep_fit_and_bad_pocket_not_cut(critter: Path, tmp_path:
     assert c["pocket:2"]["status"] == "fail" and "Not cut" in c["pocket:2"]["message"]
     removed = c[next(k for k in c if k.startswith("cut:"))]["value"]
     assert removed == pytest.approx(np.pi * 2.09 ** 2 * 2.2, rel=0.05)   # only one pocket cut
+    # The pocket off the figure has no seat: z None, and the report is strict JSON (an inf z was written as
+    # `Infinity`, which the page's JSON.parse rejects: Eevee.3mf's old pockets at a remembered 6 mm height).
+    assert rep.pockets[1]["z"] is None and rep.pockets[0]["z"] is not None
+    json.dumps(rep.to_dict(), allow_nan=False)
 
 
 def test_magnet_count(critter: Path, tmp_path: Path) -> None:

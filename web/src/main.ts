@@ -1275,7 +1275,8 @@ function renderMagnets(rep: Report): void {
   // One line per pocket: how high its opening is and its check status.
   const items: HTMLElement[] = rep.pockets.map((p, i) => {
     const c = rep.checks.find((x) => x.id === `pocket:${i + 1}`);
-    let seat = p.z < 0.05 ? "on the steel" : `${p.z.toFixed(1)} mm above the steel`;
+    let seat = p.z === null ? "no figure under it: not cut"
+      : p.z < 0.05 ? "on the steel" : `${p.z.toFixed(1)} mm above the steel`;
     const shows = c?.message.match(/up to ([\d.]+) mm above the steel here/);
     const short = c?.message.match(/only ([\d.]+) mm of the magnet is walled/);
     if (short) seat += ` · only ${short[1]} mm walled, glue it`;
