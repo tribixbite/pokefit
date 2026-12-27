@@ -84,7 +84,10 @@ exist only on the original Windows machine (ask the user for the files).
    Recent -> reopened at 30, one record; test project deleted again. 26 Dec LIVE with `printed/pokemon/Eevee.3mf`: its 2
    old pockets found, height 28 autosaved, reload -> Recent -> 28 with the same pockets while the remembered height
    (prefs) stayed 24; no console errors. Phone width (390 px iframe): the panel ran 3 px off the left (`100vw` counts
-   a desktop scrollbar) -> `max-width: calc(100% - 24px)`. Open: no thumbnails; no rename.
+   a desktop scrollbar) -> `max-width: calc(100% - 24px)`. Open: no thumbnails; no rename; a file opens at the
+   REMEMBERED height (prefs), not its own size, so an export's old pockets can fall off a smaller figure (the user's
+   phone remembered 6 mm: Eevee failed to load on an inf pocket seat in the JSON, fixed: z null + Not cut). Ask the
+   user whether a fitted export should open at its own size.
 0d. **Printed Pokemon library** (2026-12-26): `printed/pokemon/` (git-ignored): 13 figures, one 3MF each,
    `index.json`: per figure `height_mm` apart from `footprint_mm` (x/y) and `footprint_min_rect_mm` (smallest
    rectangle from above, for box sizes), pockets, prints per cloud task; Cyndaquil (2 pieces) also `assembled`
