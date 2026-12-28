@@ -13,7 +13,13 @@ exist only on the original Windows machine (ask the user for the files).
    none printed. Open: no prime tower on plates (engraving = 2 nozzle switches with L0 on layers 1-2: watch the first
    plate's face); PRINT_FIT 0.05 untested; `boxsmith.ts` maps Boxsmith `reveal` (= outer opening boost) wrongly.
    Thingiverse import (beambam `thingiverse.py`) never run against the live API (needs an app token). Discs
-   (thing:5421631) printed 27 Dec; user reports they fly shorter than the originals (answered 27 Dec, untested).
+   (thing:5421631): first 4 (PLA, 0.20 mm) fly shorter than the originals at the same weight. 27 Dec ~20:00 PRINTING
+   4 upgraded discs in PETG D4 (slot 15), 53 min, 7.8 g: `printed/thingiverse_5421631/out_petg_fine_g/slice/
+   discs.gcode.3mf` (`discs.py` with the rails' PETG print file + "0.08mm High Quality @BBL X2D", 3 walls, 100 %
+   zig-zag, aligned scarf seam, no brim, elephant foot 0.15). Top row (Y 155) = published shape; bottom row (Y 100)
+   = `Disc_plus.stl` (`disc_plus.py`: same outside and mass, plate 0.75 -> 0.64 mm, ring in the rim corner, spin
+   inertia +5.1 %). Open: ask the user which pair flies further, and to caliper an original (height, plate
+   thickness) against a print. Bambu CLI -18 "invalid parameter" = 100 % infill with gyroid (use zig-zag).
 0. **Print history and "Print again"** (2026-12-22, local app; Printer card fold, `web/src/history.ts`,
    `pokefit/reprint.py`, `printer.print_history`; server `/api/printer/history|reprint_source|reprint`).
    - Done and checked in the local UI: history = Bambu Cloud tasks (`beambam cloud-history --json`: the user ran
