@@ -5,25 +5,21 @@ measurements decisions still need. Paths under `~/Downloads`, `%APPDATA%` or `C:
 exist only on the original Windows machine (ask the user for the files).
 
 ## To do (prioritised)
-00. **Boxsmith box copy in beambam** (2026-12-27, first version pushed, live at beambam.boo/print, "Make a box" > "Copy a Boxsmith
-   box exactly"; `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`).
-   pokebox-8x3-04 from Boxsmith's "SVG · All sheets" export (`printed/magnet_box/pokebox_04_svg_sheets.zip`):
-   deliverables in `printed/magnet_box/pokebox_04_sheets3d_v2/` (assembled.3mf, assembled_open.3mf, 7 plate 3MFs,
-   "... - all plates.3mf", `compare_boxsmith_vs_3mf.png`). None printed. Their 26.2 h / 393 g estimate is STALE: it
-   came from the daemon's slicing bug (process `inherits` unresolved -> CLI defaults); plate 1 is 2.5 h with the real
-   process (was 5.4 h). Re-slice them through the fixed daemon before printing.
-   beambam 2026-12-29, committed locally, NOT pushed (push to main deploys beambam.boo; the daemon fix also needs a
-   beambam release for other machines): 5b127b8 lid depth from Boxsmith's "Total lid depth" (`reveal` is its pattern
-   "Outer opening boost"); a682f69 SVG strokes / lines / rounded rects; 1b1aa63 daemon slices meshes and re-targeted
-   projects with the full bundled X2D process, passes `--filament-colour` (one profile for all filaments dropped the
-   tower), places the tower where both nozzles reach (`plate.place_prime_tower`) or turns it off with a warning;
-   7a8c873 panel plates write `enable_prime_tower` 0 (they fill the bed). Gates: beambam pytest 1671 pass + 7 real-
-   slicer, ruff, mypy; site 180 tests + check. My local daemon (127.0.0.1:8765) runs this code.
-   Open: no prime tower on panel plates (engraving = 2 nozzle switches on layers 1-2: watch the first plate's face;
-   TODO keep a tower's footprint free when panels leave room); PRINT_FIT 0.05 untested; SVG strokes not yet tried in
-   the live panel UI. Thingiverse import never run against the live API (needs an app token).
-   Flying discs (thing:5421631): CLOSED 2026-12-29, the user says all fly far enough. Scripts kept in the ignored
-   `printed/thingiverse_5421631/` (`disc_variants.py OUT 1|2`: revolved thin PETG discs, <= 1.6 g cap).
+00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
+   `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
+   pokefit main is allowed any time (pull first, watch CI).
+   READY TO PRINT, not printed: pokebox-8x3-04 (`printed/magnet_box/pokebox_04_svg_sheets.zip`) rebuilt 2026-12-29 into
+   `printed/magnet_box/pokebox_04_sheets3d_v5/` (7 plate 3MFs, all-plates, assembled*.3mf). Sliced with the fixed
+   code (real X2D process): 12.4 h, 412 g in total; per plate h: 2.55 / 1.33 / 2.12 / 0.97 / 3.27 / 1.25 / 0.96.
+   Engraving on plates 1, 2, 5, 6; plates 2 and 6 have a prime tower (room found), 1 and 5 none (bed full: watch
+   plate 1's face for the 2 nozzle switches on layers 1-2). Re-slice: scratchpad-style `slice_plates.py SRC OUT`
+   calling `beambam.slice_service.slice_project` per plate. Needs the user's spools/slots and OK before any print.
+   Checked live 2026-12-29: stroke-only SVG accepted on the box panel (cut keeps only the outer closed stroke, the
+   rest is dropped as loose, by design; engrave keeps all). Lid art orientation pinned by a box.test.
+   beambam CI: macOS jobs get cancelled by GitHub runner capacity ("not acquired by Runner"), not test failures:
+   `gh run rerun <id> --failed`.
+   Open: PRINT_FIT 0.05 untested (needs a print); Thingiverse import never run against the live API (needs an app
+   token); the daemon fix reaches other machines only with a beambam release (ask before tagging).
 0. **Print history and "Print again"** (2026-12-22, local app; Printer card fold, `web/src/history.ts`,
    `pokefit/reprint.py`, `printer.print_history`; server `/api/printer/history|reprint_source|reprint`).
    - Done and checked in the local UI: history = Bambu Cloud tasks (`beambam cloud-history --json`: the user ran
