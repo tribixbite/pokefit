@@ -13,7 +13,7 @@ exist only on the original Windows machine (ask the user for the files).
    (one line), rim + spokes, a net of helical strands. The measured socket wall alone is ~0.63 g, so 0.6 g cannot be
    met; all four are 0.92-0.94 g. Socket is its own part with `wall_generator classic` (Arachne broke the one-line
    tube into pieces; classic alone drops the 0.5 mm strands). A 0.36 mm wall is dropped by the slicer entirely.
-   PRINTING 2026-12-29 in PETG from C4 (slot 11, #76D9F4, user: glow-in-the-dark PETG): `printed/nerf_darts/v8_petg/
+   PRINTED 2026-12-29 (finished, all 4 full height, nets whole on the camera; long PETG strings) in PETG from C4 (slot 11, #76D9F4, user: glow-in-the-dark PETG): `printed/nerf_darts/v8_petg/
    slice/darts.gcode.3mf` (`dart.py v8_petg --slice --colour "#76D9F4" --settings ../ams_rails/ams_rails_x6.gcode.3mf`:
    Generic PETG X2D, 255 C / bed 70, 59.7 min, 3.81 g with brims, ~0.90 g per dart without brim). PLA slice v7 kept.
    Variants: #1 6 strands 0.5 mm, #2 4 strands, #3 8 x 0.45 mm, #4 6 x 0.45 mm 1.5 turns (spokes on the rear = number
