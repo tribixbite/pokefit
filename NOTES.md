@@ -5,13 +5,28 @@ measurements decisions still need. Paths under `~/Downloads`, `%APPDATA%` or `C:
 exist only on the original Windows machine (ask the user for the files).
 
 ## To do (prioritised)
+000. **Nerf Elite-compatible squishy darts** (2026-12-29, user: <1 g each, aim 0.6 g; exact outer shape, solid only
+   the socket wall and the tip cone, the rest a springy hollow web). `printed/nerf_darts/` (git-ignored):
+   `dart.py OUT [--variants 1,2,3,4] [--slice]` (VARIANTS: #1 10 net strands one-line nose, #2 + two-line nose,
+   #3 14 strands, #4 14 strands + two-line nose; rear spoke count 3-6 = the number), `feature_mass.py`,
+   `layer_png.py`, `render.py`. Outside 12.7 x 72.0 mm exact (net strands' outer edge on the 12.7 mm skin), blunt
+   cone nose 10 mm (front flat r 2.75), socket ID 6.0 x 10 deep + 0.6 cap (6 mm = Elite foam bore / tip stem,
+   patent US8968126B2 + a short-dart measurement: NOT measured on the user's darts — ask for calipers), braided
+   net of 0.5 mm helical strands + 3 inner helical springs socket cap -> nose. PLA (no TPU loaded 29 Dec).
+   Budget fact: 0.6 g PLA = ~16 mm of 0.45 x 0.2 line per layer; a closed one-line skin alone is ~1.2 g and slicer
+   gyroid core+skin (v1) was 2.19 g a dart, so "hundreds of springs" / a dense 0.2 mm skin cannot fit under 1 g.
+   SLICED, NOT SENT: `printed/nerf_darts/v3/slice/darts.gcode.3mf` (0.20 mm Standard X2D on the yoto_caddy PLA print
+   file, 70 min, 2.65 g with brims): #1 0.588 g, #2 0.629, #3 0.629, #4 0.667 (+0.033 g brim each); CG 51 / 42 / 51 /
+   43 % from the nose (real Elite ~35-40 %). Render `v3/darts.png`. Needs: the user's slot + OK, plate check
+   (`scripts/send_print.py ... --slots N`). Risk: free 0.5 mm strands may blob/wobble (first print is the test).
+   Then: the user's flight/squish ranking -> next round.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
    READY TO PRINT, not printed: pokebox-8x3-04 (`printed/magnet_box/pokebox_04_svg_sheets.zip`) rebuilt 2026-12-29 into
    `printed/magnet_box/pokebox_04_sheets3d_v5/` (7 plate 3MFs, all-plates, assembled*.3mf). Sliced with the fixed
    code (real X2D process): 12.4 h, 412 g in total; per plate h: 2.55 / 1.33 / 2.12 / 0.97 / 3.27 / 1.25 / 0.96.
-   Engraving on plates 1, 2, 5, 6; plates 2 and 6 have a prime tower (room found), 1 and 5 none (bed full: watch
+   Assembled view checked on beambam.boo 29 Dec (screenshots: closed/open, nothing missing). Engraving on plates 1, 2, 5, 6; plates 2 and 6 have a prime tower (room found), 1 and 5 none (bed full: watch
    plate 1's face for the 2 nozzle switches on layers 1-2). Re-slice: scratchpad-style `slice_plates.py SRC OUT`
    calling `beambam.slice_service.slice_project` per plate. Needs the user's spools/slots and OK before any print.
    Checked live 2026-12-29: stroke-only SVG accepted on the box panel (cut keeps only the outer closed stroke, the
