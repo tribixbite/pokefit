@@ -5,21 +5,22 @@ measurements decisions still need. Paths under `~/Downloads`, `%APPDATA%` or `C:
 exist only on the original Windows machine (ask the user for the files).
 
 ## To do (prioritised)
-000. **Nerf Elite-compatible squishy darts** (2026-12-29, user: <1 g each, aim 0.6 g; exact outer shape, solid only
-   the socket wall and the tip cone, the rest a springy hollow web). `printed/nerf_darts/` (git-ignored):
-   `dart.py OUT [--variants 1,2,3,4] [--slice]` (VARIANTS: #1 10 net strands one-line nose, #2 + two-line nose,
-   #3 14 strands, #4 14 strands + two-line nose; rear spoke count 3-6 = the number), `feature_mass.py`,
-   `layer_png.py`, `render.py`. Outside 12.7 x 72.0 mm exact (net strands' outer edge on the 12.7 mm skin), blunt
-   cone nose 10 mm (front flat r 2.75), socket ID 6.0 x 10 deep + 0.6 cap (6 mm = Elite foam bore / tip stem,
-   patent US8968126B2 + a short-dart measurement: NOT measured on the user's darts — ask for calipers), braided
-   net of 0.5 mm helical strands + 3 inner helical springs socket cap -> nose. PLA (no TPU loaded 29 Dec).
-   Budget fact: 0.6 g PLA = ~16 mm of 0.45 x 0.2 line per layer; a closed one-line skin alone is ~1.2 g and slicer
-   gyroid core+skin (v1) was 2.19 g a dart, so "hundreds of springs" / a dense 0.2 mm skin cannot fit under 1 g.
-   SLICED, NOT SENT: `printed/nerf_darts/v3/slice/darts.gcode.3mf` (0.20 mm Standard X2D on the yoto_caddy PLA print
-   file, 70 min, 2.65 g with brims): #1 0.588 g, #2 0.629, #3 0.629, #4 0.667 (+0.033 g brim each); CG 51 / 42 / 51 /
-   43 % from the nose (real Elite ~35-40 %). Render `v3/darts.png`. Needs: the user's slot + OK, plate check
-   (`scripts/send_print.py ... --slots N`). Risk: free 0.5 mm strands may blob/wobble (first print is the test).
-   Then: the user's flight/squish ranking -> next round.
+000. **Nerf Elite-compatible squishy darts** (2026-12-29, user: <1 g each, aim 0.6 g; exact outside, exact socket; solid
+   only the socket wall and the tip cone, the rest a springy hollow web). `printed/nerf_darts/` (git-ignored):
+   `dart.py OUT [--variants 1,2,3,4] [--slice]` (module doc = design + why), checks `floating.py`, `layer_png.py`,
+   `feature_mass.py`, `render.py`. User's measurements of an original: 72.5 long (ours may be shorter), 1/2" OD,
+   1/4" hole 2 1/4" deep -> ours 12.7 x 66.0, socket 6.35 x 57.15 + 0.6 cap, 45 deg skirt + 5.5 mm blunt cone nose
+   (one line), rim + spokes, a net of helical strands. The measured socket wall alone is ~0.63 g, so 0.6 g cannot be
+   met; all four are 0.92-0.94 g. Socket is its own part with `wall_generator classic` (Arachne broke the one-line
+   tube into pieces; classic alone drops the 0.5 mm strands). A 0.36 mm wall is dropped by the slicer entirely.
+   SLICED, NOT SENT: `printed/nerf_darts/v7/slice/darts.gcode.3mf` (PLA yoto_caddy print-file settings + 0.20 mm
+   Standard X2D, 57.5 min, 3.84 g with brims): #1 6 strands 0.5 mm 0.935 g, #2 4 strands 0.919, #3 8 x 0.45 mm 0.924,
+   #4 6 x 0.45 mm 1.5 turns 0.931 (+0.033 g brim each; spokes on the rear = number + 2). Every strand prints on every
+   layer (dot count per layer checked); Bambu's "floating regions" note on one dart is its heuristic at strand
+   crossings (floating.py finds no unsupported island). CG 47 % from the nose (Elite ~35-40 %): heavier nose would
+   pass 1 g. No TPU loaded (PLA). Render `v7/darts.png`. Needs the user's slot + OK, then plate check
+   (`scripts/send_print.py printed/nerf_darts/v7/slice/darts.gcode.3mf --slots N`, then `--send`).
+   Then: the user's fit/flight/squish ranking -> next round.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
