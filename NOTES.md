@@ -15,13 +15,18 @@ exist only on the original Windows machine (ask the user for the files).
    Thingiverse import (beambam `thingiverse.py`) never run against the live API (needs an app token). Discs
    (thing:5421631): first 4 (PLA 0.20 mm) flew shorter than the originals; 27-28 Dec two PETG pairs (published vs
    rim-weighted `disc_plus.py`, +5 % / +14.5 % inertia) printed. User's original: 6 mm tall, ~1 mm tapered wall, tube
-   7.5 OD / 6 ID. 28 Dec PRINTING 8 thin test discs, PETG D4 (slot 15), 94 min, 12.1 g:
-   `out_variants8/slice/discs.gcode.3mf` from `disc_variants.py variants2` (revolved profile: plate 0.40, rim wall
-   tapering 0.40 -> 0.80, 4 mm leading-edge radius, number debossed 0.16 mm in the top face). #1 43/6 tube 6/7.5,
-   #2 45/6, #3 43/8, #4 45/8 (all tube 6/7.5), #5 43/6 tube 4/5.5, #6 43/6 tube 9/10.5, #7 45/8 tube 4/5.5,
-   #8 45/8 tube 9/10.5 (diameter/height mm); 1.37-1.86 g vs 2.06 g published. Settings: 0.08 mm HQ (printer minimum),
-   first layer 0.16, arachne, 2 walls, 100 % zig-zag, aligned scarf seam, no brim, elephant foot 0.1.
-   Open: the user's flight ranking of #1-8 -> next round around the best. CLI -18 = 100 % infill with gyroid.
+   7.5 OD / 6 ID. Limits (user): diameter <= 45 (+2), height <= 8 (+2), **no disc over 1.6 g** (`MAX_GRAMS`, asserted).
+   Round 1 (`disc_variants.py OUT 1`, printed 28 Dec): #1 43/6, #2 45/6, #3 43/8, #4 45/8 (tube 6/7.5), #5 43/6 tube
+   4/5.5, #6 43/6 tube 9/10.5, #7 45/8 tube 4/5.5, #8 45/8 tube 9/10.5 (diameter/height mm), 1.37-1.86 g. Profile:
+   plate 0.40, rim wall 0.40 -> 0.80, 4 mm leading-edge radius, number debossed 0.16 mm in the top face.
+   Flight: **#2 farthest (1.50 g), then #7**; rest unranked.
+   Round 2 (`disc_variants.py variants_r2b 2`), all 45 mm, sliced, NOT sent (awaits the user's OK):
+   #9 = #2 again 1.50 g, #10 #2 + tube 4/5.5 1.47, #11 6.5 tall 1.57, #12 6.5 tall tube 4/5.5 1.54, #13 rim-heavy
+   (plate 0.32, wall 1.0) 1.50, #14 plate 0.32 1.36, #15 edge radius 3 1.54, #16 edge radius 5 1.45.
+   Slice `out_variants8_r2b/slice/discs.gcode.3mf` (89 min, 11.24 g); `send_print.py ... --slots 15` checks passed
+   (printer FINISH, temps 255, unprimed 0, plate clear). Send: same command + `--send`, POKEFIT_BEAMBAM_URL
+   http://127.0.0.1:8765. Settings: 0.08 mm HQ (printer minimum), first layer 0.16, arachne, 2 walls, 100 % zig-zag
+   (CLI -18 = 100 % with gyroid), aligned scarf seam, no brim, elephant foot 0.1.
 0. **Print history and "Print again"** (2026-12-22, local app; Printer card fold, `web/src/history.ts`,
    `pokefit/reprint.py`, `printer.print_history`; server `/api/printer/history|reprint_source|reprint`).
    - Done and checked in the local UI: history = Bambu Cloud tasks (`beambam cloud-history --json`: the user ran
