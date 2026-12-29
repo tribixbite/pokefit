@@ -13,13 +13,16 @@ exist only on the original Windows machine (ask the user for the files).
    (one line), rim + spokes, a net of helical strands. The measured socket wall alone is ~0.63 g, so 0.6 g cannot be
    met; all four are 0.92-0.94 g. Socket is its own part with `wall_generator classic` (Arachne broke the one-line
    tube into pieces; classic alone drops the 0.5 mm strands). A 0.36 mm wall is dropped by the slicer entirely.
-   PRINTED 2026-12-29 (finished, all 4 full height, nets whole on the camera; long PETG strings) in PETG from C4 (slot 11, #76D9F4, user: glow-in-the-dark PETG): `printed/nerf_darts/v8_petg/
-   slice/darts.gcode.3mf` (`dart.py v8_petg --slice --colour "#76D9F4" --settings ../ams_rails/ams_rails_x6.gcode.3mf`:
-   Generic PETG X2D, 255 C / bed 70, 59.7 min, 3.81 g with brims, ~0.90 g per dart without brim). PLA slice v7 kept.
-   Variants: #1 6 strands 0.5 mm, #2 4 strands, #3 8 x 0.45 mm, #4 6 x 0.45 mm 1.5 turns (spokes on the rear = number
-   + 2). Every strand prints on every layer (v7 dot count); Bambu's "floating regions" note on dart 3 is its heuristic
-   at strand crossings (floating.py finds no unsupported island). CG 47 % from the nose (Elite ~35-40 %): a heavier
-   nose would pass 1 g. Render `v7/darts.png`.
+   v8 PRINTED 2026-12-29 in PETG (C4, slot 11, glow PETG, Generic PETG X2D 255 C = right settings): FAILED, the
+   strands broke on touch and hundreds of strings ran between the darts. Cause: a strand rising through the layers is
+   a stack of separate 0.5 mm dots (weak layer bonds), ~25 islands a layer -> 1.5-2.5k retractions per dart. Rule:
+   springs must be lines in the layer plane joined to the socket, every layer one region per dart.
+   v9 (`dart.py v9 --slice --colour "#76D9F4" --settings ../ams_rails/ams_rails_x6.gcode.3mf`, SLICED NOT SENT,
+   61.3 min, 5.01 g): `Dart.fins` = one-line fins socket -> skin, curved `fin_sweep`, twisted `fin_turns` 0.5.
+   #1 2 straight, #2 2 x 30 deg, #3 2 x 60 deg, #4 3 straight; mesh PLA 1.03/1.09/1.22/1.12 g (slice ~7 % more,
+   PETG +2 %); ~900-1200 unretracts per dart (v8 1500-2500). Base without any net = 0.85 g PLA (socket wall 0.63),
+   so under 1 g leaves room for no spring. WAITING on the user: accept ~1.1-1.3 g, or what to give up (socket wall
+   windows / one fin), and material (TPU would squish; PLA strings less than PETG). Render `v9/darts.png`.
    Then: the user's fit/flight/squish ranking -> next round.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
