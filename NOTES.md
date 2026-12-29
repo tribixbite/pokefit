@@ -20,12 +20,12 @@ exist only on the original Windows machine (ask the user for the files).
    4/5.5, #6 43/6 tube 9/10.5, #7 45/8 tube 4/5.5, #8 45/8 tube 9/10.5 (diameter/height mm), 1.37-1.86 g. Profile:
    plate 0.40, rim wall 0.40 -> 0.80, 4 mm leading-edge radius, number debossed 0.16 mm in the top face.
    Flight: **#2 farthest (1.50 g), then #7**; rest unranked.
-   Round 2 (`disc_variants.py variants_r2b 2`), all 45 mm, sliced, NOT sent (awaits the user's OK):
+   Round 2 (`disc_variants.py variants_r2b 2`), all 45 mm, PRINTING since 28 Dec (88 min):
    #9 = #2 again 1.50 g, #10 #2 + tube 4/5.5 1.47, #11 6.5 tall 1.57, #12 6.5 tall tube 4/5.5 1.54, #13 rim-heavy
    (plate 0.32, wall 1.0) 1.50, #14 plate 0.32 1.36, #15 edge radius 3 1.54, #16 edge radius 5 1.45.
    Slice `out_variants8_r2b/slice/discs.gcode.3mf` (89 min, 11.24 g); `send_print.py ... --slots 15` checks passed
-   (printer FINISH, temps 255, unprimed 0, plate clear). Send: same command + `--send`, POKEFIT_BEAMBAM_URL
-   http://127.0.0.1:8765. Settings: 0.08 mm HQ (printer minimum), first layer 0.16, arachne, 2 walls, 100 % zig-zag
+   (printer FINISH, temps 255, unprimed 0, plate clear), sent with `--send` (POKEFIT_BEAMBAM_URL
+   http://127.0.0.1:8765). Open: the user's flight ranking of #9-16. Settings: 0.08 mm HQ (printer minimum), first layer 0.16, arachne, 2 walls, 100 % zig-zag
    (CLI -18 = 100 % with gyroid), aligned scarf seam, no brim, elephant foot 0.1.
 0. **Print history and "Print again"** (2026-12-22, local app; Printer card fold, `web/src/history.ts`,
    `pokefit/reprint.py`, `printer.print_history`; server `/api/printer/history|reprint_source|reprint`).
