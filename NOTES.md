@@ -36,7 +36,14 @@ exist only on the original Windows machine (ask the user for the files).
    bore 5.0 with a 5.4 lead-in (`Dart.bore_profile`): TIGHT = 4.6 x 9 mm, RINGS = three 2-layer wiper ridges to 4.4.
    Alone: #1 TIGHT 2 straight fins 0.817 g; #2 RINGS 2 fins 0.823; #3 TIGHT 3 curved 0.961; #4 RINGS 2 curved +
    solid 3 mm nose front (CG 43 %) 0.929. Front +1 layer on all. Printed bore checked from G-code per layer.
-   Then: the user's seal/fit/flight/squish results -> next round.
+   User on v13: one seal too loose (which one not said), one dart falls out of an Elite blaster, none fit one other
+   blaster; some blasters push on the whole rear face -> flare the mouth, but leave ~2 mm each side as a spring.
+   v14 SLICED, NOT PRINTED (needs OK + slot): `printed/nerf_darts/v14/slice/darts.gcode.3mf` (same command as v13
+   with `v14`; 45.5 min, 3.52 g). Mouth = funnel 8.7 mm (2 mm short of the OD each side) -> 4.9 over 2.8 mm (34 deg),
+   no rim hoop, 2 fins curved 45 deg (outer 2 mm = fins only, a spring). Seals above the funnel: #1 smooth 4.6, #2
+   smooth 4.45, #3 ridges 4.4, #4 ridges 4.25. Alone 0.878 / 0.876 / 0.882 / 0.883 g (3 fins were 1.13 g mesh: over).
+   Bambu's "floating regions" warning appears on v13 too (printed fine); every mesh layer is one region.
+   Renders: `v14/render_crop.png`, `v14/layers3.png`.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
