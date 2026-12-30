@@ -32,7 +32,10 @@ exist only on the original Windows machine (ask the user for the files).
    2.93 g) and `v12_down/` (`--tip-down`, 40.7 min 2.94 g); renders + layer views `v12_review/`. Fable review: print
    TIP UP (tip down = 5.3 mm foot, rear rim and cup floor start in air); add a partial skirt under the nose base on
    2-4 (ring starts in air at z 60.4); throat taper = line contact, prefer straight peg+0.1 bore + inward lip;
-   replace #1 by #2 + collar + floor + double nose wall (~0.75 g, CG forward). WAITING: the user's choice.
+   replace #1 by #2 + collar + floor + double nose wall (~0.75 g, CG forward). Gemini Neon xhigh (`agy --model
+   gemini-4-neon-xhigh --mode plan -p ...`) agrees (tip up, nose-base skirt on 2-4, taper = line contact); adds:
+   0.2 mm internal wiper rings or 1-2 deg taper to the measured peg, seam on a fin, solid front 3-4 mm (+0.16 g,
+   #2 CG ~39 %), 9.5 mm cup, one-line collar. WAITING: the user's choice (+ peg diameter).
    Then: the user's seal/fit/flight/squish results -> next round.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
