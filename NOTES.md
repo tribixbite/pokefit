@@ -28,14 +28,14 @@ exist only on the original Windows machine (ask the user for the files).
    so v10's 0.45 fins printed as two-bead loops (+~50 % mass) and, as separate socket/rest parts, stood loose
    beside the socket; part-level wall settings are ignored by the CLI (set them project-wide). Short cups depart
    from the original "exact 2 1/4 in socket" spec (the reference does the same). `band_mass.py` = mass per height.
-   v12 (30 Dec, user: no brim, +1 layer nose front, tip down?, slot D4 = 15 lilac PETG): sliced `v12_up/` (39.8 min
-   2.93 g) and `v12_down/` (`--tip-down`, 40.7 min 2.94 g); renders + layer views `v12_review/`. Fable review: print
-   TIP UP (tip down = 5.3 mm foot, rear rim and cup floor start in air); add a partial skirt under the nose base on
-   2-4 (ring starts in air at z 60.4); throat taper = line contact, prefer straight peg+0.1 bore + inward lip;
-   replace #1 by #2 + collar + floor + double nose wall (~0.75 g, CG forward). Gemini Neon xhigh (`agy --model
-   gemini-4-neon-xhigh --mode plan -p ...`) agrees (tip up, nose-base skirt on 2-4, taper = line contact); adds:
-   0.2 mm internal wiper rings or 1-2 deg taper to the measured peg, seam on a fin, solid front 3-4 mm (+0.16 g,
-   #2 CG ~39 %), 9.5 mm cup, one-line collar. WAITING: the user's choice (+ peg diameter).
+   v13 PRINTING 2026-12-30 from D4 (slot 15, SUNLU PETG: 245/250 C, bed 70 Supertack), tip up, no brim (the
+   user; both reviews, Fable + Gemini Neon, said tip up): `printed/nerf_darts/v13/slice/darts.gcode.3mf`
+   (`dart.py v13 --slice --colour "#D4B1DD" --settings ../ams_rails/ams_rails_x6.gcode.3mf --set
+   wall_generator=arachne --set wall_loops=1 --set nozzle_temperature=245 --set nozzle_temperature_initial_layer=250`,
+   46.2 min, 3.53 g). User-measured air peg: ~4.5 mm x ~47 mm, so back to the 57.15 socket + 45 deg nose skirt;
+   bore 5.0 with a 5.4 lead-in (`Dart.bore_profile`): TIGHT = 4.6 x 9 mm, RINGS = three 2-layer wiper ridges to 4.4.
+   Alone: #1 TIGHT 2 straight fins 0.817 g; #2 RINGS 2 fins 0.823; #3 TIGHT 3 curved 0.961; #4 RINGS 2 curved +
+   solid 3 mm nose front (CG 43 %) 0.929. Front +1 layer on all. Printed bore checked from G-code per layer.
    Then: the user's seal/fit/flight/squish results -> next round.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
