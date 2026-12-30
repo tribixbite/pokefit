@@ -28,7 +28,7 @@ exist only on the original Windows machine (ask the user for the files).
    so v10's 0.45 fins printed as two-bead loops (+~50 % mass) and, as separate socket/rest parts, stood loose
    beside the socket; part-level wall settings are ignored by the CLI (set them project-wide). Short cups depart
    from the original "exact 2 1/4 in socket" spec (the reference does the same). `band_mass.py` = mass per height.
-   v13 PRINTING 2026-12-30 from D4 (slot 15, SUNLU PETG: 245/250 C, bed 70 Supertack), tip up, no brim (the
+   v13 PRINTED 2026-12-30 (330 layers, FINISH, all 4 stood, almost no strings, `v13/done.jpg`) from D4 (slot 15, SUNLU PETG: 245/250 C, bed 70 Supertack), tip up, no brim (the
    user; both reviews, Fable + Gemini Neon, said tip up): `printed/nerf_darts/v13/slice/darts.gcode.3mf`
    (`dart.py v13 --slice --colour "#D4B1DD" --settings ../ams_rails/ams_rails_x6.gcode.3mf --set
    wall_generator=arachne --set wall_loops=1 --set nozzle_temperature=245 --set nozzle_temperature_initial_layer=250`,
