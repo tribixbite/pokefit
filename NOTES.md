@@ -41,7 +41,7 @@ exist only on the original Windows machine (ask the user for the files).
    none seated fully in either blaster. Research report: `printed/nerf_darts/reports/Nerf dart blaster compatibility.md`
    (notes in `research_notes/`): Hasbro pegs sit in a valve the dart's rear face must push open (US7287526B1), so
    full seating matters; the barrel seals on the OD; B looks like a Buzz Bee thick post (needs ~5.8 bore).
-   v16 PRINTING 2026-12-30 from D4 (slot 15), sent after the user's "start print, don't ask": 8 darts, 2 rows
+   v16 PRINTED 2026-12-30 (FINISH, 270 layers, error 0, all 8 standing: `v16/done.jpg`) from D4 (slot 15), sent after the user's "start print, don't ask": 8 darts, 2 rows
    (dart 1 front left, 5 back left), `v16/slice/darts.gcode.3mf` (v13 command with `v16 --variants 1,2,3,4,5,6,7,8`;
    70.3 min, 6.54 g). User's changes: 54 long, body 12.3 + nose 12.7, rear cup then gentler taper, 0.2 spring tooth
    1.5 tall. Designed with Fable + Gemini Neon xhigh (`scratchpad v16_brief.md`; dart.py v16 comment): bore CUP 9.8 x 2
