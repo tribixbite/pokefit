@@ -28,6 +28,11 @@ exist only on the original Windows machine (ask the user for the files).
    so v10's 0.45 fins printed as two-bead loops (+~50 % mass) and, as separate socket/rest parts, stood loose
    beside the socket; part-level wall settings are ignored by the CLI (set them project-wide). Short cups depart
    from the original "exact 2 1/4 in socket" spec (the reference does the same). `band_mass.py` = mass per height.
+   v12 (30 Dec, user: no brim, +1 layer nose front, tip down?, slot D4 = 15 lilac PETG): sliced `v12_up/` (39.8 min
+   2.93 g) and `v12_down/` (`--tip-down`, 40.7 min 2.94 g); renders + layer views `v12_review/`. Fable review: print
+   TIP UP (tip down = 5.3 mm foot, rear rim and cup floor start in air); add a partial skirt under the nose base on
+   2-4 (ring starts in air at z 60.4); throat taper = line contact, prefer straight peg+0.1 bore + inward lip;
+   replace #1 by #2 + collar + floor + double nose wall (~0.75 g, CG forward). WAITING: the user's choice.
    Then: the user's seal/fit/flight/squish results -> next round.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
