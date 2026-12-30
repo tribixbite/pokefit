@@ -39,7 +39,7 @@ exist only on the original Windows machine (ask the user for the files).
    User on v13: blaster A's peg is straight ~4.5 x 47 mm (a v13 dart falls off it); blaster B's peg tapers ~4 mm at its
    tip to 5.5 at its base (v13 went on only ~10 mm). The OD is fine. The user also wants the rear flared so blasters that
    push on the whole base work (v14's 2 mm spring edge assumed the OD was too big: superseded, not printed).
-   v15 SENT 2026-12-30 from D4 (slot 15), tip up, plate checked clear: `printed/nerf_darts/v15/slice/darts.gcode.3mf` (v13 command with `v15`;
+   v15 PRINTED 2026-12-30 (330 layers, FINISH, all 4 stood, `v15/done.jpg`) from D4 (slot 15), tip up: `printed/nerf_darts/v15/slice/darts.gcode.3mf` (v13 command with `v15`;
    45.7 min, 3.57 g). Bore (`dart.py` v15 comment): funnel to the full OD over 3.4 mm + 0.9 rim; cone 5.6 -> 4.6 over
    10 mm (B seals on a ring); 4.6 to z 30; A's grip at z 30-39.4; 4.8 to the cap. 2 fins curved 45 deg. #1 ridges 4.4,
    #2 ridges 4.25, #3 smooth 4.5, #4 smooth 4.35. Alone 0.893 / 0.892 / 0.895 / 0.892 g. Mesh probe: bore 5.7 / 5.2 /
