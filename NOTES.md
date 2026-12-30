@@ -36,14 +36,15 @@ exist only on the original Windows machine (ask the user for the files).
    bore 5.0 with a 5.4 lead-in (`Dart.bore_profile`): TIGHT = 4.6 x 9 mm, RINGS = three 2-layer wiper ridges to 4.4.
    Alone: #1 TIGHT 2 straight fins 0.817 g; #2 RINGS 2 fins 0.823; #3 TIGHT 3 curved 0.961; #4 RINGS 2 curved +
    solid 3 mm nose front (CG 43 %) 0.929. Front +1 layer on all. Printed bore checked from G-code per layer.
-   User on v13: one seal too loose (which one not said), one dart falls out of an Elite blaster, none fit one other
-   blaster; some blasters push on the whole rear face -> flare the mouth, but leave ~2 mm each side as a spring.
-   v14 SLICED, NOT PRINTED (needs OK + slot): `printed/nerf_darts/v14/slice/darts.gcode.3mf` (same command as v13
-   with `v14`; 45.5 min, 3.52 g). Mouth = funnel 8.7 mm (2 mm short of the OD each side) -> 4.9 over 2.8 mm (34 deg),
-   no rim hoop, 2 fins curved 45 deg (outer 2 mm = fins only, a spring). Seals above the funnel: #1 smooth 4.6, #2
-   smooth 4.45, #3 ridges 4.4, #4 ridges 4.25. Alone 0.878 / 0.876 / 0.882 / 0.883 g (3 fins were 1.13 g mesh: over).
-   Bambu's "floating regions" warning appears on v13 too (printed fine); every mesh layer is one region.
-   Renders: `v14/render_crop.png`, `v14/layers3.png`.
+   User on v13: blaster A's peg is straight ~4.5 x 47 mm (a v13 dart falls off it); blaster B's peg tapers ~4 mm at its
+   tip to 5.5 at its base (v13 went on only ~10 mm). The OD is fine. The user also wants the rear flared so blasters that
+   push on the whole base work (v14's 2 mm spring edge assumed the OD was too big: superseded, not printed).
+   v15 SLICED, NOT PRINTED (needs OK + slot): `printed/nerf_darts/v15/slice/darts.gcode.3mf` (v13 command with `v15`;
+   45.7 min, 3.57 g). Bore (`dart.py` v15 comment): funnel to the full OD over 3.4 mm + 0.9 rim; cone 5.6 -> 4.6 over
+   10 mm (B seals on a ring); 4.6 to z 30; A's grip at z 30-39.4; 4.8 to the cap. 2 fins curved 45 deg. #1 ridges 4.4,
+   #2 ridges 4.25, #3 smooth 4.5, #4 smooth 4.35. Alone 0.893 / 0.892 / 0.895 / 0.892 g. Mesh probe: bore 5.7 / 5.2 /
+   4.7 / 4.5 at z 3.4 / 8.4 / 20 / 30.6. Layers: `v15/layers1.png`. Bambu's floating warning also on v13 (fine).
+   Next: which dart grips A and seals on B; then pick one seal and print 4 of it.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
