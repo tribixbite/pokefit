@@ -36,15 +36,21 @@ exist only on the original Windows machine (ask the user for the files).
    bore 5.0 with a 5.4 lead-in (`Dart.bore_profile`): TIGHT = 4.6 x 9 mm, RINGS = three 2-layer wiper ridges to 4.4.
    Alone: #1 TIGHT 2 straight fins 0.817 g; #2 RINGS 2 fins 0.823; #3 TIGHT 3 curved 0.961; #4 RINGS 2 curved +
    solid 3 mm nose front (CG 43 %) 0.929. Front +1 layer on all. Printed bore checked from G-code per layer.
-   User on v13: blaster A's peg is straight ~4.5 x 47 mm (a v13 dart falls off it); blaster B's peg tapers ~4 mm at its
-   tip to 5.5 at its base (v13 went on only ~10 mm). The OD is fine. The user also wants the rear flared so blasters that
-   push on the whole base work (v14's 2 mm spring edge assumed the OD was too big: superseded, not printed).
-   v15 PRINTED 2026-12-30 (330 layers, FINISH, all 4 stood, `v15/done.jpg`) from D4 (slot 15), tip up: `printed/nerf_darts/v15/slice/darts.gcode.3mf` (v13 command with `v15`;
-   45.7 min, 3.57 g). Bore (`dart.py` v15 comment): funnel to the full OD over 3.4 mm + 0.9 rim; cone 5.6 -> 4.6 over
-   10 mm (B seals on a ring); 4.6 to z 30; A's grip at z 30-39.4; 4.8 to the cap. 2 fins curved 45 deg. #1 ridges 4.4,
-   #2 ridges 4.25, #3 smooth 4.5, #4 smooth 4.35. Alone 0.893 / 0.892 / 0.895 / 0.892 g. Mesh probe: bore 5.7 / 5.2 /
-   4.7 / 4.5 at z 3.4 / 8.4 / 20 / 30.6. Layers: `v15/layers1.png`. Bambu's floating warning also on v13 (fine).
-   Next: which dart grips A and seals on B; then pick one seal and print 4 of it.
+   Blasters: A straight peg ~4.5 x 47 mm; B peg tapers ~4 -> 5.5 mm (length unmeasured). v15 (66 mm, funnel + cone
+   bore, grip bands at z 30-39): one smooth band broke in retrieval, the other "worked better than anything so far";
+   none seated fully in either blaster. Research report: `printed/nerf_darts/reports/Nerf dart blaster compatibility.md`
+   (notes in `research_notes/`): Hasbro pegs sit in a valve the dart's rear face must push open (US7287526B1), so
+   full seating matters; the barrel seals on the OD; B looks like a Buzz Bee thick post (needs ~5.8 bore).
+   v16 PRINTING 2026-12-30 from D4 (slot 15), sent after the user's "start print, don't ask": 8 darts, 2 rows
+   (dart 1 front left, 5 back left), `v16/slice/darts.gcode.3mf` (v13 command with `v16 --variants 1,2,3,4,5,6,7,8`;
+   70.3 min, 6.54 g). User's changes: 54 long, body 12.3 + nose 12.7, rear cup then gentler taper, 0.2 spring tooth
+   1.5 tall. Designed with Fable + Gemini Neon xhigh (`scratchpad v16_brief.md`; dart.py v16 comment): bore CUP 9.8 x 2
+   -> 5.8 at z 8 -> 4.8 at z 30, socket 48.0; grip 4.5 at z 43-46 for A. #1 closed tooth ring 12.7; #2-#8 split arcs
+   (`tooth_arc` 50 deg, free tips): #2 tips 12.7, #3 13.1, #4 13.5, #5 13.1 no grip, #6 13.1 + v15 long band 4.45 at
+   z 37-46, #7 3 fins, #8 solid 3 mm nose front (CG 42 %). Alone 0.81 / 0.79 x5 / 0.89 / 0.87 g. Fixed: fins now fill
+   inside the nose skirt (a 48 mm socket's top stood alone there); my section checks had swapped trimesh args
+   (always z=1): use keywords (`floating.py` was right).
+   Next: the user's results per dart (seating on A and B, hold, firing, flight, breakage) -> v17.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
