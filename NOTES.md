@@ -17,7 +17,7 @@ exist only on the original Windows machine (ask the user for the files).
    strands broke on touch and hundreds of strings ran between the darts. Cause: a strand rising through the layers is
    a stack of separate 0.5 mm dots (weak layer bonds), ~25 islands a layer -> 1.5-2.5k retractions per dart. Rule:
    springs must be lines in the layer plane joined to the socket, every layer one region per dart.
-   v10 PRINTING 2026-12-29 from C4 (user: "try both" = heavier fins + windowed socket; C4 reused, no slot named):
+   v10 PRINTED 2026-12-29 (330 layers, FINISH, no error; all 4 stood, some strings, `v10/done.jpg`) from C4 (user: "try both" = heavier fins + windowed socket; C4 reused, no slot named):
    `printed/nerf_darts/v10/slice/darts.gcode.3mf` (`dart.py v10 --slice --colour "#76D9F4" --settings
    ../ams_rails/ams_rails_x6.gcode.3mf`, 57.8 min, 4.35 g). `Dart.fins` = one-line fins socket -> skin, twisted
    `fin_turns` 0.5; `Dart.windows` = 45-deg-pointed socket windows between fin roots twisting with them (each layer
