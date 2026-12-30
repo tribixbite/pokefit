@@ -17,14 +17,18 @@ exist only on the original Windows machine (ask the user for the files).
    strands broke on touch and hundreds of strings ran between the darts. Cause: a strand rising through the layers is
    a stack of separate 0.5 mm dots (weak layer bonds), ~25 islands a layer -> 1.5-2.5k retractions per dart. Rule:
    springs must be lines in the layer plane joined to the socket, every layer one region per dart.
-   v10 PRINTED 2026-12-29 (330 layers, FINISH, no error; all 4 stood, some strings, `v10/done.jpg`) from C4 (user: "try both" = heavier fins + windowed socket; C4 reused, no slot named):
-   `printed/nerf_darts/v10/slice/darts.gcode.3mf` (`dart.py v10 --slice --colour "#76D9F4" --settings
-   ../ams_rails/ams_rails_x6.gcode.3mf`, 57.8 min, 4.35 g). `Dart.fins` = one-line fins socket -> skin, twisted
-   `fin_turns` 0.5; `Dart.windows` = 45-deg-pointed socket windows between fin roots twisting with them (each layer
-   = one region per fin, checked by mesh sections). Sliced alone, with brim (~0.03): #1 2 straight fins 1.136 g,
-   #2 2 x 30 deg 1.225, #3 2 fins + windows 0.950, #4 3 fins + windows 1.039. Unretracts 930-1780 per dart.
-   Base without springs = 0.85 g PLA (socket wall 0.63). Windows may leak the blaster's air (fit/flight test).
-   Then: the user's fit/flight/squish ranking -> next round.
+   v10 printed 2026-12-29: the user says it does not seal around the blaster's air peg; their reference
+   (MakerWorld "1.47g Advanced Nerf Dart", copy in `printed/nerf_darts/ref_147/`, `analyse_ref.py`) seals: one
+   closed wall, 0 % infill, a 5.68 mm rear cup only 9.4 mm deep. v11 SLICED, NOT PRINTED (awaiting OK + slot):
+   `printed/nerf_darts/v11/slice/darts.gcode.3mf` (`dart.py v11 --slice --colour "#76D9F4" --settings
+   ../ams_rails/ams_rails_x6.gcode.3mf --set wall_generator=arachne --set wall_loops=1`, 40.1 min, 3.04 g).
+   All four: bore tapers 6.35 -> 5.3 mm over 10 mm (`throat_id`), fins 0.40, one part each. Alone with brim:
+   #1 long 57 mm socket + 2 fins 0.873 g; #2 12 mm cup + 2 fins on the axis 0.583; #3 cup + 3 curved fins 0.755;
+   #4 #3 + 3 mm rear collar + 0.4 floor 0.828. Found: the PETG settings file is classic, 2 loops, no thin walls,
+   so v10's 0.45 fins printed as two-bead loops (+~50 % mass) and, as separate socket/rest parts, stood loose
+   beside the socket; part-level wall settings are ignored by the CLI (set them project-wide). Short cups depart
+   from the original "exact 2 1/4 in socket" spec (the reference does the same). `band_mass.py` = mass per height.
+   Then: the user's seal/fit/flight/squish results -> next round.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
