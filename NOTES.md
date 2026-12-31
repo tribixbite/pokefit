@@ -5,52 +5,32 @@ measurements decisions still need. Paths under `~/Downloads`, `%APPDATA%` or `C:
 exist only on the original Windows machine (ask the user for the files).
 
 ## To do (prioritised)
-000. **Nerf Elite-compatible squishy darts** (2026-12-29, user: <1 g each, aim 0.6 g; exact outside, exact socket; solid
-   only the socket wall and the tip cone, the rest a springy hollow web). `printed/nerf_darts/` (git-ignored):
-   `dart.py OUT [--variants 1,2,3,4] [--slice]` (module doc = design + why), checks `floating.py`, `layer_png.py`,
-   `feature_mass.py`, `render.py`. User's measurements of an original: 72.5 long (ours may be shorter), 1/2" OD,
-   1/4" hole 2 1/4" deep -> ours 12.7 x 66.0, socket 6.35 x 57.15 + 0.6 cap, 45 deg skirt + 5.5 mm blunt cone nose
-   (one line), rim + spokes, a net of helical strands. The measured socket wall alone is ~0.63 g, so 0.6 g cannot be
-   met; all four are 0.92-0.94 g. Socket is its own part with `wall_generator classic` (Arachne broke the one-line
-   tube into pieces; classic alone drops the 0.5 mm strands). A 0.36 mm wall is dropped by the slicer entirely.
-   v8 PRINTED 2026-12-29 in PETG (C4, slot 11, glow PETG, Generic PETG X2D 255 C = right settings): FAILED, the
-   strands broke on touch and hundreds of strings ran between the darts. Cause: a strand rising through the layers is
-   a stack of separate 0.5 mm dots (weak layer bonds), ~25 islands a layer -> 1.5-2.5k retractions per dart. Rule:
-   springs must be lines in the layer plane joined to the socket, every layer one region per dart.
-   v10 printed 2026-12-29: the user says it does not seal around the blaster's air peg; their reference
-   (MakerWorld "1.47g Advanced Nerf Dart", copy in `printed/nerf_darts/ref_147/`, `analyse_ref.py`) seals: one
-   closed wall, 0 % infill, a 5.68 mm rear cup only 9.4 mm deep. v11 SLICED, NOT PRINTED (awaiting OK + slot):
-   `printed/nerf_darts/v11/slice/darts.gcode.3mf` (`dart.py v11 --slice --colour "#76D9F4" --settings
-   ../ams_rails/ams_rails_x6.gcode.3mf --set wall_generator=arachne --set wall_loops=1`, 40.1 min, 3.04 g).
-   All four: bore tapers 6.35 -> 5.3 mm over 10 mm (`throat_id`), fins 0.40, one part each. Alone with brim:
-   #1 long 57 mm socket + 2 fins 0.873 g; #2 12 mm cup + 2 fins on the axis 0.583; #3 cup + 3 curved fins 0.755;
-   #4 #3 + 3 mm rear collar + 0.4 floor 0.828. Found: the PETG settings file is classic, 2 loops, no thin walls,
-   so v10's 0.45 fins printed as two-bead loops (+~50 % mass) and, as separate socket/rest parts, stood loose
-   beside the socket; part-level wall settings are ignored by the CLI (set them project-wide). Short cups depart
-   from the original "exact 2 1/4 in socket" spec (the reference does the same). `band_mass.py` = mass per height.
-   v13 PRINTED 2026-12-30 (330 layers, FINISH, all 4 stood, almost no strings, `v13/done.jpg`) from D4 (slot 15, SUNLU PETG: 245/250 C, bed 70 Supertack), tip up, no brim (the
-   user; both reviews, Fable + Gemini Neon, said tip up): `printed/nerf_darts/v13/slice/darts.gcode.3mf`
-   (`dart.py v13 --slice --colour "#D4B1DD" --settings ../ams_rails/ams_rails_x6.gcode.3mf --set
-   wall_generator=arachne --set wall_loops=1 --set nozzle_temperature=245 --set nozzle_temperature_initial_layer=250`,
-   46.2 min, 3.53 g). User-measured air peg: ~4.5 mm x ~47 mm, so back to the 57.15 socket + 45 deg nose skirt;
-   bore 5.0 with a 5.4 lead-in (`Dart.bore_profile`): TIGHT = 4.6 x 9 mm, RINGS = three 2-layer wiper ridges to 4.4.
-   Alone: #1 TIGHT 2 straight fins 0.817 g; #2 RINGS 2 fins 0.823; #3 TIGHT 3 curved 0.961; #4 RINGS 2 curved +
-   solid 3 mm nose front (CG 43 %) 0.929. Front +1 layer on all. Printed bore checked from G-code per layer.
-   Blasters: A straight peg ~4.5 x 47 mm; B peg tapers ~4 -> 5.5 mm (length unmeasured). v15 (66 mm, funnel + cone
-   bore, grip bands at z 30-39): one smooth band broke in retrieval, the other "worked better than anything so far";
-   none seated fully in either blaster. Research report: `printed/nerf_darts/reports/Nerf dart blaster compatibility.md`
-   (notes in `research_notes/`): Hasbro pegs sit in a valve the dart's rear face must push open (US7287526B1), so
-   full seating matters; the barrel seals on the OD; B looks like a Buzz Bee thick post (needs ~5.8 bore).
-   v16 PRINTED 2026-12-30 (FINISH, 270 layers, error 0, all 8 standing: `v16/done.jpg`) from D4 (slot 15), sent after the user's "start print, don't ask": 8 darts, 2 rows
-   (dart 1 front left, 5 back left), `v16/slice/darts.gcode.3mf` (v13 command with `v16 --variants 1,2,3,4,5,6,7,8`;
-   70.3 min, 6.54 g). User's changes: 54 long, body 12.3 + nose 12.7, rear cup then gentler taper, 0.2 spring tooth
-   1.5 tall. Designed with Fable + Gemini Neon xhigh (`scratchpad v16_brief.md`; dart.py v16 comment): bore CUP 9.8 x 2
-   -> 5.8 at z 8 -> 4.8 at z 30, socket 48.0; grip 4.5 at z 43-46 for A. #1 closed tooth ring 12.7; #2-#8 split arcs
-   (`tooth_arc` 50 deg, free tips): #2 tips 12.7, #3 13.1, #4 13.5, #5 13.1 no grip, #6 13.1 + v15 long band 4.45 at
-   z 37-46, #7 3 fins, #8 solid 3 mm nose front (CG 42 %). Alone 0.81 / 0.79 x5 / 0.89 / 0.87 g. Fixed: fins now fill
-   inside the nose skirt (a 48 mm socket's top stood alone there); my section checks had swapped trimesh args
-   (always z=1): use keywords (`floating.py` was right).
-   Next: the user's results per dart (seating on A and B, hold, firing, flight, breakage) -> v17.
+000. **Nerf-compatible squishy darts** (2026-12-29, user: <1 g each, aim 0.6). `printed/nerf_darts/` (git-ignored):
+   `dart.py OUT --variants 1,2,.. [--slice]` (module doc + per-version comments = design history and why), checks
+   `floating.py`, `layer_png.py GCODE3MF PNG Z..`, scratchpad `regions.py` (one region per layer; trimesh `section`
+   takes keywords plane_origin/plane_normal). Research: `reports/Nerf dart blaster compatibility.md`,
+   `research_notes/spring_seal_mechanisms.md` (no printed PETG dart seal exists; all use TPU/O-rings; a closed hoop
+   can't take 5.9 % circumference change, plain pleats leak at every valley -> staggered closing folds).
+   Rules learned: springs are lines in the layer plane, every layer one region per dart (v8 strand dots snapped and
+   strung); 0.40 features = one Arachne bead (`--set wall_generator=arachne --set wall_loops=1`), 0.45-0.8 = two-bead
+   loop, <0.38 dropped; V folds whose legs converge are dropped by the slicer (use U folds, legs >= 0.35 apart).
+   Blasters: A straight peg ~4.5 x 47 mm, Hasbro valve the rear face must push open (seat fully); B peg tapers ~4 ->
+   5.5 mm (length unmeasured). Barrel IDs unmeasured (published 12.8-13.5).
+   Feedback so far: v15 (66 mm, 12.7, smooth 4.5 grip band) best; v16 (54 mm, body 12.3 + nose 12.7, base tooth)
+   "all too small for the most part; the spring needs to form more of a hermetic seal all the way around".
+   v17 PRINTING 2026-12-30 from D4 (slot 15, SUNLU PETG 245/250, bed 70), sent on the user's "print":
+   `v17/slice/darts.gcode.3mf` (`dart.py v17 --variants 1,2,3,4,5,6,7,8 --slice --colour "#D4B1DD" --settings
+   ../ams_rails/ams_rails_x6.gcode.3mf --set wall_generator=arachne --set wall_loops=1 --set nozzle_temperature=245
+   --set nozzle_temperature_initial_layer=250`), 66 min, 6.41 g. Rows of 4: front 1-4, back 5-8 (left to right).
+   Body back to 12.7, length 54, v16 bore (cup 9.8 x 2 -> 5.8 at z 8 -> 4.8, grip 4.5 at z 43-46). Alone (g):
+   #1 user's finger trap, nose down: 12 closed folds, crests on the fins 13.1 -> 13.9 at the open rear, 4 mm (0.95)
+   #2 same, 4.5 mm, -> 14.3, folds in 3 staggered closing sets (`pleat_sets`) (0.90)
+   #3 Fable pleated bell: 6 U folds, 13.7 free, nose 12.9, rear down (`v17_fable.py` build(1)) (0.71)
+   #4 Fable rolled cone: one lapped seam 0.22 gap, 13.9 free, nose 13.1 (build(2)) (0.70)
+   #5 Gemini Neon "Nautilus": 450 deg overlapping scroll cup 13.6, nose 11.8 sub-calibre, nose down (`v17_agy.py`) (0.78)
+   #6 Gemini Neon "Bellows": closed 5-pleat funnel 13.6 merged with the cup, nose 11.8, rear down (0.75)
+   #7 v16 #3 at 12.7: split arcs, tips 13.1 (0.80)   #8 v16 #3 at 12.7: closed folds 13.1, 3 closing sets, 1.8 mm (0.83)
+   Next: photo when done; the user's results per dart (fits A/B, seats, holds, seals/fires, flight, breakage) -> v18.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
