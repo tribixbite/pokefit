@@ -18,7 +18,7 @@ exist only on the original Windows machine (ask the user for the files).
    5.5 mm (length unmeasured). Barrel IDs unmeasured (published 12.8-13.5).
    Feedback so far: v15 (66 mm, 12.7, smooth 4.5 grip band) best; v16 (54 mm, body 12.3 + nose 12.7, base tooth)
    "all too small for the most part; the spring needs to form more of a hermetic seal all the way around".
-   v17 PRINTING 2026-12-30 from D4 (slot 15, SUNLU PETG 245/250, bed 70), sent on the user's "print":
+   v17 PRINTED 2026-12-30 (FINISH, 270 layers, error 0, all 8 standing; photo `v17/done.jpg`) from D4 (slot 15, SUNLU PETG 245/250, bed 70), sent on the user's "print":
    `v17/slice/darts.gcode.3mf` (`dart.py v17 --variants 1,2,3,4,5,6,7,8 --slice --colour "#D4B1DD" --settings
    ../ams_rails/ams_rails_x6.gcode.3mf --set wall_generator=arachne --set wall_loops=1 --set nozzle_temperature=245
    --set nozzle_temperature_initial_layer=250`), 66 min, 6.41 g. Rows of 4: front 1-4, back 5-8 (left to right).
@@ -30,7 +30,7 @@ exist only on the original Windows machine (ask the user for the files).
    #5 Gemini Neon "Nautilus": 450 deg overlapping scroll cup 13.6, nose 11.8 sub-calibre, nose down (`v17_agy.py`) (0.78)
    #6 Gemini Neon "Bellows": closed 5-pleat funnel 13.6 merged with the cup, nose 11.8, rear down (0.75)
    #7 v16 #3 at 12.7: split arcs, tips 13.1 (0.80)   #8 v16 #3 at 12.7: closed folds 13.1, 3 closing sets, 1.8 mm (0.83)
-   Next: photo when done; the user's results per dart (fits A/B, seats, holds, seals/fires, flight, breakage) -> v18.
+   Next: the user's results per dart (fits A/B, seats, holds, seals/fires, flight, breakage) -> v18.
 00. **Boxsmith box in beambam** (live at beambam.boo/print, "Make a box" > "Copy a Boxsmith box exactly";
    `site/src/lib/box/sheets.ts`, CLI `site/scripts/boxsheets.ts <sheets.zip> <out> --title NAME`). Push to beambam and
    pokefit main is allowed any time (pull first, watch CI).
